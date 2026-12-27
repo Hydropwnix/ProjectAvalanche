@@ -141,7 +141,7 @@ pub const CLASSES: &[VaultClass] = &[
         kind: VaultKind::Helicopter,
         vault: VaultFile::GeAttribdb,
         class: 0x8136_C3AA,
-        port: &["ssx-assets/src/actors/helicopter/mod.rs", "ssx-assets/src/audio/sfx/speech.rs"],
+        port: &["ssx-assets/src/actors/helicopter/mod.rs", "ssx-audio/src/audio/sfx/speech.rs"],
         fields: &[
             Row { key: 0x58F5_AE0E, read: Read::Presentation("0x82993A68") },
             Row { key: 0x5A0F_251D, read: Read::Presentation("0x8239D108") },
@@ -154,9 +154,9 @@ pub const CLASSES: &[VaultClass] = &[
         vault: VaultFile::GeAttribdb,
         class: 0x2306_91A5,
         port: &[
-            "ssx-assets/src/audio/sfx/banks.rs",
-            "ssx-assets/src/audio/sfx/speech.rs",
-            "ssx-assets/src/audio/sfx/speech/context.rs",
+            "ssx-audio/src/audio/sfx/banks.rs",
+            "ssx-audio/src/audio/sfx/speech.rs",
+            "ssx-audio/src/audio/sfx/speech/context.rs",
         ],
         fields: &[
             Row { key: 0x1A9F_4A89, read: Read::Unread },
@@ -212,7 +212,7 @@ pub const CLASSES: &[VaultClass] = &[
         kind: VaultKind::AudioTuning,
         vault: VaultFile::Attribdb,
         class: 0x72C1_7EBF,
-        port: &["ssx-assets/src/audio/sfx_game/tuning.rs"],
+        port: &["ssx-audio/src/audio/sfx_game/tuning.rs"],
         fields: &[
             Row { key: 0x049D_95F1, read: Read::Presentation("0x830BCE70") },
             Row { key: 0x049D_95F2, read: Read::Presentation("0x830BCE70") },
@@ -304,7 +304,7 @@ pub const CLASSES: &[VaultClass] = &[
         kind: VaultKind::Audio3dSettings,
         vault: VaultFile::Attribdb,
         class: 0xE9B5_44FB,
-        port: &["ssx-assets/src/audio/sfx_dsp/sound3d.rs"],
+        port: &["ssx-audio/src/audio/sfx_dsp/sound3d.rs"],
         fields: &[
             Row { key: 0x02FB_EA5A, read: Read::Unread },
             Row { key: 0x04D8_5310, read: Read::Unread },

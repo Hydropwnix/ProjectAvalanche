@@ -123,6 +123,16 @@ pub fn asset_file(big_root: &Path, rel: &str) -> Option<PathBuf> {
     crate::data_roots::find(big_root, &format!("data/xenon/gameexplorer/{rel}"))
 }
 
+pub fn tracks(big: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(big.join("cache1/data/xenon/attribdb"))
+        .map(|d| {
+            d.flatten().filter_map(|e| e.file_name().to_str()?.strip_suffix("_track.vlt").map(str::to_string)).collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
 pub fn load_track_objects(big_root: &Path, track: &str, drop_key: Option<u32>) -> Result<TrackObjects> {
     with_track_db(big_root, track, |db| {
         let mut out = TrackObjects::default();

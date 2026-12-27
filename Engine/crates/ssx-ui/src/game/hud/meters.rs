@@ -1,4 +1,4 @@
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 
 use super::{Component, HudEnv};
 use crate::avm1::Ctx;
@@ -692,6 +692,8 @@ mod tests {
             nav_events: &mut nav_events,
             gear: slots,
             icons: Default::default(),
+            posts: &mut crate::game::hud::NoHandlers,
+            head_to_head: false,
         };
         let mut m = HudMeters::default();
         m.assign(&mut env);

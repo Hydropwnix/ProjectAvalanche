@@ -1,3 +1,5 @@
+//! `ssx-assets`: the command-line front end of the asset pipeline (`ssx-assets --help` lists the commands).
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,6 +18,7 @@ mod texture_cli;
 use mod_cli::{ModCommand, run_mod};
 
 #[derive(Parser)]
+// (the program's name, not its package's: `tools/ssx-assets-cli` builds `ssx-assets`)
 #[command(name = "ssx-assets", version = ssx_core::build::shown(), about = "SSX (2012) asset pipeline")]
 struct Cli {
     #[command(subcommand)]
@@ -209,6 +212,20 @@ enum Command {
     /// A data folder's state as the launcher and the game read it (its marker, its index, its files against the
     /// index's rows), and how long the check took.
     DataCheck { data: PathBuf },
+    /// The website's drop table: every `ui_drop` of the disc with its English name, peak and region as the game looks
+    /// them up, its `UI_DropType`, `UI_EventType` and `ge_drop`, as JSON (Docs/architecture/ridernet-web.md §12 D6).
+    WebDrops {
+        /// The data folder `ssx-assets setup` made (`big/`, `disc/`); default: the one the launcher set up.
+        #[arg(long)]
+        data: Option<PathBuf>,
+        /// Where the JSON goes (else stdout).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// The RiderNet service's generated drop table (its game reporting's `drops.rs`):
+        /// fails unless every drop it names is in the website's table.
+        #[arg(long)]
+        service_drops: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -393,6 +410,7 @@ struct OpenArchive {
     big: BigArchive,
 }
 
+/// `ssx-assets dlc …`: the player's packages, extracted or installed below a DLC folder.
 fn run_dlc(command: DlcCommand) -> Result<()> {
     use ssx_assets::content::dlc;
     use ssx_formats::dlc::DlcPackage;
@@ -430,6 +448,8 @@ fn run_dlc(command: DlcCommand) -> Result<()> {
             println!("{count} packages, {members} members, {bytes} bytes -> {}", out.display());
         }
         DlcCommand::Install { source, out, schema, replace } => {
+            // the disc's vault schema decodes a package's `ge_attribdb` (objects, materials): the launcher passes its
+            // data folder; without --schema the one it set up
             let schema = schema.or_else(default_disc_root);
             if let Some(s) = &schema {
                 println!("schema {}", s.display());
@@ -465,6 +485,7 @@ fn run_dlc(command: DlcCommand) -> Result<()> {
     Ok(())
 }
 
+/// `ssx-assets tu …`: the player's title updates (`ssx_assets::content::title_update`).
 fn run_tu(command: TuCommand) -> Result<()> {
     use ssx_assets::content::title_update;
     match command {
@@ -505,10 +526,51 @@ fn run_tu(command: TuCommand) -> Result<()> {
     Ok(())
 }
 
+/// `ssx-assets web-drops`: the table built and checked, compared with the service's, written.
+// PORT(choice): the website names drops from a table this tool writes from the player's own disc (the keys, the
+// English names of the drops, peaks and regions, the two type numbers and the ge_drop key; the user, 2026-12-23: "A
+// Dropname is not really any game data so its fine"); the console had no website.
+fn run_web_drops(data: &Path, out: Option<&Path>, service_drops: Option<&Path>) -> Result<()> {
+    use ssx_assets::web_drops;
+    let table = web_drops::build(&ssx_assets::setup::big_root(data))?;
+    if let Some(path) = service_drops {
+        let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let (missing, read) = web_drops::missing_from(&table, &text);
+        if read == 0 {
+            anyhow::bail!("{}: no drop read", path.display());
+        }
+        if !missing.is_empty() {
+            let keys: Vec<String> = missing.iter().map(|k| format!("{k:08x}")).collect();
+            anyhow::bail!(
+                "{}: {} of its {read} drops are not in the table: {}",
+                path.display(),
+                keys.len(),
+                keys.join(" ")
+            );
+        }
+        eprintln!("{}: all {read} drops are in the table", path.display());
+    }
+    let named = table.drops.iter().filter(|d| d.name.is_some()).count();
+    let json = serde_json::to_string_pretty(&table)? + "\n";
+    match out {
+        Some(path) => fs::write(path, json).with_context(|| format!("writing {}", path.display()))?,
+        None => std::io::stdout().write_all(json.as_bytes())?,
+    }
+    eprintln!(
+        "{} drops ({} Explore boards, {named} named), UI_EventType counts {:?}",
+        table.drops.len(),
+        web_drops::EXPLORE,
+        web_drops::EVENT_TYPES
+    );
+    Ok(())
+}
+
+/// The data folder `--data` names, else the one the launcher set up ([`ssx_assets::setup::launcher_data_dir`]).
 fn data_dir(given: Option<PathBuf>) -> PathBuf {
     given.unwrap_or_else(ssx_assets::setup::launcher_data_dir)
 }
 
+/// The DLC folder `--dlc` names, else `<app dir>/DLC` (none without an app folder).
 // PORT(choice): the content tools mount the DLC packages the launcher passes the game (`--dlc-root <app dir>/DLC`, the
 // launcher's DLC page installs them there) unless `--dlc` names another folder; a folder without packages mounts none.
 // The console mounted the packages it found on its storage devices and had no content tools.
@@ -516,16 +578,21 @@ pub(crate) fn dlc_dir(given: Option<PathBuf>, app: Option<&Path>) -> Option<Path
     given.or_else(|| app.map(|a| a.join(ssx_assets::content::dlc::DLC_DIR)))
 }
 
+/// The extracted archive root `--big` names, else `big/` of the data folder the launcher set up.
 fn big_dir(given: Option<PathBuf>) -> PathBuf {
     given.unwrap_or_else(|| ssx_assets::setup::big_root(&ssx_assets::setup::launcher_data_dir()))
 }
 
+/// The disc's extracted archive root for `dlc install` and `tu` without `--schema` / `--big`: `big/` of the data folder
+/// the launcher set up, when `cache1/data/xenon/attribdb` marks it as one (none: the packages' vaults are not decoded,
+/// the title update's header is not compared).
 fn default_disc_root() -> Option<PathBuf> {
     Some(big_dir(None)).filter(|p| p.join("cache1/data/xenon/attribdb").is_dir())
 }
 
 fn open(path: &Path) -> Result<OpenArchive> {
     let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    // SAFETY: the archive is read-only game data that nothing modifies while mapped.
     let map = unsafe { Mmap::map(&file)? };
     let big = BigArchive::parse(&map).with_context(|| format!("parsing {}", path.display()))?;
     Ok(OpenArchive { map, big })
@@ -535,6 +602,7 @@ fn matches(entry: &BigEntry, filter: &Option<String>) -> bool {
     filter.as_ref().is_none_or(|f| entry.path().contains(f.as_str()))
 }
 
+/// The error as `anyhow` reports it from `main`, each line escaped and bounded (it may quote a package's text).
 fn main() -> std::process::ExitCode {
     ssx_core::program_build!();
     match run() {
@@ -576,6 +644,7 @@ fn run() -> Result<()> {
                 let root = out.join(stem);
                 let (mut count, mut failed) = (0usize, 0usize);
                 for e in a.big.entries.iter().filter(|e| matches(e, &filter)) {
+                    // A member that can't be decoded is reported and skipped; nothing is written for it.
                     let member = a.big.member(&a.map, e)?;
                     let data = match chunk::decompress_if_needed(&member) {
                         Ok(data) => data,
@@ -604,9 +673,9 @@ fn run() -> Result<()> {
                 }
             }
             let objs = load_track_objects(&big, &track, None)?;
-            let summary = ssx_assets::content::export::track::ObjectsSummary::of(&big, &objs);
+            let summary = ssx_modtool::export::track::ObjectsSummary::of(&big, &objs);
             if verbose {
-                for line in ssx_assets::content::export::track::object_lines(&objs) {
+                for line in ssx_modtool::export::track::object_lines(&objs) {
                     println!("{line}");
                 }
                 for (idx, ps) in &objs.instances {
@@ -695,6 +764,7 @@ fn run() -> Result<()> {
                 total.triangle_count(),
                 total.bounds()
             );
+            // the budget a level's terrain is held to (`terrain::MAX_REFINED_TRIANGLES`)
             println!(
                 "refined (the game's {} levels): tris {} (budget {})",
                 ssx_assets::subdiv::GAME_LEVELS,
@@ -785,12 +855,16 @@ fn run() -> Result<()> {
             }
         }
         Command::Setup { iso, out, inspect } => setup(&iso, out.as_deref(), inspect)?,
+        Command::WebDrops { data, out, service_drops } => {
+            run_web_drops(&data_dir(data), out.as_deref(), service_drops.as_deref())?
+        }
         Command::DataCheck { data } => {
             let start = std::time::Instant::now();
             let folder = ssx_assets::folder::check(&data);
             let seconds = start.elapsed().as_secs_f64();
             println!("{}: {} ({seconds:.3} s)", data.display(), folder.state);
             if let Some(index) = &folder.index {
+                // the files' share: their check run once more on the index read
                 let start = std::time::Instant::now();
                 let damage = ssx_assets::folder::check_files(&data, index);
                 let files = start.elapsed().as_secs_f64();
@@ -822,12 +896,12 @@ fn run() -> Result<()> {
                         "{id}: only a rider wears items and plays clips (--wear and --clips are for ssx:character/<name>)"
                     );
                 }
+                // (the export is recorded in the app folder's exports file: the folder taken as a program that writes
+                // there takes it, `app_folder::checked`)
                 let app = ssx_assets::app_folder::checked()?.path.clone();
                 let big = ssx_assets::setup::big_root(&data_dir(data));
                 let files = match id.kind() {
-                    ssx_content::Kind::Texture => {
-                        ssx_assets::content::export::export_texture(&big, &id, &out, &app, blocks)?
-                    }
+                    ssx_content::Kind::Texture => ssx_modtool::export::export_texture(&big, &id, &out, &app, blocks)?,
                     ssx_content::Kind::Character | ssx_content::Kind::Gear | ssx_content::Kind::Board => {
                         let ids = |flag: &str, list: &[String]| {
                             list.iter()
@@ -838,24 +912,23 @@ fn run() -> Result<()> {
                                 .collect::<Result<Vec<_>>>()
                         };
                         let (wear, clips) = (ids("wear", &wear)?, ids("clips", &clips)?);
-                        let ask = ssx_assets::content::export_rider::RiderExport {
-                            package: &package,
-                            wear: &wear,
-                            clips: &clips,
-                        };
-                        ssx_assets::content::export_rider::export(&big, &id, &out, &app, &ask)?
+                        let ask =
+                            ssx_modtool::export_rider::RiderExport { package: &package, wear: &wear, clips: &clips };
+                        ssx_modtool::export_rider::export(&big, &id, &out, &app, &ask)?
                     }
-                    ssx_content::Kind::Anim => ssx_assets::content::anims::export::export_anim(&big, &id, &out, &app)?,
+                    // animations (M10a)
+                    ssx_content::Kind::Anim => ssx_modtool::anim_export::export_anim(&big, &id, &out, &app)?,
+                    // a disc track's scene (modtools3)
                     ssx_content::Kind::Track => {
                         let dlc = dlc_dir(dlc, Some(&app));
-                        ssx_assets::content::export::track::export(&big, &id, &out, &app, dlc.as_deref())?
+                        ssx_modtool::export::track::export(&big, &id, &out, &app, dlc.as_deref())?
                     }
-                    _ => ssx_assets::content::export_records::export_record(&big, &id, &out, &app, &package)?,
+                    _ => ssx_modtool::export_records::export_record(&big, &id, &out, &app, &package)?,
                 };
                 for f in &files {
                     println!("{}", f.display());
                 }
-                println!("recorded in {}", app.join(ssx_assets::content::export::EXPORTS_FILE).display());
+                println!("recorded in {}", app.join(ssx_assets::export_index::EXPORTS_FILE).display());
             }
             ContentCommand::SimId { track, drop, data, policy, no_mods, rows } => {
                 let Some(policy) = ssx_content::policy::ClientMods::parse(&policy) else {
@@ -864,7 +937,7 @@ fn run() -> Result<()> {
                 ssx_assets::content::data::simid::run_sim_id(&data_dir(data), &track, &drop, policy, !no_mods, rows)?
             }
             ContentCommand::Schema { kind, data, list, format } => {
-                use ssx_assets::content::modtool::schema;
+                use ssx_modtool::schema;
                 let json = matches!(format, mod_cli::FormatArg::Json);
                 match (list, kind) {
                     (true, _) if json => println!("{}", serde_json::to_string_pretty(&schema::list_json())?),
@@ -922,6 +995,7 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+/// `ssx-assets disc-extract`: every file (or those containing `filter`) streamed out of the image via `<name>.partial`.
 fn disc_extract(iso: &Path, out: Option<&Path>, filter: Option<&str>, list: bool) -> Result<()> {
     use ssx_formats::xdvdfs::Disc;
     let mut disc = Disc::open(fs::File::open(iso).with_context(|| format!("opening {}", iso.display()))?)
@@ -942,8 +1016,10 @@ fn disc_extract(iso: &Path, out: Option<&Path>, filter: Option<&str>, list: bool
     let start = std::time::Instant::now();
     let mut total = 0u64;
     for (path, extent) in &files {
+        // XDVDFS names were checked by the reader (no separators, `.` or `..`).
         let dest = path.split('/').fold(out.to_path_buf(), |p, part| p.join(part));
         ssx_files::create_dir_all(dest.parent().context("file has a parent")?)?;
+        // whole or not at all: a short copy never lands under the file's name
         ssx_files::replace_with(&dest, &ssx_files::Options::new(), |f| -> anyhow::Result<()> {
             let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
             let copied = std::io::copy(&mut disc.reader(*extent)?, &mut w)?;
@@ -964,6 +1040,7 @@ fn disc_extract(iso: &Path, out: Option<&Path>, filter: Option<&str>, list: bool
     Ok(())
 }
 
+/// `ssx-assets setup`: check the image, then extract with a progress line every second.
 fn setup(iso: &Path, out: Option<&Path>, inspect: bool) -> Result<()> {
     use ssx_assets::setup;
     let check = setup::inspect(iso)?;
@@ -1009,7 +1086,7 @@ fn setup(iso: &Path, out: Option<&Path>, inspect: bool) -> Result<()> {
         }
     })?;
     println!(
-        "{}: {} archives extracted, {} already done; {} members written, {} kept (the image's bytes), {} replaced (other bytes), {} failed; {} movies copied, {} kept, {} replaced; {} bytes written; content.tsv {} files; {:.1} s",
+        "{}: {} archives extracted, {} already done; {} members written, {} kept (the image's bytes), {} replaced (other bytes), {} failed; {} movies copied, {} kept, {} replaced; default.xex {}; {} bytes written; content.tsv {} files; {:.1} s",
         setup::big_root(out).display(),
         summary.extracted.len(),
         summary.already_done.len(),
@@ -1020,6 +1097,12 @@ fn setup(iso: &Path, out: Option<&Path>, inspect: bool) -> Result<()> {
         summary.movies_written,
         summary.movies_kept,
         summary.movies_replaced,
+        match (summary.executable_written, summary.executable_kept, summary.executable_replaced) {
+            (1, _, _) => "copied",
+            (_, 1, _) => "kept",
+            (_, _, 1) => "replaced",
+            _ => "already done",
+        },
         summary.bytes_written,
         summary.content_files,
         start.elapsed().as_secs_f32()
@@ -1030,6 +1113,7 @@ fn setup(iso: &Path, out: Option<&Path>, inspect: bool) -> Result<()> {
     Ok(())
 }
 
+/// `ssx-assets character`: the outfit as loaded, the bind-pose check and optionally the clips.
 fn character_report(big: &Path, track: &str, name: &str, clips: bool) -> Result<()> {
     use ssx_assets::character::load_character;
     use ssx_assets::rig_anim::{RIDE_CLIPS, frame_for_roll, ground_roll_table, load_clips};

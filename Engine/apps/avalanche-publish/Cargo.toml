@@ -19,6 +19,7 @@ ssx-core.workspace = true
 ssx-files.workspace = true
 ssx-update.workspace = true
 ssx-assets = { path = "../../crates/ssx-assets", default-features = false, features = ["pipeline"] }
+ssx-config.workspace = true
 ssx-net-proto.workspace = true
 anyhow.workspace = true
 base64.workspace = true

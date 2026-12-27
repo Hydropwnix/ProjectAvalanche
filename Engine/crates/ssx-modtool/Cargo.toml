@@ -1,0 +1,38 @@
+[package]
+name = "ssx-modtool"
+description = "Project Avalanche's mod tools: a package's skeleton, the check against the package and the base game, the deterministic archive, the install into the app folder, the schemas, the reports and the preview server's protocol."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["shader"]
+shader = ["ssx-assets/shader"]
+movie-decode = ["dep:ssx-movie"]
+
+[dependencies]
+ssx-assets = { path = "../ssx-assets", default-features = false, features = ["pipeline"] }
+ssx-audio.workspace = true
+ssx-content.workspace = true
+ssx-core.workspace = true
+ssx-formats.workspace = true
+ssx-files = { workspace = true, features = ["cap-std"] }
+ssx-lua.workspace = true
+ssx-movie = { workspace = true, optional = true }
+ssx-rules.workspace = true
+anyhow.workspace = true
+cap-std.workspace = true
+cap-fs-ext.workspace = true
+png.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+ssx-core = { workspace = true, features = ["dev-master"] }
+glam.workspace = true
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 mod cube;
-pub(crate) mod xml;
+pub mod xml;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

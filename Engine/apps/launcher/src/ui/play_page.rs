@@ -26,6 +26,8 @@ pub enum Intent {
     ChangeFolder,
     LocateFolder,
     UseFolderAnyway,
+    InstallTuFile,
+    InstallTuFolder,
 }
 
 // PORT(choice): the Play page's places of the approved mockup, styles.css: `.hero` at 56, 30 (h1 Geist 48/400, line
@@ -78,6 +80,8 @@ impl Redesign {
         self.hero(&painter, f);
         if view.setup {
             setup(ui, &painter, f, steps, &mut out);
+        } else if view.update_step {
+            update_step(ui, &painter, f, view.update_note.as_deref(), &mut out);
         } else if self.news_on && (!self.news.is_empty() || self.notes.is_some()) {
             self.news(ui, &painter, f, &mut out);
         }
@@ -348,7 +352,7 @@ pub fn sample_steps() -> [Step; 3] {
 // The console had no launcher.
 const SETUP_W: f32 = 720.0;
 const SETUP_W_SMALL: f32 = 840.0;
-const INTRO: &str = "Project Avalanche includes no game data. Pick an ISO image of your own Xbox 360 disc of SSX (2012); the launcher extracts about 4.7 GB once and never changes the image.";
+const INTRO: &str = "Project Avalanche includes no game data. Pick an ISO image of your own Xbox 360 disc of SSX (2012); the launcher extracts about 4.7 GB once and never changes the image. Then comes SSX's title update 3.02, which it downloads when you press Download.";
 
 fn button(ui: &mut Ui, painter: &Painter, f: &Frame, path: &str, at: Pos2, text: &str, ghost: bool) -> (Rect, bool) {
     let ty = Type::sans(500, 14.0);
@@ -459,6 +463,44 @@ fn setup(ui: &mut Ui, painter: &Painter, f: &Frame, steps: &[Step; 3], out: &mut
     }
     area(&ctx, "setup.steps", f.rect(LEFT, steps_top, width, step_h));
     area(&ctx, "setup", f.rect(LEFT, top, width, steps_top + step_h - top));
+}
+
+// PORT(choice): title update 3.02's step in the setup's look (round tuauto1; the approved mockup has no such step): the
+// gold micro label "Before you play", the heading Geist 28/400 (`.small` 22) 6 below, the text 14/1.5 --fg-2 at most
+// 600 wide (`.small` the setup's 840), the note (a failure's exact reason, an install's report) mono 12/1.5 --fg-3 at
+// most four lines 8 below, the fallback's two `.btn`s 16 below, 12 apart. The console had no launcher.
+const NOTE_LINES: usize = 4;
+
+fn update_step(ui: &mut Ui, painter: &Painter, f: &Frame, note: Option<&str>, out: &mut Vec<Intent>) {
+    use crate::tu_words as w;
+    let ctx = painter.ctx().clone();
+    let top = f_top(f) + if f.small { NEWS_TOP_SMALL } else { NEWS_TOP };
+    let width = if f.small { SETUP_W_SMALL } else { SETUP_W };
+    let label = css::text_block(painter, "tustep.label", f.at(LEFT, top), width, "Before you play", &LABEL, GOLD);
+    let h2 = Type::sans(400, if f.small { 22.0 } else { 28.0 });
+    let head = css::text_block(painter, "tustep.h2", pos2(label.min.x, label.max.y + 6.0), width, w::HEADING, &h2, FG);
+    let intro = Type::sans(400, 14.0).line(21.0);
+    let block = Block {
+        at: f.at(LEFT, f.local(head.max).y + 4.0),
+        width: if f.small { width } else { 600.0 },
+        max_lines: None,
+    };
+    let mut y = f.local(css::paragraph(painter, "tustep.intro", block, w::INTRO, &intro, FG_2).max).y;
+    if let Some(note) = note {
+        let mono = Type::mono(400, 12.0).line(18.0);
+        let block = Block { at: f.at(LEFT, y + 8.0), width, max_lines: Some(NOTE_LINES) };
+        y = f.local(css::paragraph(painter, "tustep.note", block, note, &mono, FG_3).max).y;
+    }
+    let (file, clicked) = button(ui, painter, f, "tustep.file", pos2(LEFT, y + 16.0), w::FROM_FILE, false);
+    if clicked {
+        out.push(Intent::InstallTuFile);
+    }
+    let at = pos2(f.local(file.max).x + 12.0, y + 16.0);
+    let (folder, clicked) = button(ui, painter, f, "tustep.folder", at, w::FROM_FOLDER, false);
+    if clicked {
+        out.push(Intent::InstallTuFolder);
+    }
+    area(&ctx, "tustep", f.rect(LEFT, top, width, f.local(folder.max).y - top));
 }
 
 // PORT(choice): the play block of the approved mockup, styles.css: `.channel` 40 high, 8 above the row (padding 0 12,

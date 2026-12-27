@@ -76,7 +76,7 @@ impl Build {
 }
 
 fn written_by(app: &Path) -> Option<Build> {
-    Build::of_object(&crate::settings_file::read_object(&app.join(WRITTEN_BY)).ok()?)
+    Build::of_object(&ssx_config::settings_file::read_object(&app.join(WRITTEN_BY)).ok()?)
 }
 
 fn sign(app: &Path, build: &Build) -> Result<(), Cut> {

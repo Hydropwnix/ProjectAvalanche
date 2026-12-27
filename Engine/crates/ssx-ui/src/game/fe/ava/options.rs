@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value as Json;
-use ssx_assets::display::DisplaySettings;
+use ssx_config::display::DisplaySettings;
 
 #[cfg(feature = "net")]
 use super::keyboard::{self, Outcome, Requester, TextRequest};
@@ -33,13 +33,13 @@ pub enum Category {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphicsRequest {
-    pub frame_limit: ssx_assets::port_options::FrameLimit,
-    pub resolution_scale: ssx_assets::port_options::ResolutionScale,
-    pub shadow_quality: ssx_assets::port_options::ShadowQuality,
+    pub frame_limit: ssx_config::port_options::FrameLimit,
+    pub resolution_scale: ssx_config::port_options::ResolutionScale,
+    pub shadow_quality: ssx_config::port_options::ShadowQuality,
     pub bloom: bool,
-    pub anti_aliasing: ssx_assets::port_options::AntiAliasing,
-    pub anisotropic_filtering: ssx_assets::port_options::AnisotropicFiltering,
-    pub ui_anti_aliasing: ssx_assets::port_options::UiAntiAliasing,
+    pub anti_aliasing: ssx_config::port_options::AntiAliasing,
+    pub anisotropic_filtering: ssx_config::port_options::AnisotropicFiltering,
+    pub ui_anti_aliasing: ssx_config::port_options::UiAntiAliasing,
 }
 
 impl GraphicsRequest {
@@ -95,11 +95,11 @@ pub struct Options {
     pub host_window: Option<WindowChoice>,
     pub host_refresh_mhz: Option<u32>,
     pub window_request: Option<DisplaySettings>,
-    pub view_distance_request: Option<ssx_assets::port_options::ViewDistance>,
+    pub view_distance_request: Option<ssx_config::port_options::ViewDistance>,
     pub graphics_request: Option<GraphicsRequest>,
-    pub perf_overlay_request: Option<ssx_assets::port_options::PerfOverlay>,
-    pub host_perf_overlay: ssx_assets::port_options::PerfOverlay,
-    pub host_graphics: ssx_assets::port_options::GraphicsSupport,
+    pub perf_overlay_request: Option<ssx_config::port_options::PerfOverlay>,
+    pub host_perf_overlay: ssx_config::port_options::PerfOverlay,
+    pub host_graphics: ssx_config::port_options::GraphicsSupport,
     pub refused: Option<(String, &'static str, String)>,
     pub originals: PortSettings,
     pub page: Option<Page>,
@@ -170,7 +170,7 @@ pub fn tell_refresh(fe: &mut FrontEnd, mhz: Option<u32>) {
     }
 }
 
-pub fn tell_perf_overlay(fe: &mut FrontEnd, level: ssx_assets::port_options::PerfOverlay) {
+pub fn tell_perf_overlay(fe: &mut FrontEnd, level: ssx_config::port_options::PerfOverlay) {
     let o = &mut fe.ava.options;
     if o.host_perf_overlay == level {
         return;
@@ -184,7 +184,7 @@ pub fn tell_perf_overlay(fe: &mut FrontEnd, level: ssx_assets::port_options::Per
     }
 }
 
-pub fn tell_graphics_support(fe: &mut FrontEnd, support: ssx_assets::port_options::GraphicsSupport) {
+pub fn tell_graphics_support(fe: &mut FrontEnd, support: ssx_config::port_options::GraphicsSupport) {
     let o = &mut fe.ava.options;
     if o.host_graphics == support {
         return;
@@ -564,8 +564,8 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
         // picked); the original has no such menu.
         DP_MENU_INDEX => {
             let row = match fe.menu_focus {
-                ssx_assets::port_options::MenuFocus::FirstItem => None,
-                ssx_assets::port_options::MenuFocus::LastItem => {
+                ssx_config::port_options::MenuFocus::FirstItem => None,
+                ssx_config::port_options::MenuFocus::LastItem => {
                     o.last.filter(|&k| k < CATEGORIES.len() + usize::from(fe.ava.mods.listed()))
                 }
             };

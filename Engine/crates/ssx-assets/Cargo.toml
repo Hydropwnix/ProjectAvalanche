@@ -17,23 +17,17 @@ pipeline = [
     "dep:png",
     "dep:serde",
     "dep:toml",
-    "dep:cap-std",
-    "dep:cap-fs-ext",
-    "ssx-files/cap-std",
 ]
 shader = ["pipeline", "ssx-content/shader"]
-movie-decode = ["pipeline", "dep:ssx-movie"]
 
 [dependencies]
 ssx-content = { workspace = true, optional = true }
-ssx-movie = { workspace = true, optional = true }
 ssx-formats.workspace = true
 ssx-files = { workspace = true, features = ["formats"] }
-cap-std = { workspace = true, optional = true }
-cap-fs-ext = { workspace = true, optional = true }
 ssx-core.workspace = true
 ssx-lua = { workspace = true, optional = true }
 ssx-rules.workspace = true
+ssx-config.workspace = true
 anyhow.workspace = true
 blake3 = { workspace = true, optional = true }
 glam = { workspace = true, optional = true }
@@ -41,12 +35,6 @@ png = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json.workspace = true
 toml = { workspace = true, optional = true }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-libc.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 ssx-core = { workspace = true, features = ["dev-master"] }

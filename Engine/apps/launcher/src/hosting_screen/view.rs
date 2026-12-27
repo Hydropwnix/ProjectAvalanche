@@ -164,6 +164,9 @@ impl Launcher {
         if let Some(maps) = &self.host.maps {
             problems.extend(maps.unusable.iter().take(3).map(|why| format!("Cannot host {why}")));
         }
+        if self.tu_blocker().is_some() {
+            problems.push(crate::tu_words::HOST_NEEDS.into());
+        }
         problems.extend(self.settings_file_lines());
         View {
             lead: LEAD,

@@ -48,6 +48,7 @@ pub struct Launcher {
     pub save_exists: bool,
     pub profiles: crate::profile_list::ProfilesPage,
     pub backups: crate::backup::Page,
+    pub account: crate::account::AccountPage,
     pub files_frame: Option<u64>,
     pub save_synced: bool,
     pub dlc_root: PathBuf,
@@ -162,6 +163,7 @@ impl Launcher {
             save_path: None,
             profiles: Default::default(),
             backups: Default::default(),
+            account: Default::default(),
             files_frame: None,
             save_synced: true,
             dlc_root: DlcPage::root(&app_dir),
@@ -368,6 +370,12 @@ impl Launcher {
         }
         if self.updates.as_ref().is_some_and(Updates::changing) || crate::updater::start::half_done() {
             self.launch_error = Some("not started: an update is being put in place. Start the launcher again".into());
+            return;
+        }
+        if program.is_game()
+            && let Some(why) = self.tu_blocker()
+        {
+            self.launch_error = Some(why.into());
             return;
         }
         if !inv.program.is_file() {

@@ -2,10 +2,10 @@ use super::*;
 use crate::avm1::Vm;
 use crate::display::Player;
 use crate::display::hit::HitMeshes;
-use crate::display::hit::tests::hit_movie;
-use crate::display::tests::empty_lib;
 use crate::geom::Mat2d;
 use crate::library::{CharRef, Library};
+use ssx_gfx::testkit::empty_lib;
+use ssx_gfx::testkit::hit_movie;
 
 struct World {
     vm: Vm,

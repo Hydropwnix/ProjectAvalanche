@@ -3,7 +3,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use ssx_assets::settings_file::UpdateError;
+use ssx_config::settings_file::UpdateError;
 
 use crate::app::Launcher;
 use crate::command::Invocation;
@@ -243,7 +243,7 @@ mod tests {
     use std::path::Path;
 
     use serde_json::Value as Json;
-    use ssx_assets::settings_file;
+    use ssx_config::settings_file;
 
     use super::*;
 

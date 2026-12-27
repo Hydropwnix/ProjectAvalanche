@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod account;
+mod account_words;
 mod app;
 mod args;
 mod art;
@@ -52,7 +54,9 @@ mod settings_screen;
 mod setup_flow;
 mod setup_offer;
 mod system_trash;
+mod tu_download;
 mod tu_list;
+mod tu_words;
 mod tuner_page;
 mod ui;
 mod uninstall;
@@ -317,7 +321,8 @@ fn main() -> eframe::Result {
                 match store.open() {
                     Ok(opened) => {
                         let to = crate::tuner_page::Target { store, id: opened.list.active };
-                        app.tuner.start_install(&cc.egui_ctx, root, to, file.clone(), false);
+                        let data = app.tuner_game_data();
+                        app.tuner.start_install(&cc.egui_ctx, root, to, file.clone(), false, data);
                     }
                     Err(e) => app.tuner.message = Some((false, format!("Not installed: {e}"))),
                 }

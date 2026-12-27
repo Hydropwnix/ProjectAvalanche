@@ -4,8 +4,8 @@ use std::process::ExitCode;
 use bevy::asset::AssetId;
 use bevy::asset::uuid::Uuid;
 use bevy::shader::Shader;
-use ssx_bevy::hooks::compose::{self, Composer, DeviceCaps, Scope, variant_modules};
-use ssx_bevy::hooks::sets::CRATE;
+use ssx_bevy_render::hooks::compose::{self, Composer, DeviceCaps, Scope, variant_modules};
+use ssx_bevy_render::hooks::sets::CRATE;
 use ssx_content::shader::{HookFamily, Limits, check_hook};
 use ssx_core::print::row;
 
@@ -61,8 +61,9 @@ fn run() -> Result<bool, String> {
     };
     row(&[&"accepted", &accepted.summary()]);
     let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    let hash = ssx_bevy::hooks::runtime::hook_hash(family, &text);
-    let mut shaders = ssx_bevy::hooks::headless::loaded_shaders().map_err(|e| format!("the game's shaders: {e}"))?;
+    let hash = ssx_bevy_render::hooks::runtime::hook_hash(family, &text);
+    let mut shaders =
+        ssx_bevy_shell::hooks::headless::loaded_shaders().map_err(|e| format!("the game's shaders: {e}"))?;
     let source_of = |entry: &str| {
         let path = format!("{CRATE}/{entry}");
         shaders.iter().find(|(p, _, _)| *p == path).map(|(_, _, s)| s.source.as_str().to_string())

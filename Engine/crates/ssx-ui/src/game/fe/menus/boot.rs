@@ -65,8 +65,8 @@ impl Default for BootFlow {
     }
 }
 
-pub fn set_launch_data(values: &mut UiValues, skip_intro: bool) {
-    values.set_bool(BOOT_SKIP_INTRO, skip_intro);
+pub fn set_launch_data(values: &mut UiValues) {
+    values.set_bool(BOOT_SKIP_INTRO, true);
 }
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
