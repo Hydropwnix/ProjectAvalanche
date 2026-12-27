@@ -53,6 +53,7 @@ pub struct Record {
     pub rarity: i64,
     pub rider: u32,
     pub descriptions: [u32; 2],
+    pub wall_id: Option<u32>,
     pub key: u32,
     pub src: u8,
     pub kind: i64,
@@ -142,6 +143,7 @@ pub struct Inventory {
     /// The kind of event (its mode) the loadout is for (a port addition: each kind of event keeps its own loadout).
     pub event_type: Option<String>,
     pub gear_by_perk: bool,
+    pub geotags: Option<ssx_assets::career::store::GeotagPrices>,
     pub new_items: [Vec<(u32, u8)>; KINDS + 1],
     pub owned_list: Vec<UiItem>,
     pub store_list: Vec<UiItem>,
@@ -217,6 +219,7 @@ impl Inventory {
             recommend_first: true,
             event_type: None,
             gear_by_perk: false,
+            geotags: None,
             new_items: Default::default(),
             owned_list: Vec::new(),
             store_list: Vec::new(),
@@ -257,7 +260,7 @@ impl Inventory {
             unk_gear_mask: self.gear_mask,
             required_gear: drop.map_or(0, DropInfo::required_gear),
             blocked: drop.map_or([false; KINDS], DropInfo::forced_kinds),
-            geotags_online: false,
+            geotags: self.geotags.clone(),
             rarity_floor: ssx_assets::career::switches::current().store_rarity_floor,
             // (the mods' menus only (-1: no event's stats favoured, the game's stock))
             event_type: if ssx_core::rider_showcase::enabled() { drop.map_or(-1, |d| d.event_type) } else { -1 },

@@ -74,11 +74,24 @@ pub struct StoreContext {
     pub unk_gear_mask: u32,
     pub required_gear: u32,
     pub blocked: [bool; KINDS],
-    pub geotags_online: bool,
+    pub geotags: Option<GeotagPrices>,
     pub rarity_floor: i64,
     /// A port addition: the kind of event the shop is opened for (the event's type, `TXT_EVENTTYPE_*`'s order: 0..=2
     /// trick, 3..=4 survive, 5..=7 race, 8 freeride; -1 none): its offers lean towards the perks that event rewards.
     pub event_type: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GeotagPrices {
+    pub levels: Vec<Vec<u32>>,
+}
+
+impl GeotagPrices {
+    pub fn price(&self, level: i64, rarity: i64) -> Option<u32> {
+        let level = usize::try_from(level).ok()?;
+        let rarity = usize::try_from(rarity).ok()?;
+        self.levels.get(level)?.get(rarity).copied()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -205,7 +218,7 @@ impl Store {
         if ctx.rider == 0 {
             return;
         }
-        let blocked = |k: usize| ctx.blocked[k] || (k == KIND_GEOTAG as usize && !ctx.geotags_online);
+        let blocked = |k: usize| ctx.blocked[k] || (k == KIND_GEOTAG as usize && ctx.geotags.is_none());
         for k in 0..KINDS {
             if blocked(k) {
                 continue;
@@ -274,5 +287,6 @@ pub fn fits_rider(data: &StoreData, item: &mut StoreItem, rider: u32) -> bool {
 }
 
 mod generate;
+pub mod granted;
 pub mod made;
 pub use generate::{Roll, level_row, score, typed_stats};

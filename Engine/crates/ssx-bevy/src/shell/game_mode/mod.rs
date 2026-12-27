@@ -25,6 +25,7 @@ use crate::shell::game_level;
 use crate::shell::level::{self, LevelData};
 use crate::ui;
 
+mod achievement_notice;
 mod backdrop;
 mod benchmark;
 mod capture;
@@ -33,6 +34,7 @@ mod display;
 mod exit;
 pub(crate) use exit::ExitWait;
 mod frame;
+mod friend_ghost;
 mod ghosts;
 pub(crate) mod icon_studio;
 mod intro;
@@ -415,6 +417,8 @@ struct Shell {
     exiting: Option<exit::Exiting>,
     exit_writing: bool,
     own_ghost_cancelled: bool,
+    friend_fetch: Option<friend_ghost::FriendFetch>,
+    leader_fetch: Option<friend_ghost::FriendFetch>,
     stat_names: std::sync::Arc<std::collections::BTreeMap<u32, String>>,
     loading: Option<(std::sync::Mutex<Receiver<Result<LoadedLevel>>>, Instant)>,
     op: std::sync::Mutex<Option<WorldOp>>,
@@ -471,6 +475,9 @@ struct Shell {
     fade_frames: u32,
     fade_last: f32,
     live_profile: Option<Profile>,
+    // PORT(choice): a network session's rides add no time to the save's play time (the profile's stopwatch is put back
+    // with the profile: no progress from multiplayer); the console has no network session.
+    live_playtime: Option<ssx_ui::game::fe::playtime::Stopwatch>,
     live_quit_asked: bool,
     live_away: Option<live::Away>,
     live_hub_at: f64,
@@ -541,14 +548,17 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     #[cfg(feature = "scripts")]
     let succession_notes = if a.mods { crate::script::succession::carry_out(&succession_places) } else { Vec::new() };
     let tuner_note = match ssx_assets::content::tuner::load(a.tuner.as_deref(), Some(&save_path)) {
-        Ok(Some(loaded)) => {
-            let line = loaded.line();
-            ssx_assets::data_roots::set_tuner(Some(ssx_assets::data_roots::TunerVault::from_pack(
-                &loaded.pack,
-                loaded.source,
-            )));
-            line
-        }
+        Ok(Some(loaded)) => match ssx_assets::content::tuner::check_at_load(&a.big_root, &loaded.pack) {
+            Ok(()) => {
+                let line = loaded.line();
+                ssx_assets::data_roots::set_tuner(Some(ssx_assets::data_roots::TunerVault::from_pack(
+                    &loaded.pack,
+                    loaded.source,
+                )));
+                line
+            }
+            Err(e) => format!("ERROR: tuner: not used ({}: {e:#}): 10 levels", loaded.source),
+        },
         Ok(None) => "tuner: off (no tuner pack: 10 levels)".to_string(),
         Err(e) => format!("ERROR: tuner: not used ({e:#}): 10 levels"),
     };
@@ -607,6 +617,8 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         &a.big_root,
         Profile::new(),
     )?;
+    fe.executable = ssx_physics::executable::Executable::mounted();
+    game.values.set_registry(ssx_ui::game::value_names::Registry::of(fe.executable));
     if let Some(s) = scene.state() {
         s.lib.decode_ahead(ssx_ui::game::fe::notify::ride_icons(&fe.rules));
     }
@@ -624,7 +636,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let schema = SaveSchema::load(&a.big_root, &fe.career)?;
     let stat_names = std::sync::Arc::new(ssx_assets::career::save::modelled_stats(&schema));
     let (ghost_save, ghost_note) = ghosts::GhostSave::load(ghosts::ghosts_path(&save_path), &schema)?;
-    let (save, mut profile, note) = SaveSlot::load(save_path, schema)?;
+    let (mut save, mut profile, note) = SaveSlot::load(save_path, schema)?;
     let mut notes = vec![cpu_note, played.note.clone(), note, ghost_note];
     notes.push(tuner_note);
     #[cfg(feature = "scripts")]
@@ -663,7 +675,17 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     fe.saveload.no_file = !save.found;
     fe.saveload.ghosts = ghost_save.read_state();
     game.fe = Some(fe);
+    game.geocache.disc =
+        Some(ssx_ui::game::geocache::DiscRows { big_root: a.big_root.clone(), seed: crate::render::geotags::seed() });
     game.set_profile(played.lease);
+    let executable = ssx_physics::executable::Executable::mounted();
+    game.set_executable(executable);
+    #[cfg(feature = "net")]
+    {
+        let mut setup = ssx_ridernet_game::Setup::of_build(ssx_assets::setup::app_dir());
+        setup.options.build = ssx_ui::game::ridernet::client_build(executable);
+        game.set_ridernet(Box::new(ssx_ridernet_game::GameRiderNet::start(setup)));
+    }
     if let Some(name) = &a.play_movie {
         if ssx_assets::content::fmv::movie_id(name).is_none() {
             anyhow::bail!("--play-movie {name:?}: not a movie id (`ssx:movie/<name>` or `<package>:movie/<path>`)");
@@ -687,6 +709,9 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         }
     }
     let stored_audio = save.profile_into(&mut game, profile, &a.big_root);
+    if let Some(fe) = game.fe.as_mut() {
+        save.achievements_into(fe);
+    }
     let mut segments: std::collections::VecDeque<_> =
         a.script.split('|').map(parse_script).collect::<Result<_>>().context("--script")?;
     let mut host = Host::new(&a.big_root, segments.pop_front().unwrap_or_default());
@@ -869,6 +894,8 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             exiting: None,
             exit_writing: false,
             own_ghost_cancelled: false,
+            friend_fetch: None,
+            leader_fetch: None,
             stat_names,
             loading: None,
             op: std::sync::Mutex::new(None),
@@ -925,6 +952,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             frame_sleep: std::env::var("SSX_SHELL_FRAME_SLEEP_MS").ok().and_then(|v| v.parse().ok()),
             input_log: std::env::var_os("SSX_SHELL_INPUT_LOG").is_some(),
             live_profile: None,
+            live_playtime: None,
             live_quit_asked: false,
             live_away: None,
             live_hub_at: 0.0,
@@ -986,6 +1014,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     perf_overlay::register(&mut app, a.perf_overlay);
     lag_marks(&mut app);
     icon_studio::register(&mut app);
+    achievement_notice::register(&mut app, &a.big_root);
     presence::register(&mut app, a.discord_presence);
     if let Some(scene) = a.benchmark.clone() {
         app.add_plugins(crate::shell::benchmark::record::RecordPlugin(scene))

@@ -42,6 +42,7 @@ fn career_rider(key: u32, name: &str, display_name: &str) -> ssx_assets::career:
         description: String::new(),
         round_icon: String::new(),
         icon: String::new(),
+        game_object: 0,
         content: None,
     }
 }

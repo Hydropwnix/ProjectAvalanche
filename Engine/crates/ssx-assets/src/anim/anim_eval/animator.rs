@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct Animator {
     pub graph: Graph,
     /// (the clips, and each one's place by its id)

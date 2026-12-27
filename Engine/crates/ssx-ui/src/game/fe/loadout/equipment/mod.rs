@@ -1,5 +1,6 @@
 use ssx_assets::career::random::GameRandom;
-use ssx_assets::career::store::purchase::{OfferPurchase, PurchaseError};
+use ssx_assets::career::store::StoreItem;
+use ssx_assets::career::store::purchase::{OfferPurchase, PurchaseError, posts_update};
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
@@ -74,6 +75,7 @@ pub struct Equipment {
     pub online: i32,
     pub rider: u32,
     pub inv: Option<Box<Inventory>>,
+    pub last_wall_id: u32,
     pub offer_ms: i32,
     offer_shown: Option<i64>,
     pub focus: Option<(List, usize)>,
@@ -413,9 +415,10 @@ fn drop_info(fe: &FrontEnd) -> Option<DropInfo> {
     DropInfo::of(&fe.career, &fe.profile, fe.equipment.drop)
 }
 
-fn inv(fe: &mut FrontEnd) -> Box<Inventory> {
+pub(crate) fn inv(fe: &mut FrontEnd) -> Box<Inventory> {
     let mut inv = fe.equipment.inv.take().unwrap_or_else(|| Box::new(Inventory::new(&fe.career)));
     inv.gear_by_perk = fe.qol.gear_by_perk;
+    inv.geotags.clone_from(&fe.geotag_prices);
     inv
 }
 
@@ -3827,7 +3830,7 @@ fn shop_purchase_named(
     texture: Option<String>,
     suit: Option<ssx_core::custom_suits::Look>,
 ) {
-    if item.cost > i64::from(env.values.int(0x228)) {
+    if item.cost > crate::game::bank::balance(env.values) {
         env.nav_events.push("go_to_equip_not_enough_money_popup".into());
         return;
     }
@@ -3871,8 +3874,7 @@ fn shop_purchase_named(
                     *d = None;
                 }
             }
-            let adj = env.values.int(0x93);
-            env.values.set_int(0x93, adj.wrapping_sub(i32::try_from(item.cost).unwrap_or(i32::MAX)));
+            crate::game::bank::adjust(env.values, item.cost.saturating_neg());
             after_purchase(fe, env, kind, (id, 1));
             fe.equipment.purchase_result = true;
             fe.publish.push("dp_equipment_purchase_result".into());
@@ -4206,6 +4208,12 @@ fn all_icon_names(
     out.into_iter().collect()
 }
 
+pub fn inventory_update(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if let Some(left) = fe.equipment.inv.as_ref().and_then(|i| i.store.shown_special_left((fe.time * 1000.0) as i64)) {
+        env.values.set_int(LIMITED_TIME_OFFER, i32::try_from(left).unwrap_or(i32::MAX));
+    }
+}
+
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     show_gear_type(fe, env);
     // (the HD Icons mod: every icon the menus can show listed once, to be baked up front)
@@ -4234,9 +4242,6 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
             LAST_ROW.store(row, std::sync::atomic::Ordering::Relaxed);
             LAST_SIDE.store(row, std::sync::atomic::Ordering::Relaxed);
         }
-    }
-    if let Some(left) = fe.equipment.inv.as_ref().and_then(|i| i.store.shown_special_left((fe.time * 1000.0) as i64)) {
-        env.values.set_int(LIMITED_TIME_OFFER, i32::try_from(left).unwrap_or(i32::MAX));
     }
     if fe.equipment.state == state::GEAR {
         if env.values.is_dirty(LIMITED_TIME_OFFER) {
@@ -4497,6 +4502,12 @@ pub fn low_survival_body(loc: &mut Localization, values: &UiValues, score: i32) 
 }
 
 pub fn advance_confirmed(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if fe.fe_mode == 3 {
+        fe.equipment.state = state::ADVANCE;
+        fe.publish.push("dp_screen_state".into());
+        crate::game::liveevents::front::join_current_event(fe);
+        return;
+    }
     let drop = fe.equipment.drop;
     if crate::game::fe::progression::pre_launch_movies(fe, drop) {
         fe.note("equipment: pre-launch movies (0x8257D1A8)");
@@ -4567,8 +4578,7 @@ fn refund_reserved_fee(fe: &mut FrontEnd, env: &mut FeEnv) {
     let fee = env.values.int(0x231);
     if fee >= 0 {
         fe.profile.add_credits(i64::from(fee), false);
-        let bank = env.values.int(0x93);
-        env.values.set_int(0x93, bank.wrapping_add(fee));
+        crate::game::bank::adjust(env.values, i64::from(fee));
     }
     env.values.set_int(0x231, 0);
 }
@@ -4607,7 +4617,7 @@ fn purchase(fe: &mut FrontEnd, env: &mut FeEnv, list: List, index: usize) {
     let entries = if list == List::Store { &fe.equipment.store } else { &fe.equipment.list };
     let Some(item) = entries.get(index).cloned() else { return };
     let available = item.has(flag::AVAILABLE);
-    let affords = ssx_assets::career::switches::current().affords(item.cost, i64::from(env.values.int(0x228)));
+    let affords = ssx_assets::career::switches::current().affords(item.cost, crate::game::bank::balance(env.values));
     if (!available || item.has(flag::LEVEL_PURCHASEABLE)) && !affords {
         env.nav_events.push("go_to_equip_not_enough_money_popup".into());
         return;
@@ -4645,6 +4655,7 @@ pub(super) fn purchase_entry(
     cost: i64,
 ) -> Result<i64, PurchaseError> {
     let mut inv = inv(fe);
+    let mut posted = None;
     let new_list = usize::try_from(kind).ok().filter(|&k| k <= inventory::KINDS);
     inv.now_ms = (fe.time * 1000.0) as i64;
     let paid = match (src, new_list) {
@@ -4653,8 +4664,11 @@ pub(super) fn purchase_entry(
             let ctx = inv.store_context(&fe.career, &fe.profile, info.as_ref());
             let data = inv.data.clone();
             let now = inv.now_ms;
-            let purchase = OfferPurchase { kind: k, id: key, clock_s: (fe.time as u32).max(1), now_ms: now };
-            fe.profile.buy_offer(&mut inv.store, &data, &ctx, purchase).map(|id| {
+            let offer = inv.store.find(k, key).filter(|o| posts_update(o)).cloned();
+            let clock_s = crate::game::signin::glue::hub_clock();
+            let purchase = OfferPurchase { kind: k, id: key, clock_s, now_ms: now };
+            let bought = fe.profile.buy_offer(&mut inv.store, &data, &ctx, purchase, &mut fe.equipment.last_wall_id);
+            bought.map(|id| {
                 let cem = ssx_core::rider_showcase::enabled();
                 // (the Custom Event Menus mod: the key may be a sold item's: nothing of that one's kept for this)
                 if cem {
@@ -4669,6 +4683,8 @@ pub(super) fn purchase_entry(
                     g.charlock = inv.rider;
                 }
                 inv.mark_new(k, (id, 1));
+                let wall_id = fe.profile.generated.get(&id).map(|row| row.wall_id);
+                posted = offer.zip(wall_id).map(|(o, wall_id)| StoreItem { wall_id, ..o });
                 cost
             })
         }
@@ -4682,9 +4698,10 @@ pub(super) fn purchase_entry(
     fe.equipment.inv = Some(inv);
     let cost = paid?;
     fe.note(format!("equipment: bought {key:#010x}/{src} for {cost}"));
-    let taken = spent(cost);
-    let adj = env.values.int(0x93);
-    env.values.set_int(0x93, adj.wrapping_sub(i32::try_from(taken).unwrap_or(i32::MAX)));
+    if let Some(item) = posted {
+        fe.feed.equipment_update(env.ridernet.online(), &fe.friends, &item);
+    }
+    crate::game::bank::adjust(env.values, spent(cost).saturating_neg());
     after_purchase(fe, env, kind, (key, src));
     Ok(cost)
 }
@@ -4742,12 +4759,12 @@ pub(super) enum LevelPurchase {
 pub(super) fn level_purchase(
     list: &[UiItem],
     index: usize,
-    bank: i32,
+    bank: i64,
     switches: &ssx_assets::career::switches::RuleSwitches,
 ) -> LevelPurchase {
     let Some(item) = list.get(index) else { return LevelPurchase::NoEntry };
     let buys_level = item.has(flag::LEVEL_PURCHASEABLE);
-    if (!item.has(flag::AVAILABLE) || buys_level) && !switches.affords(item.cost, i64::from(bank)) {
+    if (!item.has(flag::AVAILABLE) || buys_level) && !switches.affords(item.cost, bank) {
         return LevelPurchase::NotEnoughMoney;
     }
     if !buys_level {
@@ -4761,7 +4778,7 @@ fn purchase_rider_level(fe: &mut FrontEnd, env: &mut FeEnv, argument: i32) {
     fe.equipment.rider_index = argument;
     fe.equipment.pending = Some((List::Items, index));
     let switches = ssx_assets::career::switches::current();
-    match level_purchase(&fe.equipment.list, index, env.values.int(0x228), &switches) {
+    match level_purchase(&fe.equipment.list, index, crate::game::bank::balance(env.values), &switches) {
         LevelPurchase::NoEntry => return,
         LevelPurchase::NotEnoughMoney => {
             env.nav_events.push("go_to_equip_not_enough_money_popup".into());
@@ -4783,9 +4800,7 @@ fn rider_purchase_level(fe: &mut FrontEnd, env: &mut FeEnv, rider: u32, level: i
                     &fe.rules.level_prices,
                 );
             }
-            let taken = spent(price);
-            let bank = env.values.int(0x93).wrapping_sub(i32::try_from(taken).unwrap_or(i32::MAX));
-            env.values.set_int(0x93, bank);
+            crate::game::bank::adjust(env.values, spent(price).saturating_neg());
             fe.note(format!("equipment: rider {rider:#010x} bought level {} for {price}", level.saturating_add(1)));
         }
         Err(e) => fe.note(format!("equipment: rider {rider:#010x} level {level} refused: {e:?}")),
@@ -4808,8 +4823,7 @@ pub(super) fn sell_entry(fe: &mut FrontEnd, env: &mut FeEnv, (key, src): (u32, u
     let price = cost.map(|c| ssx_assets::career::store::purchase::sell_price(c, inv.data.tables.sell_percent));
     if let Some(p) = price {
         fe.profile.add_credits(p, false);
-        let adj = env.values.int(0x93);
-        env.values.set_int(0x93, adj.wrapping_add(i32::try_from(p).unwrap_or(i32::MAX)));
+        crate::game::bank::adjust(env.values, p);
         if src == 1 {
             if ssx_core::rider_showcase::enabled() {
                 ssx_core::board_glow::forget(key, 1);

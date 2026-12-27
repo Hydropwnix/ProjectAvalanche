@@ -44,6 +44,7 @@ pub enum Key {
     ProfilesState,
     BackUp,
     Backup(u16),
+    Account,
     DiscordStatus,
     ServerLinks,
     Channel,
