@@ -16,7 +16,7 @@ use super::upload;
 use super::upload::{
     buffer, floats_bytes, targets, upload_lut, upload_mesh, upload_midground, upload_mips, upload_texture, upload_waves,
 };
-use crate::render::post::adapt::{AdaptMode, HdrAdaptation};
+use ssx_bevy_render::post::adapt::{AdaptMode, HdrAdaptation};
 
 fn gaussian_taps(sigma: f32) -> ([f32; 4], [f32; 4]) {
     let mut w = [0.0f32; 9];
@@ -356,7 +356,7 @@ fn dump_inputs(dir: &std::path::Path, view: &GlobeView, frame: &GlobeFrame, size
             bytes(&format!("wave{n}_normals"), &flat(&w.mesh.normals));
             bytes(&format!("wave{n}_tangents"), &flat(&w.mesh.tangents));
             bytes(&format!("wave{n}_uvs"), &floats_bytes(&w.mesh.uvs.iter().flatten().copied().collect::<Vec<f32>>()));
-            let colours = crate::render::sky::midground::waves::shader_lanes(&w.colours).into_flattened();
+            let colours = ssx_bevy_render::sky::midground::waves::shader_lanes(&w.colours).into_flattened();
             bytes(&format!("wave{n}_colours"), &colours);
             let idx: Vec<u8> = w.mesh.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
             bytes(&format!("wave{n}_indices"), &idx);

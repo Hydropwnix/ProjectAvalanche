@@ -65,8 +65,19 @@ fn update_geotags(
     );
 }
 
+fn sync_ui_editor_draws(
+    ui: Option<Res<crate::shell::game_mode::GameUiRes>>,
+    mut editor: ResMut<ssx_bevy_ui::UiEditorDraws>,
+) {
+    let draws = ui.as_deref().map(|g| g.hud_editor_draws()).unwrap_or_default();
+    if editor.0 != draws {
+        editor.0 = draws;
+    }
+}
+
 pub fn register(app: &mut App) {
     app.add_systems(PostUpdate, follow_bodies.in_set(ObjectBodiesSet).before(TransformSystems::Propagate))
         .add_systems(PostUpdate, follow_local_light_controllers.before(DynamicLightsUpload).before(AssetEventSystems))
-        .add_systems(PostUpdate, update_geotags.before(TransformSystems::Propagate));
+        .add_systems(PostUpdate, update_geotags.before(TransformSystems::Propagate))
+        .add_systems(PostUpdate, sync_ui_editor_draws.before(ssx_bevy_ui::build_frame));
 }

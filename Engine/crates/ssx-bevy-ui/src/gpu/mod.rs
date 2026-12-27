@@ -19,9 +19,9 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
 
 use super::{DRAW_FLOATS, GRADIENT_ROWS, UiBlend, UiCamera, UiEdges, UiFrame, UiOp, UiTexture, UiViewImages};
-use crate::render::bind_cache::BindGroupCache;
 use pipelines::{UiPipelines, init_pipelines, result_out_pipeline};
 pub use samples::offered;
+use ssx_bevy_render::bind_cache::BindGroupCache;
 
 const UI_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const STENCIL_FORMAT: TextureFormat = TextureFormat::Depth24PlusStencil8;
@@ -36,7 +36,7 @@ pub const HOOK_ENTRY: &str = "ui/gpu/ui_fill.wesl";
 
 pub const FILL_SOURCE: &str = include_str!("ui_fill.wesl");
 
-pub(crate) fn added_shaders() -> [Shader; 2] {
+pub fn added_shaders() -> [Shader; 2] {
     [
         Shader::from_wesl(FILL_SOURCE, format!("embedded://ssx_bevy/{HOOK_ENTRY}")),
         Shader::from_wgsl(include_str!("ui_post.wgsl"), "ui/gpu/ui_post.wgsl"),
@@ -247,7 +247,8 @@ fn prepare(
 ) {
     let (Some(frame), Some(mut p)) = (frame, pipelines) else { return };
     let gpu = &mut *gpu;
-    let variant = crate::render::hooks::runtime::own_variant(hook.as_ref().and_then(|h| h.0.as_ref()), HOOK_ENTRY, &[]);
+    let variant =
+        ssx_bevy_render::hooks::runtime::own_variant(hook.as_ref().and_then(|h| h.0.as_ref()), HOOK_ENTRY, &[]);
     p.follow(&cache, edges.0, variant);
     let samples = p.samples();
     for view in &views {

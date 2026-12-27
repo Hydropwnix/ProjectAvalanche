@@ -12,7 +12,7 @@ pub fn src_dir() -> PathBuf {
 }
 
 fn src_dirs() -> Vec<PathBuf> {
-    vec![src_dir(), crates_dir().join("ssx-bevy-render/src")]
+    vec![src_dir(), crates_dir().join("ssx-bevy-render/src"), crates_dir().join("ssx-bevy-ui/src")]
 }
 
 pub fn files_with(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
@@ -45,6 +45,9 @@ fn logical(path: &Path) -> String {
     }
     if let Some((_, rel)) = text.split_once("/ssx-bevy/src/") {
         return format!("{CRATE}/{rel}");
+    }
+    if let Some((_, rel)) = text.split_once("/ssx-bevy-ui/src/") {
+        return format!("{CRATE}/ui/{rel}");
     }
     panic!("not below a shader crate's src: {text}");
 }

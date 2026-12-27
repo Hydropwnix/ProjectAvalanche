@@ -142,7 +142,7 @@ pub(super) fn follow_hooks(
 ) {
     let Some(mut p) = pipelines else { return };
     let (earth, halo) = hooks.as_ref().map_or((None, None), |h| (h.earth.as_ref(), h.halo.as_ref()));
-    let variant = |hook| crate::render::hooks::runtime::own_variant(hook, super::HOOK_ENTRY, &[]);
+    let variant = |hook| ssx_bevy_render::hooks::runtime::own_variant(hook, super::HOOK_ENTRY, &[]);
     let (earth, halo) = (variant(earth), variant(halo));
     p.follow_hooks(&cache, earth, halo);
 }

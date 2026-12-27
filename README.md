@@ -357,6 +357,7 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-bevy` | the game on Bevy: rendering, audio, the game shell |
 | `crates/ssx-bevy-core` | shared Bevy-side foundations split out of `ssx-bevy`: frame tasks and ordered load pools |
 | `crates/ssx-bevy-render` | the Bevy render layer split out of `ssx-bevy`: materials, terrain, objects, sky, post-processing, lighting and shader hooks |
+| `crates/ssx-bevy-ui` | the Bevy UI layer split out of `ssx-bevy`: Scaleform GPU renderer, globe background and screen overlays |
 | `crates/ssx-bevy-net` | the networked session layer split out of `ssx-bevy`: join, rounds, racers, chat and spectating |
 | `crates/ssx-bevy-script` | the scripted mod layer split out of `ssx-bevy`: script host bridge, mod scripts, succession and test input |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |

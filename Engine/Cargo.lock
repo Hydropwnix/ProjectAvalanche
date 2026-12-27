@@ -8984,6 +8984,7 @@ dependencies = [
  "ssx-audio",
  "ssx-bevy-core",
  "ssx-bevy-render",
+ "ssx-bevy-ui",
  "ssx-content",
  "ssx-core",
  "ssx-discord",
@@ -9076,6 +9077,23 @@ dependencies = [
  "ssx-script",
  "ssx-ui",
  "toml",
+]
+
+[[package]]
+name = "ssx-bevy-ui"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "ssx-assets",
+ "ssx-audio",
+ "ssx-bevy-core",
+ "ssx-bevy-render",
+ "ssx-content",
+ "ssx-formats",
+ "ssx-movie",
+ "ssx-ui",
+ "wgpu",
 ]
 
 [[package]]

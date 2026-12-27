@@ -1,0 +1,41 @@
+[package]
+name = "ssx-bevy-ui"
+description = "The Bevy UI layer of ssx-bevy: Scaleform GPU renderer, globe background and screen overlay."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "reflect_auto_register",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_ui_render",
+] }
+ssx-bevy-core = { path = "../ssx-bevy-core" }
+ssx-bevy-render = { path = "../ssx-bevy-render" }
+ssx-assets.workspace = true
+ssx-audio.workspace = true
+ssx-content = { workspace = true, features = ["shader"] }
+ssx-formats.workspace = true
+ssx-movie.workspace = true
+ssx-ui.workspace = true
+anyhow.workspace = true
+wgpu = { version = "30.0.1", default-features = false }
+
+[dev-dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
+
+[lints]
+workspace = true

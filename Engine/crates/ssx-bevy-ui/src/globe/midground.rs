@@ -58,7 +58,7 @@ pub(super) fn texture_and_source_by_id(
     id: &ssx_content::ContentId,
     level0_only: bool,
 ) -> Result<(MipTexture, String)> {
-    let bc = crate::render::terrain::textures::block_textures();
+    let bc = ssx_bevy_render::terrain::textures::block_textures();
     let found =
         ssx_assets::content::GameContent::of(big_root).texture_for_gpu(id, &ssx_content::texture::Want::PLANE, bc)?;
     let source = found.source;
@@ -135,7 +135,7 @@ impl MidgroundAssets {
         let meshes = data.midground_meshes.get(&range).with_context(|| format!("range {range:#x}: no mid-ground"))?;
         let mut parts = Vec::new();
         for m in meshes.iter().filter(|m| m.material.effect.as_deref() == Some(FE_MIDGROUND_EFFECT)) {
-            let o = crate::render::sky::midground::static_mesh(big_root, &m.geometry)?;
+            let o = ssx_bevy_render::sky::midground::static_mesh(big_root, &m.geometry)?;
             let n = o.positions.len();
             let mesh = MidgroundMesh {
                 normals: o.normals.clone().unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; n]),
@@ -155,7 +155,7 @@ impl MidgroundAssets {
         }
         let mut waves = Vec::new();
         for m in meshes.iter().filter(|m| m.material.effect.as_deref() == Some(FE_WAVE_EFFECT)) {
-            let o = crate::render::sky::midground::static_mesh(big_root, &m.geometry)?;
+            let o = ssx_bevy_render::sky::midground::static_mesh(big_root, &m.geometry)?;
             let n = o.positions.len();
             let colours = o.colours.clone().unwrap_or_else(|| vec![[255; 4]; n]);
             let mesh = MidgroundMesh {

@@ -20,7 +20,7 @@ use ssx_ui::library::{ImageId, Library};
 use ssx_ui::render::{Command, DrawItem, RenderList, Renderer, ScaleMode};
 use ssx_ui::shape::{GradientKind, GradientPaint, Paint};
 
-use crate::frame_task::FrameTask;
+use ssx_bevy_core::frame_task::FrameTask;
 
 pub const GRADIENT_ROWS: usize = 256;
 pub const DRAW_FLOATS: usize = 32;
@@ -419,6 +419,7 @@ impl Plugin for UiPlugin {
         .init_resource::<UiFrame>()
         .init_resource::<UiViewImages>()
         .init_resource::<UiHookDrawn>()
+        .init_resource::<UiEditorDraws>()
         .add_systems(Update, follow_ui_hook)
         .add_systems(PostUpdate, build_frame)
         .add_systems(Last, finish_frame);
@@ -444,7 +445,7 @@ impl UiHookSource {
 pub struct UiHookDrawn(pub Option<(u64, String)>);
 
 fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHookDrawn>) {
-    use crate::render::hooks::runtime::{self, HookRequest};
+    use ssx_bevy_render::hooks::runtime::{self, HookRequest};
     let Some(mut source) = source else { return };
     let generation = source.content.generation();
     if source.seen == Some(generation) {
@@ -474,12 +475,15 @@ fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHook
 
 const HUD_LAYOUT_FONT: &str = "DIN Mittelschrift Std";
 
+#[derive(Resource, Default)]
+pub struct UiEditorDraws(pub Vec<ssx_ui::render::overlay::OverlayDraw>);
+
 pub fn build_frame(
     time: Res<Time>,
     scene: Option<ResMut<UiScene>>,
     cameras: Query<&Camera, With<UiCamera>>,
     overlay: Option<Res<UiOverlay>>,
-    game: Option<Res<crate::shell::game_mode::GameUiRes>>,
+    editor: Option<Res<UiEditorDraws>>,
 ) {
     let Some(mut scene) = scene else { return };
     let Some(size) = cameras.iter().find_map(|c| c.physical_viewport_size()) else { return };
@@ -488,7 +492,7 @@ pub fn build_frame(
         font: o.font.clone(),
         images: o.images.clone(),
     });
-    let editor = game.as_deref().map(|g| g.hud_editor_draws()).unwrap_or_default();
+    let editor = editor.as_deref().map(|e| e.0.clone()).unwrap_or_default();
     if !editor.is_empty() {
         use ssx_ui::render::overlay::OverlayDraw;
         let o = overlay.get_or_insert_with(|| OverlayInput {

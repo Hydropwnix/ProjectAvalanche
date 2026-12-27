@@ -75,9 +75,9 @@ pub fn hook_flags(accepted: &Accepted) -> Vec<ShaderDefVal> {
 }
 
 pub const UI_HOOK_ENTRY: &str = "ui/gpu/ui_fill.wesl";
-pub const UI_FILL_SOURCE: &str = include_str!("../../../ssx-bevy/src/ui/gpu/ui_fill.wesl");
+pub const UI_FILL_SOURCE: &str = include_str!("../../../ssx-bevy-ui/src/gpu/ui_fill.wesl");
 pub const GLOBE_HOOK_ENTRY: &str = "ui/globe/render/globe.wesl";
-pub const GLOBE_SOURCE: &str = include_str!("../../../ssx-bevy/src/ui/globe/render/globe.wesl");
+pub const GLOBE_SOURCE: &str = include_str!("../../../ssx-bevy-ui/src/globe/render/globe.wesl");
 
 pub fn included_entry(entry: &str) -> Option<&'static str> {
     match entry {

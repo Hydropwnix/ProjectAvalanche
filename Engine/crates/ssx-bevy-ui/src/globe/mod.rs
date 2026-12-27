@@ -1,7 +1,7 @@
 mod backdrop;
 mod dump;
 mod midground;
-pub(crate) mod render;
+pub mod render;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -51,8 +51,8 @@ pub struct GlobeHooks {
 
 struct GlobeHookSources {
     assets: std::sync::Weak<GlobeAssets>,
-    earth: crate::render::hooks::follow::HookSource,
-    halo: crate::render::hooks::follow::HookSource,
+    earth: ssx_bevy_render::hooks::follow::HookSource,
+    halo: ssx_bevy_render::hooks::follow::HookSource,
 }
 
 fn follow_hooks(
@@ -60,8 +60,8 @@ fn follow_hooks(
     mut hooks: ResMut<GlobeHooks>,
     mut sources: bevy::prelude::Local<Option<GlobeHookSources>>,
 ) {
-    use crate::render::hooks::follow::HookSource;
-    use crate::render::hooks::runtime::HookRequest;
+    use ssx_bevy_render::hooks::follow::HookSource;
+    use ssx_bevy_render::hooks::runtime::HookRequest;
     use ssx_content::shader::HookFamily;
     let Some(assets) = view.assets.as_ref() else { return };
     let fresh = match sources.as_mut() {
@@ -286,7 +286,7 @@ fn texture_and_source(big_root: &Path, rel: &str) -> Result<(GlobeTexture, Strin
 }
 
 fn mesh(big_root: &Path, rel: &str) -> Result<GlobeMesh> {
-    let m = crate::render::sky::midground::static_mesh(big_root, rel)?;
+    let m = ssx_bevy_render::sky::midground::static_mesh(big_root, rel)?;
     let uvs = m.uv0.clone().unwrap_or_else(|| vec![[0.0, 0.0]; m.positions.len()]);
     Ok(GlobeMesh { positions: m.positions, uvs, indices: m.indices })
 }

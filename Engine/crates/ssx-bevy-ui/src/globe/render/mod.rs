@@ -19,9 +19,9 @@ use bevy::shader::Shader;
 use super::super::UiCamera;
 use super::dump::{self, Dumps};
 use super::{GlobeSystems, GlobeView};
-use crate::render::post::adapt::HdrAdaptation;
 use pipelines::{Pipelines, init};
 use prepare::prepare;
+use ssx_bevy_render::post::adapt::HdrAdaptation;
 use upload::{MeshBuffers, MidgroundGpu, Targets, target_texture};
 
 const HDR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
@@ -43,7 +43,7 @@ struct GlobeShaders {
     waves: Handle<Shader>,
 }
 
-pub(crate) fn added_shaders() -> [Shader; 7] {
+pub fn added_shaders() -> [Shader; 7] {
     [
         Shader::from_wesl(GLOBE_SOURCE, format!("embedded://ssx_bevy/{HOOK_ENTRY}")),
         Shader::from_wgsl(include_str!("globe_post.wgsl"), "ui/globe/render/globe_post.wgsl"),
@@ -56,7 +56,7 @@ pub(crate) fn added_shaders() -> [Shader; 7] {
 }
 
 pub(super) fn build(app: &mut App) {
-    crate::render::sky::load_wave_library(app);
+    ssx_bevy_render::sky::load_wave_library(app);
     let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
     let [globe, post, midground, backdrop, fade, clouds, waves] = added_shaders().map(|s| shaders.add(s));
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {

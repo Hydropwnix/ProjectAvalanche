@@ -55,7 +55,7 @@ struct FadeGpu {
     draw: bool,
 }
 
-pub(crate) fn added_shaders() -> [Shader; 1] {
+pub fn added_shaders() -> [Shader; 1] {
     [Shader::from_wgsl(include_str!("screen_fade.wgsl"), "ui/screen_fade.wgsl")]
 }
 
