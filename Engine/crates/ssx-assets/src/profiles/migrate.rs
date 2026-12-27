@@ -45,7 +45,7 @@ fn old_files(app: &Path) -> Result<Vec<(&'static str, PathBuf)>, ProfileError> {
 
 fn settings_name(app: &Path) -> (Option<String>, Option<String>) {
     let path = app.join("settings.json");
-    let members = match crate::settings_file::read_object(&path) {
+    let members = match ssx_config::settings_file::read_object(&path) {
         Ok(m) => m,
         Err(e) => return (None, Some(format!("settings.json cannot be read: {e:#}"))),
     };

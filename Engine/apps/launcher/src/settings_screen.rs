@@ -175,8 +175,8 @@ impl Launcher {
                 (s.music, s.music_volume, s.sfx, s.sfx_volume) = (d.music, d.music_volume, d.sfx, d.sfx_volume);
             }
             SettingsTab::Gameplay => {
-                (s.language, s.range_movies, s.boot_movie, s.menu_focus, s.button_icons) =
-                    (d.language, d.range_movies, d.boot_movie, d.menu_focus, d.button_icons);
+                (s.language, s.range_movies, s.menu_focus, s.button_icons) =
+                    (d.language, d.range_movies, d.menu_focus, d.button_icons);
                 (s.camera_cycle_forward, s.smooth_close_camera, s.keep_camera) =
                     (d.camera_cycle_forward, d.smooth_close_camera, d.keep_camera);
                 (s.globe_memory, s.gear_by_perk) = (d.globe_memory, d.gear_by_perk);

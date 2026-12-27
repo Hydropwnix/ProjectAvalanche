@@ -103,7 +103,7 @@ impl Screen {
     }
 
     fn items(&mut self) -> Vec<(Vec<String>, String, i32)> {
-        let mut lib = crate::display::tests::empty_lib();
+        let mut lib = ssx_gfx::testkit::empty_lib();
         let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
         let mut cx = vm.ctx(&mut lib, &mut player);
         let list = build(&mut self.fe, &mut cx, &mut self.loc, DP_ITEMS).expect("the items");
@@ -162,7 +162,7 @@ fn offline_the_provider_stays_as_the_front_end_had_it() {
     s.act(&mut none, "A_ActivityFeedFriendViewProfile", 0.0);
     s.act(&mut none, "A_ActivityFeedFriendBack", 0.0);
     assert!(s.fe.publish.is_empty() && s.nav.is_empty(), "{:?} {:?}", s.fe.publish, s.nav);
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     for dp in [DP_ITEMS, DP_DETAILS, DP_HEADING, DP_INDEX, DP_CHALLENGES, DP_CHALLENGE_INDEX, DP_LOCKED, DP_ONLINE] {
@@ -254,7 +254,7 @@ fn the_rows_are_the_records_and_the_ports_rows_with_the_builders_fields() {
     assert_eq!(items[3].0, with(&["eventAdvance"]), "the port's sent request (state 2)");
     assert_eq!(items[4].0, with(&["eventAdvance"]), "a player to add (state 1)");
     s.act(&mut quiet(), "A_ActivityFeedFriendHighlightItem", 2.0);
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");
@@ -273,7 +273,7 @@ fn the_rows_are_the_records_and_the_ports_rows_with_the_builders_fields() {
 #[test]
 fn the_port_s_rows_show_no_online_status() {
     let (mut s, _fake) = connected();
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     for (row, name, online) in [(2.0, "pia", "TXT_ONLINE_STATUS_0"), (3.0, "sam", ""), (4.0, "Add a Rival", "")] {
@@ -397,7 +397,7 @@ fn the_hide_and_show_and_the_card_s_sync_re_post_the_globe_s_node() {
 }
 
 fn advance(s: &mut Screen, row: usize) -> Option<(String, f64)> {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let list = build(&mut s.fe, &mut cx, &mut s.loc, DP_ITEMS).expect("the items");
@@ -461,7 +461,7 @@ fn a_on_a_sent_request_opens_its_card_and_without_the_layer_a_request_row_stays_
     assert_eq!(named(&mut s), [("ann".to_string(), 0), ("pia".to_string(), 2)]);
     assert_eq!(advance(&mut s, 1), None, "the console's state-2 row");
     s.act(&mut quiet(), "A_ActivityFeedFriendHighlightItem", 1.0);
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");

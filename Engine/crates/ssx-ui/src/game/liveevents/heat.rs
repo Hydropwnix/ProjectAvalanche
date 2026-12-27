@@ -125,7 +125,7 @@ impl LiveEvents {
         if new != old && (new == ready || old == ready) {
             if buy_in > 0 {
                 let amount = if new == ready { buy_in.wrapping_neg() } else { buy_in };
-                super::run::fe_credit(p, amount, true, true);
+                super::fee::credit(p.profile, p.values, amount, true, true);
             }
             p.values.set_bool(disc_ui::PAUSE_MENU_DISABLE, new == ready);
         }

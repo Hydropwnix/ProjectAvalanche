@@ -54,7 +54,7 @@ fn with_board(s: &mut Screen) {
 }
 
 fn challenge_rows(s: &mut Screen) -> Vec<(Vec<String>, String, String, bool)> {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let list = build(&mut s.fe, &mut cx, &mut s.loc, DP_CHALLENGES).expect("the challenges");
@@ -213,7 +213,7 @@ fn a_friends_custom_event_is_counted_listed_first_refreshed_and_started() {
     assert_eq!(zed.events, 0, "not in the event's member map");
     s.act(&mut fake, "A_ActivityFeedFriendHighlightItem", 0.0);
     {
-        let mut lib = crate::display::tests::empty_lib();
+        let mut lib = ssx_gfx::testkit::empty_lib();
         let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
         let mut cx = vm.ctx(&mut lib, &mut player);
         build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");

@@ -60,6 +60,7 @@ pub const FILES: &[PortFile] = port_flow![
     false "popups/ava_friends_card_sent.pop",
     false "popups/ava_friends_card_potential.pop",
     false "popups/ava_friends_message.pop",
+    false "popups/ava_event_removed.pop",
     false "nav/overlay.json",
     true "viewmodels/avaserverbrowser.vm",
     true "viewmodels/avabrowserfilters.vm",

@@ -6,6 +6,8 @@ use ssx_content::hash::{ContentIndex, hash_files};
 
 pub const INDEX_FILE: &str = "content.tsv";
 
+pub const MIN_REFUSED_BYTES: u64 = 64;
+
 pub struct HashRun {
     pub index: ContentIndex,
     pub bytes: u64,

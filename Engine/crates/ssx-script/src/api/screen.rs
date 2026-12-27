@@ -128,7 +128,7 @@ fn unplace(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
 
 // PORT(choice): `screen.call`'s values are copied as a remote event's are (64 KiB in all, strings of 64 KiB, tables
 // nested 16 deep: `ValueLimits::REMOTE`, equal to the movie side's cap on one call,
-// `ssx_ui::avm1::bridge::caps::CALL_BYTES`), without elements (a movie has nothing to take one into); the console had
+// `ssx_gfx::avm1::bridge::caps::CALL_BYTES`), without elements (a movie has nothing to take one into); the console had
 // no packages and no Luau.
 const CALL_LIMITS: ValueLimits = ValueLimits { elements: false, ..ValueLimits::REMOTE };
 

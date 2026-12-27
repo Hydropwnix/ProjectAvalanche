@@ -4,7 +4,7 @@ use crate::game::fe::fade::FADE_IN;
 use crate::game::fe::frame_state::FrameState;
 
 fn fe_update(ui: &mut GameUi) {
-    let (mut vm, mut lib, mut player) = (Vm::new(), crate::display::tests::empty_lib(), Player::new());
+    let (mut vm, mut lib, mut player) = (Vm::new(), ssx_gfx::testkit::empty_lib(), Player::new());
     ui.fe_update(&mut vm, &mut lib, &mut player, 1.0 / FE_HZ, None);
 }
 

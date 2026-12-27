@@ -2,6 +2,8 @@
 	"actions":
 		[
 			{ "viewname": "A_AvaSingleplayer", "actionname": "A_AvaSingleplayer" },
+			{ "viewname": "A_AvaGlobalEvents", "actionname": "A_AvaGlobalEvents" },
+			{ "viewname": "A_AvaRiderNet", "actionname": "A_AvaRiderNet" },
 			{ "viewname": "A_AvaMultiplayer", "actionname": "A_AvaMultiplayer" },
 			{ "viewname": "A_AvaMaps", "actionname": "A_AvaMaps" },
 			{ "viewname": "A_AvaOptions", "actionname": "A_AvaOptions" },

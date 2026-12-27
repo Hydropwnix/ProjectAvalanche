@@ -2,16 +2,16 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::{Map, Value as Json};
-use ssx_assets::display::{DisplaySettings, WindowMode};
-use ssx_assets::port_options::{
-    AnisotropicFiltering, AntiAliasing, BootMovie, ButtonIcons, Fps, FrameLimit, GraphicsLevers, GraphicsPreset,
-    GraphicsSupport, MenuFocus, PerfOverlay, Qol, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing,
+use ssx_config::display::{DisplaySettings, WindowMode};
+use ssx_config::port_options::{
+    AnisotropicFiltering, AntiAliasing, ButtonIcons, Fps, FrameLimit, GraphicsLevers, GraphicsPreset, GraphicsSupport,
+    MenuFocus, PerfOverlay, Qol, RETIRED_MEMBERS, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing,
     UiLevels, ViewDistance,
 };
 
 use crate::game::loc::Localization;
 
-pub const MAX_FILE: u64 = ssx_assets::settings_file::MAX_FILE;
+pub const MAX_FILE: u64 = ssx_config::settings_file::MAX_FILE;
 
 // PORT(choice): "Player", the port's offline gamertag (`USER_gamertag`); the player sets a name in Options, Player
 // Name; the console's gamertag comes from Xbox Live.
@@ -30,8 +30,6 @@ const RANGE_MOVIES: [(RangeMovies, &str); 2] = [
     (RangeMovies::EveryTime, "TXT_AVA_OPT_RANGE_MOVIES_EVERY_TIME"),
     (RangeMovies::FirstTimeOnly, "TXT_AVA_OPT_RANGE_MOVIES_FIRST_TIME_ONLY"),
 ];
-const BOOT_MOVIES: [(BootMovie, &str); 2] =
-    [(BootMovie::EveryStart, "TXT_AVA_OPT_BOOT_MOVIE_EVERY_START"), (BootMovie::Skip, "TXT_AVA_OPT_BOOT_MOVIE_SKIP")];
 const PERF_OVERLAYS: [(PerfOverlay, &str); 4] = [
     (PerfOverlay::Off, "TXT_OFF"),
     (PerfOverlay::Fps, "TXT_AVA_OPT_PERF_OVERLAY_FPS"),
@@ -108,7 +106,6 @@ pub struct PortSettings {
     pub sfx: bool,
     pub sfx_volume: f32,
     pub range_movies: RangeMovies,
-    pub boot_movie: BootMovie,
     pub menu_focus: MenuFocus,
     pub button_icons: ButtonIcons,
     pub hud_layout: crate::game::hud::layout::HudLayout,
@@ -155,7 +152,6 @@ impl Default for PortSettings {
             sfx: true,
             sfx_volume: 1.0,
             range_movies: RangeMovies::EveryTime,
-            boot_movie: BootMovie::EveryStart,
             menu_focus: MenuFocus::FirstItem,
             button_icons: ButtonIcons::Xbox360,
             hud_layout: Default::default(),
@@ -266,12 +262,6 @@ impl PortSettings {
                 None => bad(RangeMovies::MEMBER),
             }
         }
-        if let Some(x) = m.get(BootMovie::MEMBER) {
-            match x.as_str().and_then(BootMovie::from_name) {
-                Some(v) => s.boot_movie = v,
-                None => bad(BootMovie::MEMBER),
-            }
-        }
         if let Some(x) = m.get(PerfOverlay::MEMBER) {
             match x.as_str().and_then(PerfOverlay::from_name) {
                 Some(v) => s.perf_overlay = v,
@@ -346,7 +336,6 @@ impl PortSettings {
         m.insert(ViewDistance::MEMBER.into(), Json::from(self.view_distance.meters()));
         m.insert("music".into(), Json::String(music.into()));
         m.insert(RangeMovies::MEMBER.into(), Json::String(self.range_movies.name().into()));
-        m.insert(BootMovie::MEMBER.into(), Json::String(self.boot_movie.name().into()));
         m.insert(MenuFocus::MEMBER.into(), Json::String(self.menu_focus.name().into()));
         if self.button_icons == ButtonIcons::default() {
             m.remove(ButtonIcons::MEMBER);
@@ -414,17 +403,17 @@ pub enum SaveError {
 }
 
 pub fn read_file(path: &Path) -> Result<Map<String, Json>> {
-    ssx_assets::settings_file::read_object(path)
+    ssx_config::settings_file::read_object(path)
 }
 
 pub fn save_file(path: &Path, kept: &PortSettings, s: &PortSettings) -> Result<(), SaveError> {
-    use ssx_assets::settings_file::{UpdateError, merge_changes, update_object};
+    use ssx_config::settings_file::{UpdateError, merge_changes, update_object};
     let (mut base, mut ours) = (Map::new(), Map::new());
     kept.write_json(&mut base);
     s.write_json(&mut ours);
     match update_object(path, |m| {
         merge_changes(m, &base, &ours, 2);
-        for member in Qol::RETIRED_MEMBERS {
+        for member in RETIRED_MEMBERS {
             m.remove(member);
         }
         Ok(())
@@ -437,12 +426,12 @@ pub fn save_file(path: &Path, kept: &PortSettings, s: &PortSettings) -> Result<(
 }
 
 pub fn replace_unreadable(path: &Path, s: &PortSettings) -> Result<std::path::PathBuf> {
-    let format = ssx_assets::settings_file::FORMAT;
+    let format = ssx_config::settings_file::FORMAT;
     ssx_files::newer::Syntax::Json.check_file(path, format).with_context(|| path.display().to_string())?;
     let aside = super::files::move_aside(path).with_context(|| format!("moving {} aside", path.display()))?;
     let mut m = Map::new();
     s.write_json(&mut m);
-    ssx_assets::settings_file::update_object(path, |file| {
+    ssx_config::settings_file::update_object(path, |file| {
         file.extend(m);
         Ok(())
     })
@@ -476,7 +465,6 @@ pub enum Item {
     Sfx,
     SfxVolume,
     RangeMovies,
-    BootMovie,
     MenuFocus,
     CameraCycle,
     SmoothCloseCamera,
@@ -526,7 +514,7 @@ impl Page {
             ],
             Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
             Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume],
-            Page::Movies => &[Item::RangeMovies, Item::BootMovie],
+            Page::Movies => &[Item::RangeMovies],
             Page::Menus => {
                 &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk, Item::ButtonIcons, Item::AchievementNotices]
             }
@@ -555,7 +543,7 @@ const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::Se
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 33] = [
+const ALL: [Item; 32] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
@@ -580,7 +568,6 @@ const ALL: [Item; 33] = [
     Item::Sfx,
     Item::SfxVolume,
     Item::RangeMovies,
-    Item::BootMovie,
     Item::MenuFocus,
     Item::CameraCycle,
     Item::SmoothCloseCamera,
@@ -629,7 +616,6 @@ impl Item {
             Item::Sfx => "ava_opt_sfx",
             Item::SfxVolume => "ava_opt_sfx_volume",
             Item::RangeMovies => "ava_opt_range_movies",
-            Item::BootMovie => "ava_opt_boot_movie",
             Item::MenuFocus => "ava_opt_menu_focus",
             Item::CameraCycle => "ava_opt_camera_cycle",
             Item::SmoothCloseCamera => "ava_opt_smooth_close_camera",
@@ -673,7 +659,6 @@ impl Item {
             Item::Sfx => "TXT_AVA_OPT_SFX",
             Item::SfxVolume => "TXT_AVA_OPT_SFX_VOLUME",
             Item::RangeMovies => "TXT_AVA_OPT_RANGE_MOVIES",
-            Item::BootMovie => "TXT_AVA_OPT_BOOT_MOVIE",
             Item::MenuFocus => "TXT_AVA_OPT_MENU_FOCUS",
             Item::CameraCycle => "TXT_AVA_OPT_CAMERA_CYCLE",
             Item::SmoothCloseCamera => "TXT_AVA_OPT_SMOOTH_CLOSE_CAMERA",
@@ -751,7 +736,6 @@ impl Item {
             Item::MusicVolume => s.music_volume = defaults.music_volume,
             Item::SfxVolume => s.sfx_volume = defaults.sfx_volume,
             Item::RangeMovies => s.range_movies = defaults.range_movies,
-            Item::BootMovie => s.boot_movie = defaults.boot_movie,
             Item::MenuFocus => s.menu_focus = defaults.menu_focus,
             Item::ButtonIcons => s.button_icons = defaults.button_icons,
             #[cfg(feature = "net")]
@@ -830,7 +814,6 @@ impl Item {
             Item::MusicVolume => volume_step(s.music_volume).to_string(),
             Item::SfxVolume => volume_step(s.sfx_volume).to_string(),
             Item::RangeMovies => loc.text(RANGE_MOVIES.iter().find(|x| x.0 == s.range_movies).map_or("", |x| x.1)),
-            Item::BootMovie => loc.text(BOOT_MOVIES.iter().find(|x| x.0 == s.boot_movie).map_or("", |x| x.1)),
             Item::MenuFocus => loc.text(MENU_FOCUS.iter().find(|x| x.0 == s.menu_focus).map_or("", |x| x.1)),
             Item::ButtonIcons => loc.text(BUTTON_ICONS.iter().find(|x| x.0 == s.button_icons).map_or("", |x| x.1)),
             #[cfg(feature = "net")]
@@ -928,10 +911,6 @@ impl Item {
                 s.range_movies = wrap(&RangeMovies::ALL, s.range_movies, next);
                 true
             }
-            Item::BootMovie => {
-                s.boot_movie = wrap(&BootMovie::ALL, s.boot_movie, next);
-                true
-            }
             Item::MenuFocus => {
                 s.menu_focus = wrap(&MenuFocus::ALL, s.menu_focus, next);
                 true
@@ -982,7 +961,7 @@ pub fn frame_limit_label(l: FrameLimit, refresh_mhz: Option<u32>, loc: &mut Loca
     match l {
         FrameLimit::Off => loc.text("TXT_OFF"),
         FrameLimit::RefreshRate => {
-            match refresh_mhz.filter(|r| ssx_assets::port_options::REFRESH_CAP_MHZ.contains(r)) {
+            match refresh_mhz.filter(|r| ssx_config::port_options::REFRESH_CAP_MHZ.contains(r)) {
                 Some(mhz) => loc.format("TXT_AVA_OPT_FRAME_LIMIT_REFRESH", &[&hz_number(mhz, loc)]),
                 None => loc.text("TXT_AVA_OPT_FRAME_LIMIT_REFRESH_NONE"),
             }
@@ -1034,11 +1013,11 @@ mod tests {
         let (s, problems) = PortSettings::from_json(&serde_json::json!({
             "iso": "/x.iso", "subdivide": 1, "shading": "Height", "vsync": false, "music": "Off",
             "music_volume": 0.37, "sfx": "yes", "sfx_volume": 2.5, "particles": false, "unknown": [1],
-            "range_movies": "FirstTimeOnly", "boot_movie": "Skip", "menu_focus": "LastItem"
+            "range_movies": "FirstTimeOnly", "menu_focus": "LastItem"
         }));
         assert_eq!(
-            (s.subdivide, s.vsync, s.music, s.particles, s.range_movies, s.boot_movie),
-            (1, false, Music::Off, false, RangeMovies::FirstTimeOnly, BootMovie::Skip)
+            (s.subdivide, s.vsync, s.music, s.particles, s.range_movies),
+            (1, false, Music::Off, false, RangeMovies::FirstTimeOnly)
         );
         assert_eq!(s.menu_focus, MenuFocus::LastItem);
         assert!(s.sfx && problems.len() == 1 && problems[0].contains("`sfx`"));
@@ -1052,8 +1031,6 @@ mod tests {
             serde_json::json!({"music_volume": "1"}),
             serde_json::json!({"range_movies": "first-time-only"}),
             serde_json::json!({"range_movies": true}),
-            serde_json::json!({"boot_movie": "skip"}),
-            serde_json::json!({"boot_movie": 1}),
             serde_json::json!({"menu_focus": "last-item"}),
             serde_json::json!({"menu_focus": 1}),
         ] {
@@ -1152,7 +1129,7 @@ mod tests {
         }
         let mut m = Map::new();
         PortSettings::default().write_json(&mut m);
-        assert!(Qol::RETIRED_MEMBERS.iter().all(|r| !m.contains_key(*r)), "{m:?}");
+        assert!(RETIRED_MEMBERS.iter().all(|r| !m.contains_key(*r)), "{m:?}");
         assert_eq!(Item::of_dp("dp_ava_opt_smooth_trails"), None);
 
         let dir = std::env::temp_dir().join(format!("ava-options-retired-{}", std::process::id()));
@@ -1166,6 +1143,40 @@ mod tests {
         save_file(&path, &kept, &s).unwrap();
         let m = read_file(&path).unwrap();
         assert!(!m.contains_key("smooth_trails"), "{m:?}");
+        assert_eq!(
+            (&m["future"], &m["vsync"], &m["player_name"]),
+            (&Json::from(1), &Json::Bool(true), &Json::from("Elise"))
+        );
+        assert_eq!(m["music_volume"], 0.5);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_old_boot_movie_member_reads_without_a_note_and_is_dropped_at_the_save() {
+        for value in ["EveryStart", "Skip", "skip", ""].map(Json::from).into_iter().chain([
+            serde_json::json!(true),
+            serde_json::json!(1),
+            Json::Null,
+            serde_json::json!({ "x": [1] }),
+        ]) {
+            let (s, p) = PortSettings::from_json(&serde_json::json!({ "boot_movie": value, "vsync": false }));
+            assert!(s == PortSettings { vsync: false, ..PortSettings::default() } && p.is_empty(), "{value}: {p:?}");
+        }
+        let mut m = Map::new();
+        PortSettings::default().write_json(&mut m);
+        assert!(!m.contains_key("boot_movie"), "{m:?}");
+        assert_eq!(Item::of_dp("dp_ava_opt_boot_movie"), None);
+
+        let dir = std::env::temp_dir().join(format!("ava-options-boot-movie-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"boot_movie": "Skip", "future": 1, "vsync": true, "player_name": "Elise"}"#).unwrap();
+        let kept = PortSettings::from_json(&Json::Object(read_file(&path).unwrap())).0;
+        let s = PortSettings { music_volume: 0.5, ..kept.clone() };
+        save_file(&path, &kept, &s).unwrap();
+        let m = read_file(&path).unwrap();
+        assert!(!m.contains_key("boot_movie"), "{m:?}");
         assert_eq!(
             (&m["future"], &m["vsync"], &m["player_name"]),
             (&Json::from(1), &Json::Bool(true), &Json::from("Elise"))
@@ -1259,11 +1270,6 @@ mod tests {
         assert!(Item::RangeMovies.step(&mut s, false) && s.range_movies == RangeMovies::FirstTimeOnly);
         Item::RangeMovies.reset(&mut s, &PortSettings::default());
         assert_eq!(s.range_movies, RangeMovies::EveryTime);
-        assert!(Item::BootMovie.step(&mut s, true) && s.boot_movie == BootMovie::Skip);
-        assert!(Item::BootMovie.step(&mut s, false) && s.boot_movie == BootMovie::EveryStart);
-        assert!(Item::BootMovie.step(&mut s, false) && s.boot_movie == BootMovie::Skip);
-        Item::BootMovie.reset(&mut s, &PortSettings::default());
-        assert_eq!(s.boot_movie, BootMovie::EveryStart);
         assert!(Item::MenuFocus.step(&mut s, true) && s.menu_focus == MenuFocus::LastItem);
         assert!(Item::MenuFocus.step(&mut s, false) && s.menu_focus == MenuFocus::FirstItem);
         assert!(Item::MenuFocus.step(&mut s, false) && s.menu_focus == MenuFocus::LastItem);

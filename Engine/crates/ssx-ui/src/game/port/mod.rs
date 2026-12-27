@@ -31,8 +31,10 @@ pub const FILES: &[(&str, &str)] = port_files![
     // PORT(choice): the hub's rows show the item's name only, 60 px high: its cell plays `components.MainMenuCell`'s
     // title-only frames (`Off->Highlight`, `Highlight`, `Unhighlight`: the bottom line at 53 px, 20 px above the
     // `…Info` set's 73, a row of 60 where the `…Info` row is `DEFAULT_HEIGHT` 80) instead of the `…Info` set the class
-    // always plays; six rows make a panel of 6 · 60 − 5 · 10 + 5 − 14 = 301 px (421 with 80-px rows, to y 639 of 720);
-    // the disc has no such menu (its main menu shows a description under each of its items).
+    // always plays; its eight rows (round avamenu1: Global Events and RiderNet added) make a panel of
+    // 8 · 60 − 7 · 10 + 5 − 14 = 401 px, from y 218 to 619 of 720, all rows shown without scrolling (561 with 80-px
+    // rows, past the stage's bottom); the disc has no such menu (its main menu shows a description under each of its
+    // items).
     "views/ava_hub.json",
     // PORT(choice): the maps' list is laid out as the disc's track listing (views/activityfeedtracklisting.gfx): a
     // header band (`components.Panel`, 38 high, at (90, 219), the listing's at (90, 183)) with its column labels in DIN
@@ -169,6 +171,11 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_friends_card_sent.pop",
     "popups/ava_friends_card_potential.pop",
     "popups/ava_friends_message.pop",
+    // PORT(choice): a ride in a custom event the service withdrew ends with the port's message (round rnwithdrawtell1):
+    // title and body the port's English words in every language (`TXT_AVA_EVENT_REMOVED_TITLE`,
+    // `TXT_AVA_EVENT_REMOVED`), the disc's `TXT_OK`, raised on `Gameplay` over every popup (`nav/overlay.json`), its OK
+    // the gameplay's quit for a disconnection. The console had no withdrawal.
+    "popups/ava_event_removed.pop",
     "strings/eng_us.json",
     "credits.json",
     "third_party.json",
@@ -398,7 +405,7 @@ impl crate::game::GameUi {
             port.layouts.push(Layout::parse(&path, &read_text(files, &path)?).map_err(anyhow::Error::msg)?);
         }
         fe.ava.hub.on = true;
-        fe.ava.intro.on = true;
+        crate::game::fe::ava::intro::turn_on(fe, &mut self.values);
         self.port = Some(port);
         Ok(())
     }

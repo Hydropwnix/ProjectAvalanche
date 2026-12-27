@@ -74,6 +74,9 @@ fn success(fe: &mut FrontEnd, env: &mut FeEnv) {
 fn cancel(fe: &mut FrontEnd, env: &mut FeEnv) {
     let mode = take_mode(env);
     fe.note(format!("do_reconnect_cancel (0x82598710): ONLINE_RECONNECTING_MODE {mode}"));
-    let screen = if mode == 2 { id::EXPLORE_RANGE } else { id::MAIN_MENU };
-    fe.go_to_screen(env, screen);
+    if mode == 2 {
+        fe.go_to_screen(env, id::EXPLORE_RANGE);
+    } else if !crate::game::fe::ava::hub::back_from_mode(fe, env, i64::from(mode)) {
+        fe.go_to_screen(env, id::MAIN_MENU);
+    }
 }

@@ -158,7 +158,7 @@ mod tests {
 
     impl Call {
         fn new() -> Self {
-            Call { vm: Vm::new(), lib: crate::display::tests::empty_lib(), player: Player::new() }
+            Call { vm: Vm::new(), lib: ssx_gfx::testkit::empty_lib(), player: Player::new() }
         }
 
         fn run(&mut self, requests: &[(&str, f64, f64, bool, f64)], length: Option<f64>) -> Vec<(String, Vec<String>)> {

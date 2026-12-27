@@ -5,7 +5,7 @@ use ssx_formats::attrib::Value as AttribValue;
 use ssx_formats::attrib::collection::FieldData;
 use ssx_formats::attrib::fnv1;
 
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 
 use crate::game::fe::loading::AttribDb;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd};

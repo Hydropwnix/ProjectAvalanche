@@ -174,7 +174,7 @@ mod tests {
     use super::*;
     use crate::avm1::Vm;
     use crate::display::Player;
-    use crate::display::tests::{depth, empty_lib, text_movie};
+    use ssx_gfx::testkit::{depth, empty_lib, text_movie};
 
     #[test]
     fn set_display_info_puts_a_text_fields_corner() {

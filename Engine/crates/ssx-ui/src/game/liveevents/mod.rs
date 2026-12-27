@@ -8,6 +8,7 @@ pub mod create;
 pub mod disconnect;
 pub mod drops;
 pub mod enter;
+pub mod fee;
 pub mod front;
 pub mod ghost_task;
 pub mod heat;
@@ -39,6 +40,11 @@ pub mod lane {
     pub const INFO: Lane = Lane { component: Component::LiveEvents, id: 201 };
     pub const LAST_CALL: Lane = Lane { component: Component::LiveEvents, id: 202 };
     pub const OVER: Lane = Lane { component: Component::LiveEvents, id: 203 };
+    // PORT(choice): a lane of the port's own beside the console's four, for the service's notice that a custom event
+    // was withdrawn; the console's LiveEvents switch 0x82AEE680 has the cases 200…203 (3.02's TU2 0x82ABF7D0 adds 204)
+    // and none removes an entry.
+    pub const REMOVED: Lane =
+        Lane { component: Component::LiveEvents, id: ssx_ridernet_proto::notifications::LIVE_EVENT_REMOVED };
 }
 
 pub mod ui {
@@ -140,9 +146,11 @@ pub enum Message {
     BracketFell { event: EventId, from: u32, to: u32 },
     InfoUpdated { event: EventId, drop: u32 },
     EventGone { event: EventId },
+    EventRemoved { event: EventId },
     JoinResult(i32),
     CreateResult(i32),
     SelectedGlobeNode { event: EventId },
+    CreateFee,
     LastCall { score: u32 },
     ShowResultsScreen,
     Busy(bool),
@@ -233,6 +241,7 @@ pub struct LiveEvents {
     pub nis_ready_loop: bool,
     pub bigworld_enabled: bool,
     pub bigworld: bigworld::BigWorld,
+    pub removed_ride: Option<EventId>,
     pub messages: Vec<Message>,
     pub notes: Vec<String>,
 }
@@ -249,7 +258,12 @@ impl LiveEvents {
     }
 
     pub fn online_update(&mut self, p: &mut Parts<'_>) {
+        if self.cache.removed_note.is_none() {
+            self.cache.removed_note = Some(p.notifications.subscribe(lane::REMOVED));
+        }
+        let posted = self.messages.len();
         self.cache.notifications(&mut self.messages);
+        self.ride_removed(posted);
         for b in std::mem::take(&mut self.cache.forwarded) {
             self.ridden_brackets(p, &b);
         }
@@ -270,6 +284,7 @@ impl LiveEvents {
             messages: &mut self.messages,
             notifications: p.notifications,
             drops: &mut *p.drops,
+            executable: self.executable,
         };
         self.cache.tick(&mut f);
         self.event_expired(p);
@@ -293,7 +308,10 @@ impl LiveEvents {
         let record = self.event();
         for m in &self.messages {
             let Message::Expired { track, event, pool, players } = *m else { continue };
-            if !self.in_event_level && p.event_mode && players > 0 && pool > 0 {
+            // PORT(choice): a removed event's expiry shows no end message (it did not end with its pot shared, it was
+            // withdrawn); the console had no withdrawal.
+            let removed = self.cache.was_removed(event);
+            if !self.in_event_level && p.event_mode && players > 0 && pool > 0 && !removed {
                 let pot = p.loc.currency(pool, true);
                 // PORT(choice): a drop without a title key (no `ui_drop` of `TRCK`, or none of its `ge_drop`) shows an
                 // empty name: the console read the key from the zeroed default record (0x82365400 → 0x82EAA0D8), a null
@@ -320,5 +338,36 @@ impl LiveEvents {
                 top_friends::publish(p.values, p.loc, &p.friends.names, record, Some(brackets));
             }
         }
+    }
+}
+
+impl LiveEvents {
+    fn ride_removed(&mut self, posted: usize) {
+        let record = self.event();
+        for m in self.messages.get(posted..).unwrap_or_default() {
+            if let Message::EventRemoved { event } = *m
+                && record == Some(event)
+            {
+                self.removed_ride = Some(event);
+                self.notes.push(format!("liveevents: the record's event {} was removed", event.get()));
+            }
+        }
+        if self.removed_ride.is_some() && self.removed_ride != record {
+            self.removed_ride = None;
+        }
+    }
+
+    // PORT(choice): a ride in a withdrawn event ends with the port's message (`popups/ava_event_removed.pop`), then the
+    // gameplay's quit for a disconnection (`go_to_quit_stage_for_disconnection`, the drop screen after it); the
+    // console had no withdrawal.
+    pub fn removed_notice(&mut self) -> bool {
+        if self.removed_ride.is_some() && self.removed_ride != self.event() {
+            self.removed_ride = None;
+        }
+        if self.removed_ride.is_none() || !self.in_event_level || !self.notice {
+            return false;
+        }
+        self.removed_ride = None;
+        true
     }
 }

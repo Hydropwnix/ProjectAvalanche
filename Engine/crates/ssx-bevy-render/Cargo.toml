@@ -1,0 +1,56 @@
+[package]
+name = "ssx-bevy-render"
+description = "The game on Bevy, its renderer: terrain, objects, lighting, sky, post, shadows, the materials and the shader hooks."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+scripts = []
+net = []
+testkit = []
+
+[dependencies]
+ssx-bevy-core.workspace = true
+ssx-assets.workspace = true
+ssx-config.workspace = true
+ssx-content = { workspace = true, features = ["shader"] }
+ssx-formats.workspace = true
+ssx-physics.workspace = true
+ssx-ui.workspace = true
+bevy = { workspace = true, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "reflect_auto_register",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_anti_alias",
+    "smaa_luts",
+    "tonemapping_luts",
+    "ktx2",
+    "zstd_rust",
+    "bevy_ui",
+] }
+anyhow.workspace = true
+wgpu = { version = "30.0.1", default-features = false }
+naga.workspace = true
+wgpu-naga-bridge = "30.0.1"
+wesl.workspace = true
+half.workspace = true
+
+[dev-dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
+bevy = { workspace = true, features = ["bevy_winit", "x11", "wayland"] }
+
+[lints]
+workspace = true

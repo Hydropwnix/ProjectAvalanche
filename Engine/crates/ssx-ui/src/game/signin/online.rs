@@ -129,12 +129,21 @@ impl OnlineManager {
 
     // PORT(choice): the port's link stands for Blaze's connection: a check under way below 8 walks the connect's states
     // 6, 7, 8 (0x82C5A420 below 9, the timer 0x82C5C5B0 at 6, 0x82C5C4F0 below 8); the check answered is CONNECTED 9;
-    // the link lost (the check failed, a later request did, or the session ended) runs the disconnect 0x82BEF1F0 (9,
-    // only above 9) and the network's end at INITIALIZED 3 (only above 3) with the network-init timeout's error value
-    // 0x800D0000, the one value the console's hub passed when its network did not come up (its readers, the connect
-    // job 0x828A8E30 and the entitlement job 0x828A9130, only tell it from other non-zero values for a result that
-    // 0x824AE7B8 and 0x824AF720 then treat as any failure). The console's hub ran these states on Xbox Live's network
-    // and the redirector, which the PC port does not have; the login's states 10 and 11 are the login's
+    // the link lost (the check failed, a later request did, or the session ended) sets INITIALIZED 3 in one step from
+    // any state above 3, as the online service's setter 0x82C59298 does on the network's, the ping's and the
+    // connection's losses (user 0 follows it through the hub's listener 0x82BEF410 in the same call, so 11 falls to 3
+    // with one change; only the server's UserSessions notification 0x82C0B2E0 went through 8 first, the disconnect
+    // 0x82C59AF8), with the network-init timeout's error value 0x800D0000. The console's losses passed their path's
+    // value: 0x800D0000 for the network lost below 9 and for the connect's timeouts (the timer 0x82C5C5B0,
+    // 0x82C597B8), 0x40060000 for the network lost at 9 or more, 0x800E0000 for a failed ping (0x82C59818 →
+    // 0x82C59768), 0x40050000 for a ping's timeout (0x82BF2BD0 → the disconnect functor 0x82C59378), 0x40070000 for
+    // the network's `-dup` status and the UserSessions notification; the port's link does not tell them apart
+    // (its readers, the connect job 0x828A8E30 and the entitlement job 0x828A9130, tell 0x800D0000 from other non-zero
+    // values for a result that 0x824AE7B8 and 0x824AF720 then treat as any failure; the selector 0x82532180 takes
+    // 0x800D0000, 0x800E0000 and 0x40060000 alike). A check is under way only after a connect job's start, which sets
+    // 6 itself below 8 (0x82C5A420's one live caller is the connect job's 0x828A8D50: [`super::login::start_connect`]),
+    // so the link moves the hub up from 3 only for a connect job. The console's hub ran these states on Xbox Live's
+    // network and the redirector, which the PC port does not have; the login's states 10 and 11 are the login's
     // ([`super::login`]).
     pub fn pump(&mut self, link: Link) -> Vec<Transition> {
         let mut out = Vec::new();
@@ -155,9 +164,6 @@ impl OnlineManager {
                 }
             }
             Link::Unreachable | Link::SignedOut => {
-                if self.hub > hub::CONNECTED {
-                    set(self, hub::CONNECTED, 0);
-                }
                 if self.hub > hub::INITIALIZED {
                     set(self, hub::INITIALIZED, ERR_NETWORK_INIT);
                 }

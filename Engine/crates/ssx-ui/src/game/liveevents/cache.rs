@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Bound;
 
 use ssx_ridernet_proto::liveevents::{
@@ -6,12 +6,12 @@ use ssx_ridernet_proto::liveevents::{
     QueryPublicEvents, QueryPublicEventsRequest, ScoreId, SortOrder, SubscribeBrackets, SubscribeEventInfo,
     UnsubscribeBrackets, UnsubscribeEventInfo,
 };
-use ssx_ridernet_proto::notifications::{EventBrackets, EventInfo};
+use ssx_ridernet_proto::notifications::{EventBrackets, EventInfo, Notification};
 use ssx_ridernet_proto::online::{self, Online, OnlineError, Pending, RequestId, Status};
 use ssx_ridernet_proto::{DropKey, EntityId};
 
 use super::brackets::{NONE, at_least, raw};
-use super::drops::{DropHandle, GeneratedDrops, UiDrops};
+use super::drops::{self, DropHandle, GeneratedDrops, UiDrops};
 
 mod fill;
 pub mod presentation;
@@ -21,6 +21,26 @@ use crate::game::notifications::{Notifications, Subscription};
 pub const QUERY_PERIOD_S: f32 = 30.0;
 pub const INFO_PERIOD_S: f32 = 2.0;
 pub const RESUBSCRIBE_MS: u64 = 1000;
+
+// PORT(choice): 600 s. A withdrawal reaches a game within the moment by the service's notice
+// (`Notification::LiveEventRemoved`) and a game that was not connected then by the check on its next connection; this
+// slow re-ask covers only a notice lost to a bound (a connection's queue past `frame::MAX_CONNECTION_QUEUED` on the
+// service, a lane past `MAX_HELD` here), at one `queryEvent` per held custom event per period. The console had no
+// withdrawal.
+pub const CHECK_PERIOD_S: f32 = 600.0;
+// PORT(choice): 8 at a time, so a check of many held events never crowds the commands' lane. The console had no
+// such check.
+pub const MAX_CHECKS: usize = 8;
+// PORT(choice): 256, far above the removals a session meets; the oldest is forgotten first (its answers have long
+// come). The console had no removal.
+pub const MAX_REMOVED: usize = 256;
+pub const QUERY_RETRIES: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    Query { tries: u8 },
+    Check,
+}
 
 // PORT(choice): the port's limit on a service's answers: at most 1 024 events in the cache; an event beyond them is
 // not taken (a note says so). A real game stays far below it: one public event a wanted drop (at most 265 drops in a
@@ -145,6 +165,7 @@ pub struct Frame<'a> {
     pub messages: &'a mut Vec<Message>,
     pub notifications: &'a Notifications,
     pub drops: &'a mut dyn UiDrops,
+    pub executable: ssx_physics::executable::Executable,
 }
 
 #[derive(Debug, Default)]
@@ -171,7 +192,12 @@ pub struct EventCache {
     resubscribe_at: Option<u64>,
     pub brackets_note: Option<Subscription>,
     pub info_note: Option<Subscription>,
-    event_reqs: Vec<(EventId, Pending<QueryEvent>)>,
+    event_reqs: Vec<(EventId, Pending<QueryEvent>, Asked)>,
+    pub removed_note: Option<Subscription>,
+    removed: VecDeque<EventId>,
+    to_check: BTreeSet<EventId>,
+    checked_connections: u64,
+    check_timer: f32,
     pub no_completion: NoCompletion,
     pub presentations: presentation::Presentations,
     pub notes: Vec<String>,
@@ -241,11 +267,12 @@ impl EventCache {
             self.query_timer = QUERY_PERIOD_S;
         }
         self.sync_info(f);
+        self.reconcile(f);
     }
 
-    // PORT(choice): more wanted drops than one query takes (265, every ui_drop collection of the disc; a package's
-    // added drops can pass it) are asked in turns of 265, one turn a query (30 s), so every one is asked and the
-    // query is always one the service takes. The console named the whole set in one query (0x82417E68; the set
+    // PORT(choice): more wanted drops than one query takes (MAX_QUERY_TRACKS, 265; the disc's and both DLC packages'
+    // drops a query can name, 238, fit it) are asked in turns of 265, one turn a query (30 s), so every one is asked
+    // and the query is always one the service takes. The console named the whole set in one query (0x82417E68; the set
     // +0x9A634 had no cap).
     fn query_tracks(&mut self) -> Vec<DropKey> {
         let after = self.asked_last.filter(|_| self.tracks.len() > MAX_QUERY_TRACKS);
@@ -284,15 +311,18 @@ impl EventCache {
         let named = self.entries.iter().map(|e| e.presentation.as_str());
         self.dirty |= self.presentations.poll(f.online, named);
         let mut ended = Vec::new();
-        self.event_reqs.retain(|&(event, req)| match req.poll(f.online) {
+        self.event_reqs.retain(|&(event, req, asked)| match req.poll(f.online) {
             Status::Ready(end) => {
-                ended.push((event, end));
+                ended.push((event, asked, end));
                 false
             }
             Status::Pending => true,
         });
-        for (event, end) in ended {
-            self.event_answer(f, event, end);
+        for (event, asked, end) in ended {
+            match asked {
+                Asked::Query { tries } => self.event_answer(f, event, tries, end),
+                Asked::Check => self.check_answer(f, event, end),
+            }
         }
         self.no_completion.take(f.online);
     }
@@ -316,6 +346,11 @@ impl EventCache {
 
     fn public_events(&mut self, f: &mut Frame<'_>, answer: PublicEvents) {
         for d in answer.events {
+            // PORT(choice): a removed event's record in an answer sent before its removal is passed over, so the
+            // removal stands; the console had no removal.
+            if self.was_removed(d.event) {
+                continue;
+            }
             let i = match self.entries.iter().position(|e| e.event == d.event) {
                 Some(i) => i,
                 None if self.room(d.event) => {
@@ -354,14 +389,30 @@ impl EventCache {
         e.unk_natt = 1;
         e.public = false;
         self.entries.push(e);
+        self.ask(online, event, Asked::Query { tries: 0 });
+    }
+
+    fn ask(&mut self, online: &mut dyn Online, event: EventId, asked: Asked) {
         match online::send::<QueryEvent>(online, &EventRequest { event }) {
-            Ok(p) => self.event_reqs.push((event, p)),
+            Ok(p) => self.event_reqs.push((event, p, asked)),
             Err(err) => self.notes.push(format!("liveevents: event {} not asked: {err}", event.get())),
         }
     }
 
-    fn event_answer(&mut self, f: &mut Frame<'_>, event: EventId, end: Result<EventData, OnlineError>) {
+    fn event_answer(&mut self, f: &mut Frame<'_>, event: EventId, tries: u8, end: Result<EventData, OnlineError>) {
+        if end.is_err() && f.executable.retries_query_event() && tries < QUERY_RETRIES {
+            self.notes.push(format!(
+                "liveevents: event {} asked again ({} of {QUERY_RETRIES})",
+                event.get(),
+                tries + 1
+            ));
+            self.ask(f.online, event, Asked::Query { tries: tries + 1 });
+            return;
+        }
         match end {
+            // PORT(choice): the answer for a removed event, sent before its removal, is passed over, so the removal
+            // stands; the console had no removal.
+            Ok(d) if self.was_removed(d.event) => {}
             Ok(d) => {
                 let (entries, mut g) = self.split();
                 let found = entries.iter_mut().find(|e| e.event == d.event);
@@ -414,6 +465,11 @@ impl EventCache {
     }
 
     pub fn update(&mut self, event: EventId, state: &CompetingState) {
+        // PORT(choice): a competing answer for a removed event, sent before its removal, is passed over (its `ENDT`
+        // would bring the entry back); the console had no removal.
+        if self.was_removed(event) {
+            return;
+        }
         let Some(e) = self.get_mut(event) else { return };
         let was_joined = e.joined;
         e.unk_natt = state.user.unk_natt;
@@ -577,13 +633,18 @@ impl EventCache {
 impl EventCache {
     pub fn notifications(&mut self, messages: &mut Vec<Message>) {
         while let Some(n) = self.brackets_note.as_mut().and_then(Subscription::take) {
-            if let ssx_ridernet_proto::notifications::Notification::BracketInfoUpdated(b) = n {
+            if let Notification::BracketInfoUpdated(b) = n {
                 self.brackets_updated(b, messages);
             }
         }
         while let Some(n) = self.info_note.as_mut().and_then(Subscription::take) {
-            if let ssx_ridernet_proto::notifications::Notification::EventInfoUpdated(i) = n {
+            if let Notification::EventInfoUpdated(i) = n {
                 self.info_updated(i, messages);
+            }
+        }
+        while let Some(n) = self.removed_note.as_mut().and_then(Subscription::take) {
+            if let Notification::LiveEventRemoved(e) = n {
+                self.remove_event(e.event, messages);
             }
         }
     }
@@ -628,5 +689,68 @@ impl EventCache {
             messages.push(Message::InfoUpdated { event: i.event, drop });
         }
         messages.push(Message::EntryChanged { drop, event: i.event });
+    }
+}
+
+impl EventCache {
+    pub fn was_removed(&self, event: EventId) -> bool {
+        self.removed.contains(&event)
+    }
+
+    // PORT(choice): a withdrawn event leaves a running game at once through the cache's expiry, as at its end; the
+    // console had no withdrawal (its notifications 200…203 never remove an entry, 0x82AEE680).
+    pub fn remove_event(&mut self, event: EventId, messages: &mut Vec<Message>) {
+        let mut held = 0;
+        for e in self.entries.iter_mut().filter(|e| e.event == event) {
+            e.ends_at = 0;
+            held += 1;
+        }
+        if !self.was_removed(event) {
+            if self.removed.len() >= MAX_REMOVED {
+                self.removed.pop_front();
+            }
+            self.removed.push_back(event);
+        }
+        self.to_check.remove(&event);
+        self.notes.push(format!("liveevents: event {} removed by the service ({held} entries end)", event.get()));
+        messages.push(Message::EventRemoved { event });
+    }
+
+    // PORT(choice): the port's reconciliation of the removal notice: a game re-validates what it holds on each new
+    // connection and slowly between them; the console had no withdrawal and asked an event by id only before it held
+    // it (0x82416C98 from 0x82416EC4).
+    fn reconcile(&mut self, f: &mut Frame<'_>) {
+        let connections = f.notifications.connections();
+        self.check_timer -= f.dt;
+        if connections != self.checked_connections || self.check_timer < 0.0 {
+            self.checked_connections = connections;
+            self.check_timer = CHECK_PERIOD_S;
+            for e in &self.entries {
+                let source = f.drops.lookup(e.track.0);
+                let custom = f.drops.record(source.collection).is_some_and(|r| r.custom_status == drops::STATUS_CUSTOM);
+                if custom && f.now < e.ends_at {
+                    self.to_check.insert(e.event);
+                }
+            }
+        }
+        let mut in_flight = self.event_reqs.iter().filter(|(_, _, asked)| *asked == Asked::Check).count();
+        while in_flight < MAX_CHECKS {
+            let Some(event) = self.to_check.pop_first() else { break };
+            if self.get(event).is_none() {
+                continue;
+            }
+            self.ask(f.online, event, Asked::Check);
+            in_flight += 1;
+        }
+    }
+
+    fn check_answer(&mut self, f: &mut Frame<'_>, event: EventId, end: Result<EventData, OnlineError>) {
+        match end {
+            Ok(_) => {}
+            Err(OnlineError::Refused(a)) if a.code.blaze_code() == INVALID_EVENT_ID => {
+                self.remove_event(event, f.messages);
+            }
+            Err(e) => self.notes.push(format!("liveevents: event {} not checked: {e}", event.get())),
+        }
     }
 }

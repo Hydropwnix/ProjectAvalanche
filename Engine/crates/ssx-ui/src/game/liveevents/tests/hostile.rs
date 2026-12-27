@@ -23,7 +23,8 @@ fn tick(
     dt: f32,
 ) {
     let notifications = Notifications::default();
-    let mut f = Frame { online, now, dt, clock_ms: 0, messages, notifications: &notifications, drops };
+    let executable = Default::default();
+    let mut f = Frame { online, now, dt, clock_ms: 0, messages, notifications: &notifications, drops, executable };
     cache.tick(&mut f);
 }
 
@@ -109,6 +110,7 @@ fn a_created_event_with_a_cached_id_fills_its_own_entry() {
         messages: &mut messages,
         notifications: &notifications,
         drops: &mut drops,
+        executable: Default::default(),
     };
     cache.insert_created(&mut f, &record(500, 9, ScoreId::Time, 0, 0, u32::MAX), true);
     let tracks: Vec<_> = cache.entries.iter().map(|e| (e.event.get(), e.track.0, e.ends_at, e.joined)).collect();
@@ -134,6 +136,7 @@ fn an_expired_event_wants_its_drop_again_only_on_a_drop_of_the_game() {
         messages: &mut messages,
         notifications: &notifications,
         drops: &mut drops,
+        executable: Default::default(),
     };
     cache.insert_created(&mut f, &record(600, 0x4000_0000, ScoreId::Views, 0, 0, u32::MAX), true);
     cache.insert_created(&mut f, &record(601, 12, ScoreId::Views, 0, 0, 999_999), true);
@@ -148,6 +151,6 @@ fn an_expired_event_wants_its_drop_again_only_on_a_drop_of_the_game() {
 #[test]
 fn the_largest_fee_is_the_number_the_join_adds() {
     let e = Entry::from_record(&record(700, 12, ScoreId::Time, 0, MAX_ENTRY_FEE, u32::MAX));
-    assert_eq!(e.fee(), 1_000_000);
+    assert_eq!(e.fee(), 0x7FFF_FFFF);
     assert_eq!(Entry::from_record(&record(701, 12, ScoreId::Time, 0, 0, u32::MAX)).fee(), 0);
 }

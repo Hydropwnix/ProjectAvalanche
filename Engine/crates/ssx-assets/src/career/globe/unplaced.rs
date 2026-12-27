@@ -81,7 +81,7 @@ pub(crate) enum Packages<'a> {
     One(&'a Package<'a>),
 }
 
-pub(crate) struct Package<'a> {
+pub struct Package<'a> {
     pub added: (&'a [Collection], &'a [DecodedCollection]),
     pub change: &'a dyn Fn(&[Collection], &mut [DecodedCollection]),
 }
@@ -117,7 +117,7 @@ pub fn at_load(big_root: &Path, tuner: &TunerVault) -> Result<Vec<Unplaced>> {
     with_layers(big_root, Some(tuner), ssx_rules::vault_db::dlc_delta_vaults(big_root), Packages::Mounted)
 }
 
-pub(crate) fn with_package(big_root: &Path, dlc: &[PathBuf], package: Option<&Package<'_>>) -> Result<Vec<Unplaced>> {
+pub fn with_package(big_root: &Path, dlc: &[PathBuf], package: Option<&Package<'_>>) -> Result<Vec<Unplaced>> {
     let packages = package.map_or(Packages::None, Packages::One);
     with_layers(big_root, None, ssx_rules::vault_db::delta_vaults_of(dlc, big_root), packages)
 }

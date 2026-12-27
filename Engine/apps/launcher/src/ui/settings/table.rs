@@ -34,7 +34,6 @@ pub enum Key {
     Pads,
     Language,
     RangeMovies,
-    BootMovie,
     OpenMenus,
     ButtonIcons,
     Qol(u8),

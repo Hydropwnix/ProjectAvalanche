@@ -125,6 +125,7 @@ fn run_ops_on(
             messages: &mut messages,
             notifications: &notifications,
             drops: &mut ui_drops,
+            executable: Default::default(),
         };
         events.tick(&mut f);
         while let Some(end) = signin.take_end(creator) {
@@ -294,4 +295,80 @@ fn the_feed_s_flags_are_0x82460d20_s() {
         (f.skip_store_check, f.short_login, f.step1_first, f.wait_boards, f.step1_word),
         (true, true, true, true, 0)
     );
+}
+
+struct Net(Scripted);
+
+impl crate::game::ridernet::RiderNet for Net {
+    fn online(&mut self) -> &mut dyn ssx_ridernet_proto::Online {
+        &mut self.0
+    }
+    fn entered(&mut self) -> crate::game::ridernet::Session {
+        crate::game::ridernet::Session::NotSignedIn
+    }
+    fn can_sign_in(&self) -> bool {
+        false
+    }
+    fn begin_sign_in(&mut self) -> Result<(), crate::game::ridernet::SignInFailure> {
+        Ok(())
+    }
+    fn poll_sign_in(&mut self) -> Option<Result<crate::game::ridernet::Session, crate::game::ridernet::SignInFailure>> {
+        None
+    }
+    fn cancel_sign_in(&mut self) {}
+    fn link(&self) -> Link {
+        Link::SignedOut
+    }
+    fn connect(&mut self) {}
+    fn frame(&mut self) {}
+}
+
+#[test]
+fn the_cache_s_messages_walk_the_notification_queue() {
+    use std::collections::BTreeSet;
+
+    use ssx_ridernet_proto::activityfeed::{DeleteWallPosts, PostRef};
+    use ssx_ridernet_proto::liveevents::EventId;
+
+    use crate::game::fe::FrontEnd;
+    use crate::game::fe::notify::{Data, Notification, Record};
+    use crate::game::liveevents::{LiveEvents, Message};
+    use crate::game::loc::{Language, Localization};
+
+    let id = |n| EventId::new(n).expect("an event");
+    let joined = |event, post| Record {
+        post,
+        data: Data::Joined { event: id(event), unk_sprt: 0 },
+        ..Record::keyed(Notification { kind: 9, ..Notification::default() }, 1)
+    };
+    let mut fe = FrontEnd::without_data(ssx_assets::career::CareerDb::default());
+    let (mut live, mut net, mut values) = (LiveEvents::default(), Net(Scripted::new()), UiValues::new());
+    let mut loc = Localization::empty(Language::English);
+    for r in [joined(7, 0x70), joined(8, 0x80), joined(7, 0x71), joined(9, 0x90)] {
+        assert!(fe.notifications.add(r, &BTreeSet::new()));
+    }
+    fe.notifications.current = Some(joined(7, 0x72));
+    let posts = |fe: &FrontEnd| fe.notifications.queued().iter().map(|r| r.post).collect::<Vec<_>>();
+    let deletes = |net: &Net| {
+        let sent = (0..net.0.sent().len()).filter_map(|i| net.0.sent_request::<DeleteWallPosts>(i));
+        sent.map(|d| d.map(|PostRef { post }| post.get()).ok()).collect::<Vec<_>>()
+    };
+    let mut frame = |live: &mut LiveEvents, fe: &mut FrontEnd, net: &mut Net, message| {
+        live.messages.push(message);
+        super::glue::test_frame(live, fe, net, &mut values, &mut loc, 1.0 / 60.0);
+    };
+
+    frame(&mut live, &mut fe, &mut net, Message::EventGone { event: id(7) });
+    assert_eq!(posts(&fe), [0x80, 0x90], "{:#?}", fe.log);
+    assert_eq!(deletes(&net), [Some(0x70), Some(0x71)]);
+    assert_eq!(fe.notifications.current.as_ref().map(|r| r.post), Some(0x72), "the shown list is not walked");
+    assert!(fe.log.iter().any(|l| l.contains("0x82453708: event 7 gone, 2 notification(s)")), "{:#?}", fe.log);
+
+    live.executable = ssx_physics::executable::Executable::TITLE_UPDATE_3_02;
+    frame(&mut live, &mut fe, &mut net, Message::EventGone { event: id(8) });
+    assert_eq!((posts(&fe), deletes(&net).len()), (vec![0x90], 2));
+
+    frame(&mut live, &mut fe, &mut net, Message::EventRemoved { event: id(9) });
+    assert_eq!((posts(&fe), deletes(&net).len()), (vec![], 2));
+    assert!(fe.log.iter().any(|l| l.contains("event 9 removed: 1 notification(s)")), "{:#?}", fe.log);
 }

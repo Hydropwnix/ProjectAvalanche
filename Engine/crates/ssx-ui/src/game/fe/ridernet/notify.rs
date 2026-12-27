@@ -103,10 +103,50 @@ pub enum Data {
     },
 }
 
+pub type Word = [Option<u8>; 4];
+
 impl Record {
     pub fn keyed(head: Notification, key: u32) -> Record {
         Record { head, time: key, ..Record::default() }
     }
+
+    pub fn word(&self) -> Word {
+        let whole = |w: u32| w.to_be_bytes().map(Some);
+        match &self.data {
+            Data::None => [None; 4],
+            Data::Drop { drop, .. } | Data::Unk03FF { drop, .. } | Data::ExploreRecord { drop, .. } => whole(*drop),
+            Data::Text { body } => {
+                let mut word = [None; 4];
+                let mut bytes = body.bytes().take_while(|&b| b != 0).chain(std::iter::once(0));
+                for slot in &mut word {
+                    let Some(b) = bytes.next() else { break };
+                    *slot = Some(b);
+                }
+                word
+            }
+            Data::GeotagPlaced { marked, .. } => [Some(u8::from(*marked)), None, None, None],
+            Data::Finished(f) => whole(f.event.get()),
+            Data::Hint { flag } => whole(*flag),
+            Data::LiveEvent { event } => whole(*event),
+            Data::Joined { event, .. } => whole(event.get()),
+        }
+    }
+
+    pub fn post_written(&self) -> bool {
+        matches!(self.head.kind, 0 | 1 | 2 | 3 | 5 | 8 | 9 | 0xB | 0xF)
+    }
+}
+
+pub fn word_is(word: Word, id: u32) -> Option<bool> {
+    let mut whole = true;
+    for (byte, of_id) in word.into_iter().zip(id.to_be_bytes()) {
+        match byte {
+            Some(b) if b != of_id => return Some(false),
+            Some(_) => {}
+            None => whole = false,
+        }
+    }
+    whole.then_some(true)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -120,7 +160,7 @@ pub struct Notifications {
     held: Vec<Record>,
     music_timer: f32,
     selections_seen: Option<u32>,
-    pub song: Option<ssx_assets::musicbox::NowPlaying>,
+    pub song: Option<ssx_audio::musicbox::NowPlaying>,
     pub song_card_held: bool,
     pub tasks: tasks::Tasks,
 }
@@ -163,7 +203,7 @@ impl Notifications {
         self.music_timer = MUSIC_DELAY;
     }
 
-    pub fn now_playing_step(&mut self, dt: f32) -> Option<ssx_assets::musicbox::NowPlaying> {
+    pub fn now_playing_step(&mut self, dt: f32) -> Option<ssx_audio::musicbox::NowPlaying> {
         if self.music_timer <= 0.0 {
             return None;
         }
@@ -273,6 +313,48 @@ pub fn bracket_record(loc: &mut Localization, event: u32, bracket: u32) -> Recor
 pub fn post_bracket(fe: &mut FrontEnd, loc: &mut Localization, event: u32, bracket: u32) {
     fe.note(format!("notification: event {event}: bracket {bracket} (0x824541E8)"));
     add(fe, bracket_record(loc, event, bracket));
+}
+
+pub fn event_gone(
+    queue: &mut Notifications,
+    wall: &mut crate::game::activity::wall::Wall,
+    online: &mut dyn ssx_ridernet_proto::Online,
+    executable: ssx_physics::executable::Executable,
+    event: ssx_ridernet_proto::liveevents::EventId,
+) -> Vec<String> {
+    use queue::Walked;
+    let id = event.get();
+    let mut notes = Vec::new();
+    let deletes = !executable.walks_a_gone_event_without_deletes();
+    let unlinked = queue.event_gone(event, deletes, &mut |step| match step {
+        Walked::Kept(r) => notes.push(format!(
+            "notification {} (type {:#x}) kept by the walk of event {id}: its +0x348 is not all its builder's",
+            r.head.id, r.head.kind
+        )),
+        Walked::Delete(post) => wall.delete(online, post),
+        Walked::Undeleted(r) => notes.push(format!(
+            "notification {} (type {:#x}): no deleteWallPosts, its builder writes no +0x320",
+            r.head.id, r.head.kind
+        )),
+        Walked::Unlinked(r) => notes.push(format!(
+            "notification {} (type {:#x}, post {}) unlinked: event {id} is gone",
+            r.head.id, r.head.kind, r.post
+        )),
+    });
+    let walk = if deletes { "0x82453708" } else { "TU2 0x8241AE08" };
+    notes.push(format!("{walk}: event {id} gone, {unlinked} notification(s) unlinked"));
+    notes
+}
+
+pub fn event_removed(queue: &mut Notifications, event: ssx_ridernet_proto::liveevents::EventId) -> Vec<String> {
+    let id = event.get();
+    let removed = queue.event_removed(event);
+    let mut notes: Vec<String> = removed
+        .iter()
+        .map(|r| format!("notification {} (type {:#x}) unlinked: event {id} was removed", r.head.id, r.head.kind))
+        .collect();
+    notes.push(format!("event {id} removed: {} notification(s) unlinked", removed.len()));
+    notes
 }
 
 pub const GEOTAG_ICON: &str = "assets\\notificationIcons\\notification_geotag.dds";
@@ -398,7 +480,7 @@ pub(crate) fn record_text(text: &str, max: usize) -> String {
 pub fn song_notification(
     loc: &mut Localization,
     glyphs: Option<&std::collections::BTreeSet<char>>,
-    song: &ssx_assets::musicbox::NowPlaying,
+    song: &ssx_audio::musicbox::NowPlaying,
 ) -> Notification {
     let artist = crate::game::fe::ava::shown(&info_text(&song.artist, 0x32), glyphs);
     let title = crate::game::fe::ava::shown(&info_text(&song.title, 0xFA), glyphs);
@@ -542,7 +624,7 @@ mod tests {
 
     #[test]
     fn a_selection_posts_the_song_after_half_a_second() {
-        use ssx_assets::musicbox::NowPlaying;
+        use ssx_audio::musicbox::NowPlaying;
         let mut q = Notifications::default();
         q.music_selections(3);
         assert!(q.now_playing_step(1.0).is_none(), "the first report only sets the count");

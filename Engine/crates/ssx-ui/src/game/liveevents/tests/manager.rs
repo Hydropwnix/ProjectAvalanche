@@ -600,7 +600,7 @@ fn leaving_the_mode_empties_the_followed_events_and_syncs_at_once() {
 }
 
 #[test]
-fn a_create_keeps_its_limits_and_charges_the_record_fee() {
+fn a_create_keeps_its_limits_and_its_fee_follows_the_node_message() {
     use super::super::create::Definition;
     use ssx_ridernet_proto::liveevents::{CreateEvent, CreateEventResponse};
     let def = Definition {
@@ -631,18 +631,49 @@ fn a_create_keeps_its_limits_and_charges_the_record_fee() {
     m.select(entry(&record(12, 70, ScoreId::Views, 0, 300, 9000)));
     w.with(|p| m.create(p, &Definition { track: DropKey(81), ..def }, OWN_RUNNING));
     assert_eq!(m.create_state, 1);
+    let bank = w.profile.credits();
     w.frames(&mut m, 1);
-    assert!(m.messages.contains(&Message::CreateResult(0)));
-    assert_eq!(w.profile.credits(), 4200, "the manager's record's EFEE (+0x254), not the created event's");
-    let created = m.cache.get(EventId::new(42).expect("id")).expect("inserted");
+    let id = EventId::new(42).expect("id");
+    let tail = [Message::SelectedGlobeNode { event: id }, Message::CreateFee, Message::CreateResult(0)];
+    assert!(m.messages.windows(3).any(|w| w == tail), "in this order: {:?}", m.messages);
+    assert_eq!(w.profile.credits(), bank, "nothing taken at the answer");
+    let created = m.cache.get(id).expect("inserted").clone();
     assert!(created.joined && created.unk_sprt == 0);
     assert!(w.online.sent().iter().any(|s| s.path == path::<PostToWall>()));
+    m.select(created);
+    w.with(|p| m.create_fee(p));
+    assert_eq!(w.profile.credits(), bank - 2000, "the creator pays the fee it set (+0x254 of the created record)");
+    assert_eq!(crate::game::bank::adjustment(&w.values), -2000, "shown (0x8242A5BC li r6,0x1)");
     let mut third = entry(&record(43, 82, ScoreId::Views, 0, 0, 9000));
     third.name = "me".into();
     m.cache.entries.push(third);
     m.messages.clear();
     w.with(|p| m.create(p, &Definition { track: DropKey(83), ..def }, OWN_RUNNING));
     assert_eq!(m.messages, [Message::CreateResult(2)], "three own events");
+}
+
+#[test]
+fn the_create_fee_is_the_record_s_and_none_for_a_3_02_heat() {
+    use ssx_physics::executable::Executable;
+    use ssx_ridernet_proto::liveevents::EventSetting;
+    let heat = |fee: i32| {
+        let mut d = record(50, 81, ScoreId::Time, 0, fee, 9000);
+        d.settings = EventSettings::from_bits(EventSetting::HeadToHead.bit() | 0x80).expect("bits");
+        entry(&d)
+    };
+    for (executable, record, taken) in [
+        (Executable::DISC, entry(&record(50, 81, ScoreId::Time, 0, 0, 9000)), 0),
+        (Executable::TITLE_UPDATE_3_02, heat(1500), 0),
+        (Executable::TITLE_UPDATE_3_02, entry(&record(50, 81, ScoreId::Time, 0, 1500, 9000)), 1500),
+        (Executable::DISC, heat(1500), 1500),
+    ] {
+        let mut w = World::new();
+        let mut m = LiveEvents { executable, ..LiveEvents::default() };
+        m.select(record);
+        let bank = w.profile.credits();
+        w.with(|p| m.create_fee(p));
+        assert_eq!(bank - w.profile.credits(), taken, "{executable:?}");
+    }
 }
 
 #[test]
@@ -999,4 +1030,122 @@ fn the_requests_with_no_completion_are_taken_unread_when_they_end() {
     w.frames(&mut m, 1);
     assert_eq!(m.cache.no_completion.in_flight(), 0, "their answers taken, unread");
     assert_eq!(w.online.unused_scripts(), 0, "every scripted end came to a request");
+}
+
+#[test]
+fn a_removal_notice_ends_the_held_event_and_an_old_answer_does_not_bring_it_back() {
+    use ssx_ridernet_proto::notifications::{EventRef, Notification};
+    let mut w = World::new();
+    let mut m = LiveEvents::default();
+    m.cache.want([DropKey(70)]);
+    let mut held = record(21, 70, ScoreId::Time, 0, 500, 9000);
+    (held.pool, held.players) = (5000, 3);
+    let event = held.event;
+    w.online.answer::<QueryPublicEvents>(&PublicEvents { events: vec![held.clone()] }, 0).expect("scripted");
+    w.frames(&mut m, 2);
+    assert!(m.cache.get(event).is_some(), "held");
+    m.messages.clear();
+    assert!(w.notes.dispatch(Notification::LiveEventRemoved(EventRef { event })), "the cache holds the lane");
+    w.frames(&mut m, 1);
+    assert!(m.cache.get(event).is_none(), "ENDT 0: expired by the same frame's tick");
+    assert!(m.cache.was_removed(event));
+    assert!(m.messages.contains(&Message::EventRemoved { event }));
+    assert!(m.messages.iter().any(|x| matches!(x, Message::Expired { event: e, .. } if *e == event)));
+    assert!(m.messages.contains(&Message::DataChanged));
+    assert_eq!(w.values.str(ui::ENDED_MESSAGE), "", "no end message for a withdrawn event");
+    w.online.answer::<QueryPublicEvents>(&PublicEvents { events: vec![held] }, 0).expect("scripted");
+    w.frames(&mut m, 30 * 30 + 2);
+    assert_eq!(w.online.sent().iter().filter(|s| s.path == path::<QueryPublicEvents>()).count(), 2);
+    assert!(m.cache.get(event).is_none(), "the removal stands");
+    assert!(!w.online.sent().iter().any(|s| s.path == path::<QueryEvent>()), "not a custom drop: never checked");
+}
+
+#[test]
+fn the_held_custom_events_are_checked_again_on_a_new_connection() {
+    use crate::game::liveevents::drops::{STATUS_CUSTOM, record as drop_record};
+    use crate::game::notifications::Poller;
+    use ssx_assets::career::DropType;
+    use ssx_ridernet_proto::notifications::{Poll, PollAnswer};
+    let mut w = World::new();
+    w.drops.events.push(drop_record(0x300, 0x300, DropType::Custom, 2, STATUS_CUSTOM));
+    let mut m = LiveEvents::default();
+    let (kept, gone, other) = (
+        record(41, 0x300, ScoreId::Views, 0, 0, 9000),
+        record(42, 0x300, ScoreId::Views, 0, 0, 9000),
+        record(43, 70, ScoreId::Views, 0, 0, 9000),
+    );
+    for d in [&kept, &gone, &other] {
+        m.cache.entries.push(entry(d));
+    }
+    w.online.answer::<QueryEvent>(&kept, 0).expect("scripted");
+    w.online.answer::<QueryEvent>(&gone, 0).expect("scripted");
+    w.frames(&mut m, 2);
+    let asked = |w: &World| w.online.sent().iter().filter(|s| s.path == path::<QueryEvent>()).count();
+    assert_eq!(asked(&w), 2, "the two custom events, not the other drop's");
+    assert_eq!(m.cache.entries.len(), 3, "a record leaves the entry");
+    w.frames(&mut m, 30);
+    assert_eq!(asked(&w), 2, "nothing more until a new connection or the period");
+    let mut poller = Poller::default();
+    let now = std::time::Instant::now();
+    w.online.answer::<Poll>(&PollAnswer { items: Vec::new(), next_poll_ms: 1_000, connection: 6 }, 0).expect("poll");
+    poller.update(&mut w.online, true, now, &w.notes);
+    poller.update(&mut w.online, true, now, &w.notes);
+    assert_eq!(w.notes.connections(), 1);
+    w.online.answer::<QueryEvent>(&kept, 0).expect("scripted");
+    w.online.fail(path::<QueryEvent>(), refusal(LiveEventsError::InvalidEventId), 0);
+    w.frames(&mut m, 2);
+    assert_eq!(asked(&w), 4);
+    let id = |n| EventId::new(n).expect("id");
+    assert!(m.cache.get(id(41)).is_some() && m.cache.get(id(43)).is_some());
+    assert!(m.cache.get(id(42)).is_none(), "gone on the service: removed");
+    assert!(m.messages.contains(&Message::EventRemoved { event: id(42) }));
+}
+
+#[test]
+fn a_3_02_query_event_is_asked_three_times_more_before_an_invalid_id_applies() {
+    let mut w = World::new();
+    let mut m =
+        LiveEvents { executable: ssx_physics::executable::Executable::TITLE_UPDATE_3_02, ..LiveEvents::default() };
+    let event = EventId::new(31).expect("id");
+    for _ in 0..4 {
+        w.online.fail(path::<QueryEvent>(), refusal(LiveEventsError::InvalidEventId), 0);
+    }
+    w.with(|p| m.cache.query_event(p.online, event, DropKey(70), 9000, 500));
+    let asked = |w: &World| w.online.sent().iter().filter(|s| s.path == path::<QueryEvent>()).count();
+    for sent in 2..=4 {
+        w.frames(&mut m, 1);
+        assert_eq!(asked(&w), sent, "asked again");
+        assert!(m.cache.get(event).is_some() && !m.messages.contains(&Message::EventGone { event }));
+    }
+    w.frames(&mut m, 1);
+    assert_eq!(asked(&w), 4, "the third re-send's answer applies");
+    assert!(m.messages.contains(&Message::EventGone { event }));
+    assert!(m.cache.get(event).is_none(), "ENDT 0: expired by the same tick");
+}
+
+#[test]
+fn a_removed_rides_notice_waits_for_the_gameplay_and_its_last_call_ends_no_run() {
+    use ssx_ridernet_proto::notifications::{EventRef, Notification};
+    let mut w = World::new();
+    let mut m = LiveEvents::default();
+    charged_start(&mut w, &mut m, 0, competing(Some(600), Some(1), true));
+    let event = EventId::new(12).expect("id");
+    m.joined_count = 1;
+    m.in_event_level = true;
+    m.notice = false;
+    assert!(w.notes.dispatch(Notification::LiveEventRemoved(EventRef { event })));
+    assert!(w.notes.dispatch(Notification::EventLastCall(EventRef { event })));
+    w.with(|p| m.online_update(p));
+    assert_eq!(m.removed_ride, Some(event));
+    assert_eq!(m.joined_count, 0, "the last call counts");
+    assert!(!m.messages.iter().any(|x| matches!(x, Message::LastCall { .. })), "no run ends by it");
+    assert!(!m.removed_notice(), "the gameplay is not on yet");
+    m.notice = true;
+    assert!(m.removed_notice(), "told once the gameplay is on");
+    assert!(!m.removed_notice(), "once");
+    let other = EventId::new(77).expect("id");
+    assert!(w.notes.dispatch(Notification::LiveEventRemoved(EventRef { event: other })));
+    w.with(|p| m.online_update(p));
+    assert_eq!(m.removed_ride, None);
+    assert!(!m.removed_notice());
 }

@@ -123,7 +123,7 @@ fn remember(iso: &Path) {
         ssx_core::eprintln!("note: the image's path is not UTF-8: Repair will ask for the image again");
         return;
     };
-    let result = ssx_assets::settings_file::update_object(&Settings::path(), |m| {
+    let result = ssx_config::settings_file::update_object(&Settings::path(), |m| {
         m.insert("iso".to_owned(), serde_json::Value::String(text.to_owned()));
         Ok(())
     });

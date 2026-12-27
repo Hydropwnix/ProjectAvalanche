@@ -142,7 +142,7 @@ impl AccountPage {
 
     pub fn manage(&self, ctx: &egui::Context) {
         if let Ok(issuer) = &self.issuer {
-            ctx.open_url(egui::OpenUrl::new_tab(issuer.account_console()));
+            ctx.open_url(egui::OpenUrl::new_tab(issuer.account_page()));
         }
     }
 
@@ -152,7 +152,7 @@ impl AccountPage {
         let app_dir: PathBuf = app_dir.to_owned();
         self.run(ctx, Busy::SigningOut, move || {
             let result = ssx_ridernet_auth::sign_out(&app_dir, &issuer);
-            let message = words::signed_out(&result, &issuer.account_console());
+            let message = words::signed_out(&result, &issuer.applications_page(), issuer.is_official());
             Done { state: read(&app_dir, &issuer), message: Some(message) }
         });
     }

@@ -126,8 +126,7 @@ pub(super) fn select(fe: &mut FrontEnd, env: &mut FeEnv, clicked: i32) {
         return;
     };
     if let Some(fee) = picked.refund {
-        fe.profile.add_credits(i64::from(fee), false);
-        crate::game::bank::adjust(env.values, i64::from(fee));
+        crate::game::liveevents::fee::credit(&mut fe.profile, env.values, fee, false, true);
     }
     env.values.set_int(USER_RESERVED_DROP_COST, 0);
     fe.friend_screen.challenge_selected = picked.selected;

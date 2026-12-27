@@ -32,7 +32,7 @@ pub struct HudEnv<'a> {
     pub sounds: &'a mut Vec<u32>,
     pub nav_events: &'a mut Vec<String>,
     pub gear: [bool; 15],
-    pub icons: ssx_assets::port_options::ButtonIcons,
+    pub icons: ssx_config::port_options::ButtonIcons,
     pub posts: &'a mut dyn HudPosts,
     pub head_to_head: bool,
 }
@@ -670,7 +670,7 @@ fn live_drop_elements(values: &mut UiValues, flags: u32) {
 
 #[cfg(test)]
 pub(crate) fn with_hud(names: &[&str], f: impl FnOnce(&mut Ctx, &mut HudEnv)) {
-    use crate::display::tests::{empty_lib, movie, po};
+    use ssx_gfx::testkit::{empty_lib, movie, po};
     let mut lib = empty_lib();
     let places = (1u16..)
         .zip(names)

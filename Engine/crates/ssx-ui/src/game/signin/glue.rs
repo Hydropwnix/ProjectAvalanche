@@ -692,7 +692,7 @@ fn part_out(host: &mut dyn FrameHost) {
     }
     host.posts();
     if let Some(p) = host.parts() {
-        take_messages(p.live, p.fe, p.loc);
+        take_messages(p.live, p.fe, p.ridernet.online(), p.loc);
     }
 }
 
@@ -873,16 +873,17 @@ pub fn cache_tick(
     }
 }
 
-pub fn take_messages(live: &mut LiveEvents, fe: &mut FrontEnd, loc: &mut Localization) {
+pub fn take_messages(live: &mut LiveEvents, fe: &mut FrontEnd, online: &mut dyn Online, loc: &mut Localization) {
+    use crate::game::liveevents::Message;
     fe.live_request = live.request_state();
     let mut log = Vec::new();
-    let mut brackets = Vec::new();
+    let mut calls = Vec::new();
     for message in live.messages.drain(..) {
-        if matches!(message, crate::game::liveevents::Message::Save) {
+        if matches!(message, Message::Save) {
             fe.live_event_saves = fe.live_event_saves.saturating_add(1);
         }
-        if let crate::game::liveevents::Message::BracketFell { event, to, .. } = message {
-            brackets.push((event.get(), to));
+        if matches!(message, Message::BracketFell { .. } | Message::EventGone { .. } | Message::EventRemoved { .. }) {
+            calls.push(message.clone());
         }
         log.push(format!("live events: {message:?}"));
         if message.reaches_ride() {
@@ -890,8 +891,24 @@ pub fn take_messages(live: &mut LiveEvents, fe: &mut FrontEnd, loc: &mut Localiz
         }
     }
     log.append(&mut live.notes);
-    for (event, bracket) in brackets {
-        crate::game::fe::notify::post_bracket(fe, loc, event, bracket);
+    for call in calls {
+        match call {
+            Message::BracketFell { event, to, .. } => crate::game::fe::notify::post_bracket(fe, loc, event.get(), to),
+            Message::EventGone { event } => {
+                let notes = crate::game::fe::notify::event_gone(
+                    &mut fe.notifications,
+                    &mut fe.feed,
+                    online,
+                    live.executable,
+                    event,
+                );
+                log.extend(notes);
+            }
+            Message::EventRemoved { event } => {
+                log.extend(crate::game::fe::notify::event_removed(&mut fe.notifications, event));
+            }
+            _ => {}
+        }
     }
     log.append(&mut fe.signin.notes);
     log.append(&mut fe.feed.notes);

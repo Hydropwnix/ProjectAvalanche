@@ -239,3 +239,153 @@ fn the_link_is_connecting_until_the_check_ends_and_unreachable_when_nobody_answe
     assert_eq!(rn.entered(), Session::NotSignedIn);
     assert_eq!(rn.link(), Link::SignedOut);
 }
+
+struct Scripted {
+    origin: String,
+    down: Arc<std::sync::atomic::AtomicBool>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Scripted {
+    fn start() -> Self {
+        use ssx_ridernet_proto::Endpoint;
+        use std::io::{Read, Write};
+        use std::sync::atomic::Ordering;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        listener.set_nonblocking(true).expect("non-blocking");
+        let origin = format!("http://{}", listener.local_addr().expect("its address"));
+        let (down, stop) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (is_down, stopped) = (Arc::clone(&down), Arc::clone(&stop));
+        let thread = std::thread::spawn(move || {
+            while !stopped.load(Ordering::Acquire) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let (mut read, mut chunk) = (Vec::new(), [0u8; 4096]);
+                let end = loop {
+                    match stream.read(&mut chunk) {
+                        Ok(n) if n > 0 => read.extend_from_slice(&chunk[..n]),
+                        _ => break None,
+                    }
+                    if let Some(end) = read.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break Some(end);
+                    }
+                };
+                let Some(end) = end else { continue };
+                let head = String::from_utf8_lossy(&read[..end]).to_ascii_lowercase();
+                let length = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                while read.len() < end + 4 + length {
+                    match stream.read(&mut chunk) {
+                        Ok(n) if n > 0 => read.extend_from_slice(&chunk[..n]),
+                        _ => break,
+                    }
+                }
+                let path = head.split_whitespace().nth(1).unwrap_or_default().to_owned();
+                let (status, body): (u16, Vec<u8>) = if is_down.load(Ordering::Acquire) {
+                    (502, Vec::new())
+                } else if path == FetchClientConfig::PATH.to_ascii_lowercase() {
+                    let config = ssx_ridernet_proto::encode_response::<FetchClientConfig>(&ClientConfig::default());
+                    (200, config.expect("the configuration encoded"))
+                } else if path == ssx_ridernet_proto::session::PATH {
+                    (200, br#"{"id":7,"name":"frosty"}"#.to_vec())
+                } else {
+                    (404, Vec::new())
+                };
+                let reply =
+                    format!("HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(reply.as_bytes()).and_then(|()| stream.write_all(&body));
+            }
+        });
+        Self { origin, down, stop, thread: Some(thread) }
+    }
+
+    fn set_down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl Drop for Scripted {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn frames_while(rn: &mut GameRiderNet, mut going: impl FnMut(&GameRiderNet) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while going(rn) {
+        assert!(Instant::now() < deadline, "still going after 20 s: link {:?}, notes {:?}", rn.link(), rn.notes);
+        rn.frame();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn command(rn: &mut GameRiderNet) -> Result<ClientConfig, OnlineError> {
+    let pending = ssx_ridernet_proto::online::send::<FetchClientConfig>(rn.online(), &Empty::default()).expect("sent");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        rn.frame();
+        if let Status::Ready(end) = pending.poll(rn.online()) {
+            return end;
+        }
+        assert!(Instant::now() < deadline, "the command did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_lost_connection_stays_lost_through_the_clients_retry_until_a_connect_job_checks_again() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let fake = FakeIssuer::start(Behaviour::default()).expect("the fake");
+    let folder = Scratch::new("lost-link");
+    launcher_sign_in(&fake, &folder.0);
+    let service = Scripted::start();
+    let advanced = Arc::new(AtomicU64::new(0));
+    let clock: Arc<dyn Fn() -> Instant + Send + Sync> = {
+        let (advanced, start) = (Arc::clone(&advanced), Instant::now());
+        Arc::new(move || start + Duration::from_millis(advanced.load(Ordering::Acquire)))
+    };
+    let options = ssx_ridernet::Options {
+        timeout: Duration::from_secs(5),
+        backoff: ssx_ridernet::Backoff::driven(clock, 0),
+        ..ssx_ridernet::Options::default()
+    };
+    let setup = Setup { service: Some(service.origin.clone()), options, ..setup(&fake, &folder.0, idle_browser()) };
+    let mut rn = GameRiderNet::start(setup);
+    rn.connect();
+    frames_while(&mut rn, |rn| rn.link() == Link::Connecting);
+    assert_eq!(rn.link(), Link::Connected, "the connect job's check answered");
+    frames_while(&mut rn, |rn| rn.me().is_none());
+
+    service.set_down(true);
+    assert_eq!(command(&mut rn).err(), Some(OnlineError::Offline));
+    assert_eq!(rn.online().state(), ConnectionState::Unreachable);
+    rn.frame();
+    assert_eq!(rn.link(), Link::Unreachable, "the connection lost");
+
+    service.set_down(false);
+    advanced.fetch_add(60_000, Ordering::AcqRel);
+    command(&mut rn).expect("the client reaches the service again");
+    assert_eq!(rn.online().state(), ConnectionState::Online);
+    for _ in 0..10 {
+        rn.frame();
+        assert_eq!(rn.link(), Link::Unreachable, "not connected by the client's retry");
+    }
+
+    rn.connect();
+    assert_eq!(rn.link(), Link::Connecting);
+    frames_while(&mut rn, |rn| rn.link() == Link::Connecting);
+    assert_eq!(rn.link(), Link::Connected);
+    let notes = rn.take_notes();
+    assert_eq!(notes.iter().filter(|n| n.contains("the connection was lost")).count(), 1, "{notes:?}");
+}

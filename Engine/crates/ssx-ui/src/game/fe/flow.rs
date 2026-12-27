@@ -764,7 +764,10 @@ pub fn evaluate_previous(fe: &mut FrontEnd, env: &mut FeEnv, args: &[String]) {
     match screens::SCREENS.iter().position(|s| s.0 == event.as_str()) {
         Some(screen) => {
             fe.note(format!("evaluatePrevious → {event}"));
-            fe.go_to_screen(env, screen as u32);
+            let mode = fe.game_mode;
+            if screen as u32 != screens::id::MAIN_MENU || !super::ava::hub::back_from_mode(fe, env, mode) {
+                fe.go_to_screen(env, screen as u32);
+            }
         }
         None => env.nav_events.push(event.clone()),
     }

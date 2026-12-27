@@ -55,6 +55,14 @@ impl Issuer {
         format!("{}/account", self.url)
     }
 
+    pub fn account_page(&self) -> String {
+        if self.is_official() { ssx_core::ridernet::WEBSITE_ACCOUNT.to_owned() } else { self.account_console() }
+    }
+
+    pub fn applications_page(&self) -> String {
+        if self.is_official() { ssx_core::ridernet::WEBSITE_APPS.to_owned() } else { self.account_console() }
+    }
+
     pub(crate) fn discovery(&self) -> String {
         format!("{}/.well-known/openid-configuration", self.url)
     }

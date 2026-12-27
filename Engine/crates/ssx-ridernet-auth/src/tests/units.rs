@@ -33,6 +33,8 @@ fn an_issuer_is_https_or_a_development_builds_loopback_written_as_it_reads() {
     let issuer = Issuer::at(ISSUER).expect("the project's");
     assert!(issuer.is_official());
     assert_eq!(issuer.account_console(), format!("{ISSUER}/account"));
+    assert_eq!(issuer.account_page(), "https://projavalanche.com/account/");
+    assert_eq!(issuer.applications_page(), "https://projavalanche.com/account/security/#rn-apps");
 }
 
 fn document(issuer: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {

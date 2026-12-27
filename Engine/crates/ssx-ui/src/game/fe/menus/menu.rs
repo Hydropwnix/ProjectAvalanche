@@ -1,8 +1,10 @@
-use ssx_assets::port_options::MenuFocus;
+use ssx_config::port_options::MenuFocus;
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::{FeEnv, FrontEnd, screens};
+use crate::game::loc::Localization;
+use crate::game::values::UiValues;
 
 pub const GROUND_TUTORIAL: u32 = 0xB0F3_51A2;
 
@@ -86,15 +88,47 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     env.nav_events.push("backgroundcontainer_disable".into());
 }
 
+pub fn live_events_item(values: &UiValues, loc: &mut Localization, back: &'static str) -> MenuItem {
+    let live = !values.bool(0x1B4) && values.bool(0xA3);
+    let earnings = loc.currency32(values.int(0x16E), true);
+    MenuItem {
+        item: loc.text("TXT_M_GLOBE_LIVE_EVENTS"),
+        desc: loc.format("TXT_MAIN_MENU_GLOBEL_EVENT_EARNINGS", &[&earnings]),
+        enabled: live,
+        focusable: live,
+        advance: "A_MenuLiveEvents",
+        highlight: "A_MenuLiveEventsHighlight",
+        rider_net: false,
+        back,
+    }
+}
+
+pub fn rider_net_item(values: &UiValues, loc: &mut Localization, back: &'static str) -> MenuItem {
+    MenuItem {
+        item: String::new(),
+        desc: loc.text("TXT_MAIN_MENU_RIDERNET_DESC"),
+        enabled: !values.bool(0x1B4),
+        focusable: true,
+        advance: "A_MenuRiderNet",
+        highlight: "",
+        rider_net: true,
+        back,
+    }
+}
+
+pub fn lists_open_mode(fe: &FrontEnd, values: &UiValues) -> bool {
+    let shown = |entry| fe.shown("main", entry);
+    !values.bool(0x1B4) && ((values.bool(0xA1) && shown("world_tour")) || (values.bool(0xA2) && shown("explore")))
+}
+
 pub fn build_list(fe: &mut FrontEnd, env: &mut FeEnv) {
     let v = &*env.values;
     let open = !v.bool(0x1B4);
     let campaign = open && v.bool(0xA1);
     let explore = open && v.bool(0xA2);
     let live = open && v.bool(0xA3);
-    let (dd, done, total, earnings) = (v.int(0x58), v.int(0x6F), v.int(0x70), v.int(0x16E));
+    let (dd, done, total) = (v.int(0x58), v.int(0x6F), v.int(0x70));
     let loc = &mut *env.loc;
-    let earnings = loc.currency32(earnings, true);
     let back = if fe.ava.hub.on { crate::game::fe::ava::hub::MAIN_MENU_BACK } else { "" };
     fe.menu.items = vec![
         MenuItem {
@@ -117,27 +151,15 @@ pub fn build_list(fe: &mut FrontEnd, env: &mut FeEnv) {
             rider_net: false,
             back,
         },
-        MenuItem {
-            item: loc.text("TXT_M_GLOBE_LIVE_EVENTS"),
-            desc: loc.format("TXT_MAIN_MENU_GLOBEL_EVENT_EARNINGS", &[&earnings]),
-            enabled: live,
-            focusable: live,
-            advance: "A_MenuLiveEvents",
-            highlight: "A_MenuLiveEventsHighlight",
-            rider_net: false,
-            back,
-        },
-        MenuItem {
-            item: String::new(),
-            desc: loc.text("TXT_MAIN_MENU_RIDERNET_DESC"),
-            enabled: open,
-            focusable: true,
-            advance: "A_MenuRiderNet",
-            highlight: "",
-            rider_net: true,
-            back,
-        },
     ];
+    // PORT(choice): with the port's front-end layer the main menu (the Project Avalanche menu's Singleplayer) lists
+    // World Tour and Explore only: Global Events and RiderNet are items of the Project Avalanche menu (the user's
+    // decision of 2026-12-27), which builds them with these rows' texts and conditions and runs this menu's actions for
+    // them (`ava::hub`). The console's builder 0x825DC168 always lists the four rows, RiderNet last.
+    if !fe.ava.hub.on {
+        fe.menu.items.push(live_events_item(v, loc, back));
+        fe.menu.items.push(rider_net_item(v, loc, back));
+    }
     let hidden = fe.hidden.get("main").cloned().unwrap_or_default();
     fe.menu.items.retain(|it| ENTRIES.iter().find(|(a, _)| *a == it.advance).is_none_or(|(_, e)| !hidden.contains(e)));
     let at = |advance: &str| fe.menu.items.iter().position(|it| it.advance == advance);

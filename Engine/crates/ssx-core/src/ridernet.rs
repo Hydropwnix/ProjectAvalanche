@@ -6,6 +6,13 @@ pub const OFFICIAL_SERVICE: &str = "https://ridernet.projavalanche.com";
 // player's identity from Xbox Live (XamUserGetSigninState, the XUID) and Blaze's Authentication component.
 pub const OFFICIAL_ISSUER: &str = "https://account.projavalanche.com/realms/community";
 
+// PORT(choice): the launcher's Manage account opens the website's account pages (the user's decision of 2026-12-23:
+// all account settings on the website, Keycloak only for signing in and registering); the console managed the account
+// in the Xbox dashboard and EA's web pages.
+pub const WEBSITE_ACCOUNT: &str = "https://projavalanche.com/account/";
+
+pub const WEBSITE_APPS: &str = "https://projavalanche.com/account/security/#rn-apps";
+
 pub const CLIENT_ID: &str = "avalanche-game";
 
 pub const DEVELOPMENT: bool = cfg!(feature = "dev-ridernet");

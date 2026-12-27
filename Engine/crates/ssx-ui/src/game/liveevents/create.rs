@@ -6,7 +6,7 @@ use ssx_ridernet_proto::liveevents::{
 };
 use ssx_ridernet_proto::online::{self, OnlineError};
 
-use super::run::{fe_credit, stat, status};
+use super::run::{stat, status};
 use super::{LiveEvents, Message, Parts};
 use crate::game::value_names::ui_key;
 use crate::game::values::UiValues;
@@ -174,14 +174,22 @@ impl LiveEvents {
             messages: &mut self.messages,
             notifications: p.notifications,
             drops: &mut *p.drops,
+            executable: self.executable,
         };
         self.cache.insert_created(&mut f, d, answer.joined);
         self.messages.push(Message::SelectedGlobeNode { event: d.event });
+        self.messages.push(Message::CreateFee);
+        self.messages.push(Message::CreateResult(0));
+    }
+
+    pub fn create_fee(&mut self, p: &mut Parts<'_>) {
+        if self.head_to_head() {
+            return;
+        }
         let fee = self.record.as_ref().map_or(0, |r| r.entry_fee);
         if fee > 0 {
-            fe_credit(p, fee.wrapping_neg(), true, true);
+            super::fee::credit(p.profile, p.values, fee.wrapping_neg(), true, true);
         }
-        self.messages.push(Message::CreateResult(0));
     }
 }
 

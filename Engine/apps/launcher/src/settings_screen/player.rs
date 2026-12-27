@@ -1,7 +1,7 @@
 use eframe::egui;
 use ssx_assets::app_folder::backup;
-use ssx_assets::port_options::DiscordPresence;
 use ssx_assets::profiles::{List, MAX_PROFILES, ProfileError, ProfileId};
+use ssx_config::port_options::DiscordPresence;
 
 use super::switched;
 use crate::app::Launcher;

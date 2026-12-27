@@ -1,7 +1,11 @@
 use std::collections::BTreeSet;
 
-use super::super::{Data, KIND_BADGE, KIND_PORT, Notification, Notifications, QUEUE_KEPT, Record};
-use super::asked;
+use ssx_ridernet_proto::DropKey;
+use ssx_ridernet_proto::liveevents::{EventId, ScoreId};
+use ssx_ridernet_proto::wall::LiveEventFinished;
+
+use super::super::{Data, KIND_BADGE, KIND_PORT, Notification, Notifications, QUEUE_KEPT, Record, word_is};
+use super::{Walked, asked};
 
 fn rec(kind: u32, key: u32) -> Record {
     Record::keyed(Notification { kind, ..Notification::default() }, key)
@@ -190,4 +194,120 @@ fn the_mark_sets_the_queued_placed_geotags_only() {
     q.add(placed(0x55, 5), &none());
     assert_eq!(q.mark_placed(), 2, "set before or not");
     assert_eq!(marks(&q), [false, true, true]);
+}
+
+fn event(id: u32) -> EventId {
+    EventId::new(id).expect("an event id")
+}
+
+fn joined(id: u32, post: u32, key: u32) -> Record {
+    Record { post, data: Data::Joined { event: event(id), unk_sprt: 0 }, ..rec(9, key) }
+}
+
+fn finished(id: u32, post: u32, key: u32) -> Record {
+    let f = LiveEventFinished { drop: DropKey(0x51), event: event(id), score: ScoreId::Time, earned: 100, bracket: 2 };
+    Record { post, data: Data::Finished(f), ..rec(0xB, key) }
+}
+
+fn gone(q: &mut Notifications, id: u32, deletes: bool) -> (Vec<String>, usize) {
+    let mut steps = Vec::new();
+    let unlinked = q.event_gone(event(id), deletes, &mut |s| {
+        steps.push(match s {
+            Walked::Kept(r) => format!("k{}", r.head.id),
+            Walked::Delete(p) => format!("d{}", p.get()),
+            Walked::Undeleted(r) => format!("n{}", r.head.id),
+            Walked::Unlinked(r) => format!("u{}", r.head.id),
+        })
+    });
+    (steps, unlinked)
+}
+
+#[test]
+fn the_gone_event_s_walk_deletes_then_unlinks_each_match_in_queue_order() {
+    let mut q = Notifications::default();
+    q.add(joined(7, 0x70, 1), &none());
+    q.add(joined(8, 0x80, 2), &none());
+    q.add(finished(7, 0x71, 3), &none());
+    q.add(Record { post: 0x72, data: Data::Drop { drop: 7, mode: 1 }, ..rec(3, 4) }, &none());
+    q.add(Record { data: Data::LiveEvent { event: 9 }, ..rec(0xA, 5) }, &none());
+    q.add(Record { post: 0x73, data: Data::ExploreRecord { drop: 7, board_value: 1, value: 2 }, ..rec(8, 6) }, &none());
+    q.add(Record { data: Data::Hint { flag: 8 }, ..rec(0x18, 7) }, &none());
+    q.current = Some(joined(7, 0x74, 0));
+    let (steps, unlinked) = gone(&mut q, 7, true);
+    assert_eq!(steps, ["d112", "u0", "d113", "u2", "d114", "u3", "d115", "u5"]);
+    assert_eq!((unlinked, ids(&q)), (4, vec![1, 4, 6]), "the others in their order");
+    assert_eq!(q.current.as_ref().map(|r| r.post), Some(0x74), "the shown list +0x7B18 is not walked");
+    assert_eq!(gone(&mut q, 0x51, true), (Vec::<String>::new(), 0));
+    assert_eq!(ids(&q), [1, 4, 6]);
+}
+
+#[test]
+fn the_3_02_walk_unlinks_without_deletes() {
+    let mut q = Notifications::default();
+    q.add(joined(7, 0x70, 1), &none());
+    q.add(joined(8, 0x80, 2), &none());
+    q.add(finished(7, 0x71, 3), &none());
+    assert_eq!(gone(&mut q, 7, false), (vec!["u0".to_string(), "u2".to_string()], 2));
+    assert_eq!(ids(&q), [1]);
+}
+
+#[test]
+fn a_match_without_a_written_post_is_unlinked_without_a_delete() {
+    let mut q = Notifications::default();
+    q.add(Record { post: 0x70, data: Data::LiveEvent { event: 7 }, ..rec(0xA, 1) }, &none());
+    q.add(Record { post: 0x71, data: Data::Hint { flag: 7 }, ..rec(0x18, 2) }, &none());
+    q.add(joined(7, u32::MAX, 3), &none());
+    q.add(joined(7, 0, 4), &none());
+    let (steps, unlinked) = gone(&mut q, 7, true);
+    assert_eq!(steps, ["n0", "u0", "n1", "u1", "n2", "u2", "d0", "u3"]);
+    assert_eq!((unlinked, ids(&q)), (4, vec![]));
+}
+
+#[test]
+fn a_record_with_an_unwritten_word_is_kept() {
+    let text = |body: &str, key| Record { post: 0x60 + key, data: Data::Text { body: body.into() }, ..rec(1, key) };
+    let mut q = Notifications::default();
+    q.add(rec(0xE, 1), &none());
+    q.add(Record { data: Data::GeotagPlaced { drop: 7, marked: true }, ..rec(0xF, 2) }, &none());
+    q.add(Record { data: Data::GeotagPlaced { drop: 7, marked: false }, ..rec(0xF, 3) }, &none());
+    q.add(text("\u{1}", 4), &none());
+    q.add(text("\u{0}\u{0}\u{1}", 5), &none());
+    q.add(text("\u{0}\u{0}\u{0}\u{1}", 6), &none());
+    q.add(text("ab", 7), &none());
+    q.add(Record { data: Data::None, ..rec(KIND_PORT, 8) }, &none());
+    let id = 0x0100_0000;
+    let (steps, unlinked) = gone(&mut q, id, true);
+    assert_eq!(steps, ["k0", "k1", "k3", "k7"], "type 0xF 0 and the bodies 00…, \"ab\" differ");
+    assert_eq!((unlinked, ids(&q).len()), (0, 8));
+    let whole = text("\u{0}\u{0}\u{7}", 9);
+    assert_eq!(whole.word(), [Some(0), None, None, None], "the copy stops at the first NUL");
+    let abc = text("\u{1}\u{2}\u{3}", 9);
+    assert_eq!(abc.word(), [Some(1), Some(2), Some(3), Some(0)]);
+    q.add(abc, &none());
+    let (steps, unlinked) = gone(&mut q, 0x0102_0300, true);
+    assert_eq!((steps, unlinked), (vec!["k0".to_string(), "k1".into(), "k7".into(), "d105".into(), "u8".into()], 1));
+}
+
+#[test]
+fn a_word_is_an_id_only_when_all_its_bytes_are_written() {
+    assert_eq!(word_is([Some(0), Some(0), Some(0), Some(7)], 7), Some(true));
+    assert_eq!(word_is([Some(0), Some(0), Some(1), Some(7)], 7), Some(false));
+    assert_eq!(word_is([Some(0), None, None, None], 7), None);
+    assert_eq!(word_is([Some(1), None, None, None], 7), Some(false));
+    assert_eq!(word_is([None; 4], 7), None);
+}
+
+#[test]
+fn a_removed_event_takes_its_running_event_records_out() {
+    let mut q = Notifications::default();
+    q.add(joined(7, 0x70, 1), &none());
+    q.add(finished(7, 0x71, 2), &none());
+    q.add(Record { data: Data::LiveEvent { event: 7 }, ..rec(0xA, 3) }, &none());
+    q.add(Record { post: 0x72, data: Data::Drop { drop: 7, mode: 0 }, ..rec(2, 4) }, &none());
+    q.add(joined(8, 0x80, 5), &none());
+    q.current = Some(joined(7, 0x74, 0));
+    let removed: Vec<i32> = q.event_removed(event(7)).iter().map(|r| r.head.id).collect();
+    assert_eq!((removed, ids(&q)), (vec![0, 2], vec![1, 3, 4]));
+    assert!(q.current.is_some());
+    assert!(q.event_removed(event(9)).is_empty());
 }

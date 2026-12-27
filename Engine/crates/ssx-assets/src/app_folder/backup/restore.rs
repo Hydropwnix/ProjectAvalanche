@@ -92,7 +92,7 @@ pub fn recover(app: &Path) -> Result<(), String> {
 fn swap(app: &Path) -> Result<(), String> {
     let ready = app.join(READY);
     let (new, old) = (ready.join(NEW), ready.join(OLD));
-    let absent = crate::settings_file::read_object(&ready.join(ABSENT)).map_err(|e| format!("{e:#}"))?;
+    let absent = ssx_config::settings_file::read_object(&ready.join(ABSENT)).map_err(|e| format!("{e:#}"))?;
     let absent = absent.get("absent").and_then(Json::as_array);
     let absent = absent.ok_or_else(|| format!("{}: not a restore's", shown(&ready.join(ABSENT))))?;
     let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();

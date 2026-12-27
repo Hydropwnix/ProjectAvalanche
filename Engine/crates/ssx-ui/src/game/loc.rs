@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 use ssx_formats::t3db::LocStrings;
 
 use super::locale;

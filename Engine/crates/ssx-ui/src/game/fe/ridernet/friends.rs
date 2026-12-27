@@ -48,6 +48,15 @@ pub struct FriendScreen {
     pub details: Vec<(&'static str, Field)>,
     pub port_rows: Vec<PortRow>,
     pub card: super::friend_card::Card,
+    pub disconnect: Disconnect,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Disconnect {
+    #[default]
+    None,
+    Raised,
+    Continued,
 }
 
 pub fn live(fe: &FrontEnd) -> bool {
@@ -340,9 +349,11 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
 
 pub const NETWORK_DISCONNECT_ACTION: &str = "do_activityfeed_networkdisconnect";
 const NETWORK_DISCONNECT_POPUP: &str = "go_to_activityfeed_networkdisconnect_popup";
+pub const NETWORK_DISCONNECT_POPUP_NAME: &str = "activityfeed_networkdisconnect";
 
 pub fn network_disconnect(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("friends: do_activityfeed_networkdisconnect (0x82618ED0): the save, then close_activity_feed");
+    fe.friend_screen.disconnect = Disconnect::Continued;
     save(fe, env, 0);
 }
 
@@ -351,26 +362,51 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
         fe.friends.records_dirty = false;
         return;
     }
+    let popup_up = fe.popups.stack.iter().any(|p| p == NETWORK_DISCONNECT_POPUP_NAME);
+    if fe.friend_screen.disconnect == Disconnect::Raised && env.nav_idle && !popup_up {
+        fe.friend_screen.disconnect = Disconnect::None;
+    }
     if env.values.is_dirty(USER_ONLINESTATUS) {
         fe.publish.push(DP_ONLINE.into());
         if env.values.int(USER_ONLINESTATUS) != 0 {
             fe.publish.push(DP_ITEMS.into());
         } else if fe.game_mode != 3 {
-            let (onln, plug) = crate::game::signin::status::platform_tags(env.ridernet.link());
-            let key = match onln && plug {
-                true => "TXT_ACTIVITYFEED_NETWORK_DISCONNECT_BODY",
-                false => "TXT_ACTIVITYFEED_FIRST_PARTY_DISCONNECT_BODY",
-            };
-            let text = env.loc.text(key).to_string();
-            env.values.set_str(crate::game::fe::popup::POPUP_BODY, text);
-            env.nav_events.push(NETWORK_DISCONNECT_POPUP.into());
-            fe.note(format!("friends: offline (0x8261B5C8): {key}, {NETWORK_DISCONNECT_POPUP}"));
+            disconnect_popup(fe, env);
         }
     }
     if std::mem::take(&mut fe.friends.records_dirty) {
         fe.publish.extend([DP_ITEMS, DP_DETAILS].map(String::from));
     }
     challenges::update(fe, env);
+}
+
+// PORT(choice): the popup is raised once while one raised on this screen waits for its Continue or that Continue has
+// been taken (the save, then `close_activity_feed`); it is raised again once it left the popup stack another way. The
+// console's update 0x8261B558 raised it on every update that saw UI 0x22F written at 0 (its dirty bit, 0x8261B584),
+// whatever the popup stack held, and the stack keeps each push (0x82F96A58); `popPopup` takes the top one whatever its
+// name (0x82F968C0), and `networkdisconnect_continue` has a transition only in `ActivityFeedFriends`, so a second popup
+// raised before the first one's Continue closed the feed was left over a nav state with no transition for its button,
+// and the provider's destructor 0x8261A0A8 had taken `do_activityfeed_networkdisconnect` off: nothing took its
+// Continue and the player was stuck. A second write of 0x22F at 0 while the screen is up comes from a connect job (its
+// 6 by 0x82C5A420, then the fall back to 3) or the server's disconnect (8, then 3: 0x82C59AF8).
+fn disconnect_popup(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if fe.friend_screen.disconnect != Disconnect::None {
+        fe.note(format!(
+            "friends: offline again, the disconnect popup not raised twice ({:?})",
+            fe.friend_screen.disconnect
+        ));
+        return;
+    }
+    let (onln, plug) = crate::game::signin::status::platform_tags(env.ridernet.link());
+    let key = match onln && plug {
+        true => "TXT_ACTIVITYFEED_NETWORK_DISCONNECT_BODY",
+        false => "TXT_ACTIVITYFEED_FIRST_PARTY_DISCONNECT_BODY",
+    };
+    let text = env.loc.text(key).to_string();
+    env.values.set_str(crate::game::fe::popup::POPUP_BODY, text);
+    env.nav_events.push(NETWORK_DISCONNECT_POPUP.into());
+    fe.friend_screen.disconnect = Disconnect::Raised;
+    fe.note(format!("friends: offline (0x8261B5C8): {key}, {NETWORK_DISCONNECT_POPUP}"));
 }
 
 pub fn frame(fe: &mut FrontEnd, env: &mut FeEnv) {

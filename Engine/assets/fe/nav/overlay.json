@@ -61,6 +61,88 @@
             "actions": [
               ["popPopup", ["ava_mods_notice"]]
             ]
+          },
+          {
+            "event": "fe_online_user_required_gate",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["fe_online_user_required_gate"]]
+            ]
+          },
+          {
+            "event": "fe_online_user_requred_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["fe_online_user_required_gate"]]
+            ]
+          },
+          {
+            "event": "go_to_fereconnect",
+            "targets": ["FEReconnect"]
+          },
+          {
+            "event": "go_to_global_wall_menu",
+            "targets": ["GlobalWallMenu"]
+          },
+          {
+            "event": "ava_ridernet_signin",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_ridernet_signin"]]
+            ]
+          },
+          {
+            "event": "ava_ridernet_signin_yes",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_signin"]],
+              ["do_ava_ridernet_signin", []]
+            ]
+          },
+          {
+            "event": "ava_ridernet_signin_no",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_signin"]],
+              ["do_ava_ridernet_closed", []]
+            ]
+          },
+          {
+            "event": "ava_ridernet_wait",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_ridernet_wait"]]
+            ]
+          },
+          {
+            "event": "ava_ridernet_wait_cancel",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_wait"]],
+              ["do_ava_ridernet_cancel", []]
+            ]
+          },
+          {
+            "event": "ava_ridernet_wait_close",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_wait"]]
+            ]
+          },
+          {
+            "event": "ava_ridernet_message",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_ridernet_message"]]
+            ]
+          },
+          {
+            "event": "ava_ridernet_message_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_message"]],
+              ["do_ava_ridernet_closed", []]
+            ]
           }
         ]
       }
@@ -1171,6 +1253,125 @@
         "actions": [
           ["popPopup", ["ava_friends_message"]],
           ["do_ava_friends_done", []]
+        ]
+      }
+    },
+    {
+      "state": "Gameplay",
+      "transition": {
+        "event": "ava_event_removed",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_event_removed", "pop_all"]]
+        ]
+      }
+    },
+    {
+      "state": "Gameplay",
+      "transition": {
+        "event": "ava_event_removed_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_event_removed"]],
+          ["invoke", ["go_to_quit_stage_for_disconnection"]]
+        ]
+      }
+    },
+    {
+      "state": "FEReconnect",
+      "transition": {
+        "event": "go_to_ava_hub",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["setBackoutToMainMenu", ["Reconnect"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalWallMenu",
+      "transition": {
+        "event": "fe_online_user_requred_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_user_required_gate"]],
+          ["setBackoutToMainMenu", ["online_user_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalWallMenu",
+      "transition": {
+        "event": "fe_online_privilege_required_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_privilege_required_gate"]],
+          ["setBackoutToMainMenu", ["online_privilege_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalRange",
+      "transition": {
+        "event": "fe_online_user_requred_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_user_required_gate"]],
+          ["setBackoutToMainMenu", ["online_user_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalRange",
+      "transition": {
+        "event": "fe_online_privilege_required_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_privilege_required_gate"]],
+          ["setBackoutToMainMenu", ["online_privilege_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalPeak",
+      "transition": {
+        "event": "fe_online_user_requred_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_user_required_gate"]],
+          ["setBackoutToMainMenu", ["online_user_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalPeak",
+      "transition": {
+        "event": "fe_online_privilege_required_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_privilege_required_gate"]],
+          ["setBackoutToMainMenu", ["online_privilege_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalDrop",
+      "transition": {
+        "event": "fe_online_user_requred_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_user_required_gate"]],
+          ["setBackoutToMainMenu", ["online_user_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalDrop",
+      "transition": {
+        "event": "fe_online_privilege_required_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_privilege_required_gate"]],
+          ["setBackoutToMainMenu", ["online_privilege_required"]]
         ]
       }
     }

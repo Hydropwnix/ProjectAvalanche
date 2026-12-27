@@ -5,7 +5,7 @@ use crate::avm1::Ctx;
 use crate::avm1::builtins::{R, arg};
 use crate::avm1::object::{ObjId, flags};
 use crate::avm1::value::Value;
-use crate::draw::geom::Cxform;
+use crate::geom::Cxform;
 use ssx_formats::gfx::types::ColorTransform;
 
 pub struct ViewClass {

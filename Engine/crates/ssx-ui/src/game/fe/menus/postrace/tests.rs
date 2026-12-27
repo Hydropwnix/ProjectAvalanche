@@ -102,7 +102,7 @@ fn the_item_is_offered_with_no_suggestion() {
 }
 
 fn status(m: &mut Menu) -> (f64, f64, bool) {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let o = build(&m.fe, &mut cx, &m.values, &mut m.loc, "dp_post_race_menu_status").expect("the object");
@@ -227,7 +227,7 @@ fn b_or_back_on_the_quit_s_loading_screen_leaves_the_dead_end() {
         let mut ui = crate::game::GameUi::for_tests(crate::game::nav::Nav::default());
         ui.values = m.values;
         ui.fe = Some(m.fe);
-        let mut lib = crate::display::tests::empty_lib();
+        let mut lib = ssx_gfx::testkit::empty_lib();
         let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
         for _ in 0..10 {
             ui.update(&mut vm, &mut lib, &mut player, 1.0 / 30.0);

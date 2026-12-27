@@ -193,7 +193,7 @@ fn a_key_being_read_holds_the_input() {
 
 #[test]
 fn a_slot_is_measured_in_stage_pixels() {
-    use crate::draw::geom::RectF;
+    use crate::geom::RectF;
     let twips = RectF::new(2000.0, 4000.0, 14_800.0, 11_200.0);
     assert_eq!(super::overlay::pixels(twips), Some([100.0, 200.0, 640.0, 360.0]));
     assert_eq!(super::overlay::pixels(RectF::EMPTY), None);

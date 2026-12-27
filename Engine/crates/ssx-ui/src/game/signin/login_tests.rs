@@ -63,12 +63,16 @@ fn the_post_keeps_the_last_state_and_asks_the_resets() {
 }
 
 #[test]
-fn the_pump_falls_through_9_from_a_login() {
+fn the_pump_falls_from_a_login_to_3_in_one_change() {
     let mut m = OnlineManager::default();
     m.pump(Link::Connected);
     m.set_hub(hub::AUTHENTICATED, 0);
     assert_eq!(m.pump(Link::Connecting), [], "a check under way keeps a connection");
-    assert_eq!(m.pump(Link::SignedOut), [t(11, 9, 0), t(9, 3, ERR_NETWORK_INIT)]);
+    m.post();
+    assert_eq!(m.state(), 6);
+    assert_eq!(m.pump(Link::SignedOut), [t(11, 3, ERR_NETWORK_INIT)]);
+    let posted: Vec<(i32, i32)> = m.post().iter().map(|(p, _)| (p.previous, p.new)).collect();
+    assert_eq!(posted, [(6, 0)]);
 }
 
 #[test]

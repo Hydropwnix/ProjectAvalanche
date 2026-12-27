@@ -19,6 +19,7 @@ use super::track_packages::TrackPackages;
 
 pub const TEXTURE_CACHE: &str = "Cache/Textures";
 
+mod extensions;
 mod warm;
 
 pub struct GameContent {
@@ -41,7 +42,8 @@ pub struct GameContent {
     pub(super) presets: super::presets::PresetCache,
     pub(super) levels: super::level::LevelCache,
     pub(super) audio: super::audio::AudioCache,
-    pub(super) riders: super::characters::RiderCache,
+    extensions: extensions::Extensions,
+    pub riders: super::characters::RiderCache,
     pub(super) m6: super::m6::UiCache,
     pub(super) fmv: super::fmv::FmvCache,
     pub(super) data: super::data::DataCache,
@@ -179,6 +181,7 @@ impl GameContent {
             presets: Default::default(),
             levels: Default::default(),
             audio: Default::default(),
+            extensions: Default::default(),
             riders: Default::default(),
             m6: Default::default(),
             fmv: Default::default(),
@@ -500,11 +503,11 @@ impl GameContent {
         self.records.as_ref()
     }
 
-    pub(super) fn notice(&self, line: String) {
+    pub fn notice(&self, line: String) {
         self.push(Notice { problem: true, text: line.into() });
     }
 
-    pub(super) fn info(&self, line: String) {
+    pub fn info(&self, line: String) {
         self.push(Notice { problem: false, text: line.into() });
     }
 
@@ -673,6 +676,10 @@ impl GameContent {
 
     pub fn with_registry<R>(&self, f: impl FnOnce(&Registry) -> R) -> R {
         f(&self.registry.read().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    pub fn extension<T: std::any::Any + Default + Send + Sync>(&self) -> Arc<T> {
+        self.extensions.get_or_default()
     }
 
     pub fn texture(&self, id: &ContentId, want: &Want) -> Result<Found, LoadError> {

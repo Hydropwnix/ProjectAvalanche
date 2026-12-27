@@ -68,12 +68,14 @@ mod tests {
         serde_json::json!({"name": "root", "type": "parallel", "states": [
             {"name": "main", "initial": {"targets": [start]}, "states": [
                 {"name": "BootFlow", "states": [{"name": "bootlogo"}]},
+                {"name": "FEReconnect"},
                 {"name": "ActivityFeedEnabled", "type": "parallel", "states": [
                     {"name": "MainFrontEndGlobe", "states": [{"name": "FrontEndGlobe", "states": [
                         {"name": "MenuHub", "states": [{"name": "MainMenu"}]},
                         {"name": "ExploreMode", "states": [{"name": "ExploreWallMenu"}, {"name": "ExploreRange"}]},
                         {"name": "GlobalEvents", "states": [
-                            {"name": "GlobalWallMenu"}, {"name": "GlobalRange"}, {"name": "GlobalDrop"}
+                            {"name": "GlobalWallMenu"}, {"name": "GlobalRange"}, {"name": "GlobalPeak"},
+                            {"name": "GlobalDrop"}
                         ]},
                         {"name": "Equipment", "initial": {"targets": ["EquipmentUser"]}, "states": [
                             {"name": "EquipmentUser", "transitions": [
@@ -89,7 +91,9 @@ mod tests {
                     ]}]}
                 ]},
                 {"name": "EquipmentLoading"},
-                {"name": "Gameplay", "states": [
+                {"name": "Gameplay", "transitions": [
+                    {"event": "go_to_quit_stage_for_disconnection", "targets": ["QuitStaging"]}
+                ], "states": [
                     {"name": "HUDLoaded", "states": [{"name": "HUD", "transitions": [
                         {"event": "go_to_quit_stage", "targets": ["QuitStaging"]}
                     ]}, {"name": "PauseMenu"}, {"name": "InGameSettingsMenu"}]},
@@ -236,6 +240,37 @@ mod tests {
             let ok = format!("{}()", crate::game::fe::level_lost::MESSAGE_OK);
             assert_eq!(got, ["popPopup(ava_level_lost)".to_string(), ok], "{start}");
             assert!(nav.is_active(start), "{start}");
+        }
+    }
+
+    #[test]
+    fn a_removed_events_message_comes_up_in_gameplay_and_its_ok_quits() {
+        use crate::game::liveevents::front::{QUIT_FOR_DISCONNECTION, REMOVED_MESSAGE};
+        let files = super::super::files::PortFiles;
+        let path = format!("{}popups/{REMOVED_MESSAGE}.pop", super::super::ROOT);
+        let pop = super::super::read_text(&files, &path).unwrap();
+        let def = crate::game::fe::popup::parse(REMOVED_MESSAGE, &pop).unwrap();
+        assert!(def.use_override, "the port's text is the body");
+        assert_eq!(def.buttons, [("TXT_OK".to_string(), "ava_event_removed_ok".to_string())]);
+        let text = super::super::read_text(&files, &format!("{}nav/overlay.json", super::super::ROOT)).unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        for start in ["HUD", "PauseMenu", "InGameSettingsMenu"] {
+            let mut nav = crate::game::nav::Nav::from_json(&overlay.apply(&disc_shape(start)).unwrap()).unwrap();
+            settle(&mut nav);
+            nav.raise(REMOVED_MESSAGE);
+            let pushed = nav.next_action().map(|a| a.to_string());
+            assert_eq!(pushed, Some(format!("pushPopup({REMOVED_MESSAGE}, pop_all)")), "{start}");
+            nav.complete();
+            settle(&mut nav);
+            assert!(nav.is_active(start), "the message alone: {start}");
+            nav.raise("ava_event_removed_ok");
+            let mut got = Vec::new();
+            while let Some(a) = nav.next_action() {
+                got.push(a.to_string());
+                nav.complete();
+            }
+            assert_eq!(got, [format!("popPopup({REMOVED_MESSAGE})")], "{start}");
+            assert!(nav.is_active("QuitStaging") && !nav.is_active(start), "{QUIT_FOR_DISCONNECTION}: {start}");
         }
     }
 
@@ -625,5 +660,121 @@ mod tests {
             let end = if hub { "AvaHub" } else { "MainMenu" };
             assert!(d.nav.is_active(end) && !d.nav.is_active("Gameplay"), "{case}");
         }
+    }
+
+    #[test]
+    fn the_global_events_and_ridernet_leave_from_and_return_to_the_menu() {
+        use serde_json::json;
+        use ssx_content::ui::flow::patch::find_mut;
+        let gate = |ok: &str, popup: &str, why: &str| {
+            json!({"event": ok, "targets": ["MainMenu"],
+                "actions": [["popPopup", [popup]], ["setBackoutToMainMenu", [why]]]})
+        };
+        let shape = |start: &str| {
+            let mut j = disc_shape(start);
+            for (state, t) in [
+                (
+                    "GlobalEvents",
+                    gate("fe_online_user_requred_ok", "fe_online_user_required_gate", "online_user_required"),
+                ),
+                (
+                    "GlobalEvents",
+                    gate(
+                        "fe_online_privilege_required_ok",
+                        "fe_online_privilege_required_gate",
+                        "online_privilege_required",
+                    ),
+                ),
+                (
+                    "FEReconnect",
+                    json!({"event": "go_to_menu", "targets": ["MainMenu"],
+                    "actions": [["setBackoutToMainMenu", ["Reconnect"]]]}),
+                ),
+                (
+                    "ActivityFeed",
+                    json!({"event": "open_activity_feed", "targets": ["ActivityFeedHome"],
+                    "actions": [["push_dimmer_state", ["full"]]]}),
+                ),
+                (
+                    "ActivityFeed",
+                    json!({"event": "close_activity_feed", "targets": ["ActivityFeedClosed"],
+                    "actions": [["pop_dimmer_state", []]]}),
+                ),
+            ] {
+                let s = find_mut(&mut j, state).and_then(Json::as_object_mut).expect(state);
+                let list = s.entry("transitions").or_insert_with(|| Json::Array(Vec::new()));
+                list.as_array_mut().expect("transitions").push(t);
+            }
+            let feed = find_mut(&mut j, "ActivityFeed").and_then(|s| s["states"].as_array_mut()).expect("its states");
+            feed.push(json!({"name": "ActivityFeedHome"}));
+            j
+        };
+        let text = super::super::read_text(
+            &super::super::files::PortFiles,
+            &format!("{}nav/overlay.json", super::super::ROOT),
+        )
+        .unwrap();
+        let overlay = Overlay::parse(&text).unwrap();
+        let fresh = |start: &str| {
+            let mut nav = crate::game::nav::Nav::from_json(&overlay.apply(&shape(start)).unwrap()).unwrap();
+            settle(&mut nav);
+            nav
+        };
+        let run = |nav: &mut crate::game::nav::Nav, event: &str| {
+            nav.raise(event);
+            let mut got = Vec::new();
+            while let Some(a) = nav.next_action() {
+                got.push(a.to_string());
+                nav.complete();
+            }
+            got
+        };
+        let mut nav = fresh("AvaHub");
+        for (event, popup, push) in [
+            ("fe_online_user_required_gate", "fe_online_user_required_gate", true),
+            ("fe_online_user_requred_ok", "fe_online_user_required_gate", false),
+            ("ava_ridernet_signin", "ava_ridernet_signin", true),
+            ("ava_ridernet_signin_no", "ava_ridernet_signin", false),
+            ("ava_ridernet_wait", "ava_ridernet_wait", true),
+            ("ava_ridernet_wait_close", "ava_ridernet_wait", false),
+            ("ava_ridernet_message", "ava_ridernet_message", true),
+            ("ava_ridernet_message_ok", "ava_ridernet_message", false),
+        ] {
+            let got = run(&mut nav, event);
+            let first = format!("{}({popup})", if push { "pushPopup" } else { "popPopup" });
+            assert_eq!(got.first(), Some(&first), "{event}");
+            assert!(nav.is_active("AvaHub"), "{event}");
+        }
+        for (event, end) in [("go_to_global_wall_menu", "GlobalWallMenu"), ("go_to_fereconnect", "FEReconnect")] {
+            let mut nav = fresh("AvaHub");
+            run(&mut nav, event);
+            assert!(nav.is_active(end) && !nav.is_active("AvaHub"), "{event}");
+        }
+        let ways = [
+            ("fe_online_user_requred_ok", "fe_online_user_required_gate", "online_user_required"),
+            ("fe_online_privilege_required_ok", "fe_online_privilege_required_gate", "online_privilege_required"),
+        ];
+        for screen in ["GlobalWallMenu", "GlobalRange", "GlobalPeak", "GlobalDrop"] {
+            for (ok, popup, why) in ways {
+                let mut nav = fresh(screen);
+                let got = run(&mut nav, ok);
+                let wanted = [format!("popPopup({popup})"), format!("setBackoutToMainMenu({why})")];
+                assert!(got.windows(2).any(|w| w == wanted), "{screen} {ok}: {got:?}");
+                assert!(nav.is_active("AvaHub") && !nav.is_active("MainMenu"), "{screen} {ok}");
+                let mut disc = crate::game::nav::Nav::from_json(&shape(screen)).unwrap();
+                settle(&mut disc);
+                run(&mut disc, ok);
+                assert!(disc.is_active("MainMenu"), "the disc's chart: {screen} {ok}");
+            }
+        }
+        let mut nav = fresh("FEReconnect");
+        let got = run(&mut nav, crate::game::fe::ava::hub::OPEN);
+        assert!(got.contains(&"setBackoutToMainMenu(Reconnect)".to_string()), "{got:?}");
+        assert!(nav.is_active("AvaHub") && !nav.is_active("FEReconnect"));
+        let mut nav = fresh("AvaHub");
+        run(&mut nav, "open_activity_feed");
+        assert!(nav.is_active("ActivityFeedHome") && nav.is_active("AvaHub"));
+        run(&mut nav, "close_activity_feed");
+        assert!(nav.is_active("ActivityFeedClosed") && nav.is_active("AvaHub"));
     }
 }

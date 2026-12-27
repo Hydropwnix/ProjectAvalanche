@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::fifastore::{self, Base, Store};
 use super::reader::{self, Node, Tok};
-use crate::fonts::text::c_strtod;
+use crate::text::c_strtod;
 
 pub const PATH: &str = "data/common/config/dimecfg.xml";
 pub const PACKAGE_FILE: &str = "dimecfg.xml";

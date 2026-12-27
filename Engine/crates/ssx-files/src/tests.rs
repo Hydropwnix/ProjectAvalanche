@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 mod commits;
 mod copies;
+#[cfg(windows)]
+mod owner;
 mod slots;
 mod steps;
 mod tree;

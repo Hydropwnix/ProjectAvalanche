@@ -35,6 +35,7 @@ pub struct Options {
     pub max_wait: Duration,
     pub backoff: Backoff,
     pub build: ssx_ridernet_proto::build::ClientBuild,
+    pub extensions: ssx_ridernet_proto::extensions::Extensions,
 }
 
 impl Default for Options {
@@ -47,6 +48,7 @@ impl Default for Options {
             max_wait: MAX_WAIT,
             backoff: Backoff::default(),
             build: ssx_ridernet_proto::build::ClientBuild::Disc,
+            extensions: ssx_ridernet_proto::extensions::Extensions::all(),
         }
     }
 }
@@ -253,6 +255,7 @@ struct Shared {
     backoff: Backoff,
     transfers: AtomicUsize,
     build: Option<String>,
+    extensions: Option<String>,
 }
 
 impl Shared {
@@ -287,6 +290,7 @@ impl Client {
             backoff: options.backoff,
             transfers: AtomicUsize::new(0),
             build: options.build.header(),
+            extensions: options.extensions.header(),
         });
         let (jobs, queue) = std::sync::mpsc::sync_channel(options.queue);
         let worker = Arc::clone(&shared);
@@ -601,7 +605,8 @@ fn exchange(shared: &Shared, job: &dyn Job, token: &AccessToken) -> Result<Answe
     if !job.arm(&agent) {
         return Err(Failure::TimedOut);
     }
-    let result = send(&agent, spec, token, shared.build.as_deref()).and_then(|mut response| {
+    let identity = Identity { build: shared.build.as_deref(), extensions: shared.extensions.as_deref() };
+    let result = send(&agent, spec, token, identity).and_then(|mut response| {
         let status = response.status().as_u16();
         let max = if (200..300).contains(&status) { spec.max_answer } else { MAX_ERROR_BODY };
         let retry_after = https::retry_after(&response);
@@ -643,42 +648,56 @@ fn exchange(shared: &Shared, job: &dyn Job, token: &AccessToken) -> Result<Answe
     }
 }
 
+#[derive(Clone, Copy)]
+struct Identity<'a> {
+    build: Option<&'a str>,
+    extensions: Option<&'a str>,
+}
+
 fn send(
     agent: &Agent,
     spec: &Spec,
     token: &AccessToken,
-    build: Option<&str>,
+    identity: Identity<'_>,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let header = token.header();
     let auth = header.as_str();
     let accept = "application/json, application/octet-stream";
     match (spec.method, &spec.body) {
         (Method::Get, _) => {
-            with_build(agent.get(&spec.url), build).header("authorization", auth).header("accept", accept).call()
+            with_identity(agent.get(&spec.url), identity).header("authorization", auth).header("accept", accept).call()
         }
-        (Method::Delete, _) => {
-            with_build(agent.delete(&spec.url), build).header("authorization", auth).header("accept", accept).call()
+        (Method::Delete, _) => with_identity(agent.delete(&spec.url), identity)
+            .header("authorization", auth)
+            .header("accept", accept)
+            .call(),
+        (Method::Post, None) => {
+            with_identity(agent.post(&spec.url), identity).header("authorization", auth).send_empty()
         }
-        (Method::Post, None) => with_build(agent.post(&spec.url), build).header("authorization", auth).send_empty(),
-        (Method::Put, None) => with_build(agent.put(&spec.url), build).header("authorization", auth).send_empty(),
+        (Method::Put, None) => with_identity(agent.put(&spec.url), identity).header("authorization", auth).send_empty(),
         (Method::Post, Some((body, kind))) => {
-            let request =
-                with_build(agent.post(&spec.url), build).header("authorization", auth).header("content-type", *kind);
+            let request = with_identity(agent.post(&spec.url), identity)
+                .header("authorization", auth)
+                .header("content-type", *kind);
             match &spec.frame {
                 Some(frame) => request.header(FRAME_HEADER, frame.as_str()).send(&body[..]),
                 None => request.send(&body[..]),
             }
         }
-        (Method::Put, Some((body, kind))) => with_build(agent.put(&spec.url), build)
+        (Method::Put, Some((body, kind))) => with_identity(agent.put(&spec.url), identity)
             .header("authorization", auth)
             .header("content-type", *kind)
             .send(&body[..]),
     }
 }
 
-fn with_build<B>(request: ureq::RequestBuilder<B>, build: Option<&str>) -> ureq::RequestBuilder<B> {
-    match build {
+fn with_identity<B>(request: ureq::RequestBuilder<B>, identity: Identity<'_>) -> ureq::RequestBuilder<B> {
+    let request = match identity.build {
         Some(value) => request.header(ssx_ridernet_proto::build::HEADER, value),
+        None => request,
+    };
+    match identity.extensions {
+        Some(value) => request.header(ssx_ridernet_proto::extensions::HEADER, value),
         None => request,
     }
 }
@@ -769,6 +788,7 @@ mod tests {
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
+            extensions: None,
         };
         let now = Instant::now();
         assert_eq!(access_token(&shared, true, now).err(), Some(Failure::TimedOut));
@@ -800,6 +820,7 @@ mod tests {
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
+            extensions: None,
         };
         let until = Instant::now() + Duration::from_secs(10);
         for fresh in [false, true] {
@@ -835,6 +856,7 @@ mod tests {
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
+            extensions: None,
         };
         let answer = |said: ErrorAnswer| Answer {
             status: said.status(),

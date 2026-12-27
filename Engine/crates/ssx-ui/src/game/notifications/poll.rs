@@ -125,6 +125,9 @@ impl Poller {
             },
             Err(e) => return Some(self.failed(now, e)),
         };
+        if answer.connection != self.connection {
+            notifications.connected_anew();
+        }
         self.connection = answer.connection;
         let brought = !answer.items.is_empty();
         for queued in answer.items {

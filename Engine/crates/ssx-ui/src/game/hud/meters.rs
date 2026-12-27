@@ -1,4 +1,4 @@
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 
 use super::{Component, HudEnv};
 use crate::avm1::Ctx;
