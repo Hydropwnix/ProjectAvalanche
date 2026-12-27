@@ -513,12 +513,6 @@
    "authors": []
   },
   {
-   "name": "bevy_gltf",
-   "version": "0.20.0",
-   "license": "MIT OR Apache-2.0",
-   "authors": []
-  },
-  {
    "name": "bevy_image",
    "version": "0.20.0",
    "license": "MIT OR Apache-2.0",
@@ -1737,14 +1731,6 @@
    ]
   },
   {
-   "name": "gltf",
-   "version": "1.4.1",
-   "license": "MIT OR Apache-2.0",
-   "authors": [
-    "David Harvey-Macaulay <alteous@outlook.com>"
-   ]
-  },
-  {
    "name": "gltf-derive",
    "version": "1.4.1",
    "license": "MIT OR Apache-2.0",
@@ -2095,16 +2081,6 @@
    ]
   },
   {
-   "name": "ktx2",
-   "version": "0.5.0",
-   "license": "Apache-2.0",
-   "authors": [
-    "Benjamin Saunders <ben.e.saunders@gmail.com>",
-    "Connor Fitzgerald <connorwadefitzgerald@gmail.com>",
-    "f3kilo <f3kilo@yandex.ru>"
-   ]
-  },
-  {
    "name": "kurbo",
    "version": "0.13.1",
    "license": "Apache-2.0 OR MIT",
@@ -2132,14 +2108,6 @@
    "license": "BSD-3-Clause",
    "authors": [
     "johannesvollmer <contact@johannesvollmer.com>"
-   ]
-  },
-  {
-   "name": "lewton",
-   "version": "0.10.2",
-   "license": "MIT OR Apache-2.0",
-   "authors": [
-    "est31 <MTest31@outlook.com>"
    ]
   },
   {
@@ -2644,14 +2612,6 @@
    "license": "MIT",
    "authors": [
     "Patrick Walton <pcwalton@mimiga.net>"
-   ]
-  },
-  {
-   "name": "ogg",
-   "version": "0.8.0",
-   "license": "BSD-3-Clause",
-   "authors": [
-    "est31 <MTest31@outlook.com>"
    ]
   },
   {
@@ -4974,6 +4934,10 @@
    "reason": "a package of this workspace"
   },
   {
+   "package": "avalanche-movie 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
    "package": "avalanche-publish 0.5.0-dev",
    "reason": "a package of this workspace"
   },
@@ -6018,7 +5982,23 @@
    "reason": "a package of this workspace"
   },
   {
+   "package": "ssx-assets-cli 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-audio 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
    "package": "ssx-bevy 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-bevy-core 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-config 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
@@ -6046,6 +6026,10 @@
    "reason": "a package of this workspace"
   },
   {
+   "package": "ssx-gfx 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
    "package": "ssx-install 0.5.0-dev",
    "reason": "a package of this workspace"
   },
@@ -6054,7 +6038,15 @@
    "reason": "a package of this workspace"
   },
   {
+   "package": "ssx-map-check 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
    "package": "ssx-modindex 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-modtool 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
@@ -6095,6 +6087,14 @@
   },
   {
    "package": "ssx-script 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-script-check 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-shader-check 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {
