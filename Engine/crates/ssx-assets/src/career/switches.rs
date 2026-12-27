@@ -12,6 +12,7 @@ pub use ssx_content::rules::{
 // [`hold`]). The console has no rule switches.
 static SWITCHES: RwLock<SessionRules> = RwLock::new(SessionRules::OFF);
 static HELD: AtomicBool = AtomicBool::new(false);
+static HELD_ONLINE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_session(rules: SessionRules) {
     *SWITCHES.write().unwrap_or_else(std::sync::PoisonError::into_inner) = rules;
@@ -26,7 +27,7 @@ pub fn current() -> RuleSwitches {
 }
 
 pub fn session() -> SessionRules {
-    if HELD.load(Ordering::Acquire) {
+    if HELD.load(Ordering::Acquire) || HELD_ONLINE.load(Ordering::Acquire) {
         return SessionRules::OFF;
     }
     SWITCHES.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
@@ -50,6 +51,12 @@ pub fn reserve_history<R, E>(
 
 pub fn hold(held: bool) {
     HELD.store(held, Ordering::Release);
+}
+
+// PORT(choice): the switches are left out of RiderNet's Global Events too (their menus, their runs and what is paid
+// for them), as out of a network session: the other players of an event play by the game's rules.
+pub fn hold_online(held: bool) {
+    HELD_ONLINE.store(held, Ordering::Release);
 }
 
 #[cfg(test)]

@@ -139,7 +139,9 @@ pub(super) struct Observed<'w, 's> {
 
 pub(super) fn observe(mut l2: ResMut<Level2>, mut o: Observed, bridge: Res<ScriptBridge>) {
     let ui = &o.ui.0;
-    let now = shell_of(ui, o.ride.as_deref(), o.level.as_deref(), o.live.is_some());
+    let online = online_event(ui);
+    ssx_assets::career::switches::hold_online(online);
+    let now = shell_of(ui, o.ride.as_deref(), o.level.as_deref(), o.live.is_some() || online);
     let settled = ui.nav.idle() && !ui.views_loading();
     if let Some(next) = settled_shell(&l2.shell, now, settled) {
         l2.shell = next;
@@ -158,6 +160,15 @@ pub(super) fn observe(mut l2: ResMut<Level2>, mut o: Observed, bridge: Res<Scrip
 fn settled_shell(last: &ShellView, now: ShellView, settled: bool) -> Option<ShellView> {
     let front_end = matches!(now.state, "main_menu" | "menu");
     (settled || !front_end || last.state == now.state && last.view == now.view).then_some(now)
+}
+
+const GLOBAL_EVENTS: i64 = 3;
+
+// PORT(choice): RiderNet's Global Events (game mode 3) are a network session to the client mods' scripts, as a
+// server's is: `getState().session` is true, the rule switches are held (`switches::hold_online`) and the profile and
+// the rules are not changed. World Tour and Explore stay single player, signed in or not. The console had no mods.
+pub(super) fn online_event(ui: &GameUi) -> bool {
+    ui.fe.as_ref().is_some_and(|fe| fe.game_mode == GLOBAL_EVENTS)
 }
 
 fn event_of(ride: &crate::ride::Ride) -> String {

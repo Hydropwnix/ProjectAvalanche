@@ -341,6 +341,7 @@ pub(in crate::script) fn run(
     if l2.career.writes.is_empty() && l2.career.job.is_none() {
         return;
     }
+    let session = live.is_some() || super::online_event(&ui.0);
     let keys = Keys::of(&bridge.content, ui.0.fe.as_ref().map(|fe| &fe.career));
     let save = save.as_deref().map(|s| s.0.as_path());
     let mut items_changed = false;
@@ -352,7 +353,7 @@ pub(in crate::script) fn run(
         match copied.textures {
             Err(why) => outcome = Err(why),
             Ok(_) if p.dropped => outcome = Err("the package's scripts are gone".into()),
-            Ok(_) if live.is_some() => outcome = Err("the profile is not changed in a network session".into()),
+            Ok(_) if session => outcome = Err("the profile is not changed in a network session".into()),
             Ok(copies) => ui.0.fe_call(|fe, env| outcome = finish(fe, env, &keys, &p.package, p.finish, copies)),
         }
         if outcome.is_ok() {
@@ -376,7 +377,7 @@ pub(in crate::script) fn run(
             continue;
         }
         let name = o.op.name();
-        let outcome = if live.is_some() {
+        let outcome = if session {
             Err("the profile is not changed in a network session".to_string())
         } else if let Some(pictures) = copies_of(&o.op) {
             if l2.career.worker.busy() {

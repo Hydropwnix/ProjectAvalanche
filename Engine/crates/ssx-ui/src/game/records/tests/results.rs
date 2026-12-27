@@ -72,6 +72,23 @@ fn the_mask_the_cells_and_the_time_follow_the_request_and_the_live_bit() {
 }
 
 #[test]
+fn a_held_run_is_saved_and_not_reported() {
+    use super::super::results::ResultsRun;
+    let notifications = Notifications::default();
+    let live = ReportFacts { live: true, board: true, state: 6 };
+    for held in [false, true] {
+        let mut online = Scripted::new();
+        online.answer::<SubmitOfflineGameReport>(&Empty {}, 0).expect("scripted");
+        let mut run = ResultsRun::posted(results::run_report(facts()), 0, true, 0, live);
+        run.held = held;
+        run.saved(0);
+        let ended = run.update(&mut online, &notifications, true, 6, 0.1);
+        assert_eq!(online.sent().len(), usize::from(!held));
+        assert_eq!(ended, held.then_some(0), "a held run ends at once, as an offline one does");
+    }
+}
+
+#[test]
 fn the_object_reports_after_its_task_and_ends_with_the_results_error() {
     let notifications = Notifications::default();
     let live = ReportFacts { live: true, board: true, state: 6 };

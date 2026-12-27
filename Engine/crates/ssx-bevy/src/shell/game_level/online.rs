@@ -13,6 +13,10 @@ pub(super) struct ResultsRequest {
     started: bool,
     answer: Option<(u32, bool)>,
     reposts: Vec<Repost>,
+    // PORT(choice): a rule switch (a package's `rules.set`) was on at some time of this run: its result is the player's
+    // own (the profile and the local ghost, as ever), not sent to RiderNet: no report to the leaderboard, no ghost, no
+    // friend's challenge beaten. The console had no rule switches.
+    pub(super) ruled: bool,
 }
 
 #[derive(Debug)]
@@ -34,7 +38,7 @@ impl ResultsRequest {
         let job = &ride.session.results_job;
         if !job.pending() && !job.done() {
             let reposts = std::mem::take(&mut self.reposts);
-            *self = Self { reposts, ..Self::default() };
+            *self = Self { reposts, ruled: self.ruled, ..Self::default() };
         }
         if !ride.session.results_job.waits_online() {
             return;
@@ -56,7 +60,7 @@ impl ResultsRequest {
     }
 
     pub(super) fn leaderboard_live(&self, ui: &mut GameUi) -> bool {
-        self.answer.is_some_and(|(result, _)| result == 0) && live_bit(ui.ridernet().link())
+        !self.ruled && self.answer.is_some_and(|(result, _)| result == 0) && live_bit(ui.ridernet().link())
     }
 
     pub(super) fn processed(&self, ui: &mut GameUi, drop: u32) -> (Option<u32>, Option<Entry>) {
@@ -73,9 +77,13 @@ impl ResultsRequest {
         let Posted { entry, kept, passed, request } = posted;
         let link = ui.ridernet().link();
         let live = live_bit(link);
+        if self.ruled {
+            info!("level: a rule switch was on during this run: its result is not sent to RiderNet");
+        }
         let ui_1d7 = ui.values.bool(ssx_ui::game::values::id::RESULT_GOAL_IS_COMPLETE);
         let challenge =
             ui.fe.as_ref().and_then(|fe| ssx_ui::game::fe::globe::run_challenge(fe, &ui.values, drop, r.value));
+        let challenge = challenge.filter(|_| !self.ruled);
         if let Some(mut old) = ui.fe.as_mut().and_then(|fe| fe.results_run.take()) {
             let locker = old.locker.take();
             old.cancel(ui.ridernet().online());
@@ -98,13 +106,14 @@ impl ResultsRequest {
             challenge,
             ui_1d7,
         });
-        let mask = results::upload_mask(fe.signin.logged_in(), ghost_drop, report.better, kept);
+        let mask = results::upload_mask(fe.signin.logged_in() && !self.ruled, ghost_drop, report.better, kept);
         info!(
             "level: the results object's run: better {} than the board's {:#x}, the upload request's mask {mask:#x}",
             report.better, report.board_value
         );
         let state = fe.signin.status();
         let mut run = ResultsRun::posted(report, mask, ghost_drop, request, ReportFacts { live, board, state });
+        run.held = self.ruled;
         run.passed = passed.to_vec();
         run.mode = ssx_ui::game::records::restart::mode_index(fe.game_mode);
         fe.results_run = Some(run);

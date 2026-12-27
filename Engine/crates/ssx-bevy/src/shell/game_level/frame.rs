@@ -108,6 +108,7 @@ pub fn level_frame(
         let sw = ssx_assets::career::switches::session().switches;
         ride.state.gear_kept_now = Some(sw.gear_kept());
         ride.session.apply_live_rewind_switches(&sw);
+        l.results_request.ruled |= sw != ssx_assets::career::switches::RuleSwitches::OFF;
     }
     sync_named_flags(l, &mut ride, ui);
     if !l.live && l.launch.map.is_none() {
@@ -337,6 +338,7 @@ fn restart_level(
     own: Option<Option<ssx_assets::ghosts::GhostReplay>>,
 ) {
     LevelGame::ghosts_module_reloaded(ride, ui);
+    l.results_request.ruled = false;
     ride.respawn();
     ui.bigworld_restart();
     if let Some(replay) = own {

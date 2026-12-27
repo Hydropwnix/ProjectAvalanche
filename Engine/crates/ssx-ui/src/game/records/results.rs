@@ -296,6 +296,9 @@ pub struct ResultsRun {
     pub locker: Option<OwnerGroup>,
     pub passed: Vec<super::posts::PassedRow>,
     pub mode: Option<usize>,
+    // PORT(choice): the run is the player's own (a package's rule switch was on in it): it is saved as ever, and no
+    // report of it is sent. The console had no rule switches.
+    pub held: bool,
     pub notes: Vec<String>,
 }
 
@@ -314,6 +317,7 @@ impl ResultsRun {
             locker: None,
             passed: Vec::new(),
             mode: None,
+            held: false,
             notes: Vec::new(),
         }
     }
@@ -349,7 +353,7 @@ impl ResultsRun {
         state: i32,
         dt: f32,
     ) -> Option<u32> {
-        self.facts.live = live;
+        self.facts.live = live && !self.held;
         self.facts.state = state;
         let object = self.object.as_mut()?;
         if object.awaits_recording()
