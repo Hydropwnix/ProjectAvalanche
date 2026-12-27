@@ -94,6 +94,15 @@ impl CasterContact {
     }
 }
 
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq)]
+pub struct RideRenderState {
+    pub steps: u64,
+    pub render_time: f32,
+    pub run: u32,
+    pub contact: CasterContact,
+    pub stream_from_start: Option<Vec3>,
+}
+
 pub struct SnowContact {
     pub coverage: f32,
     pub depth: f32,
@@ -110,6 +119,9 @@ pub struct TerrainRipple {
 
 #[derive(Component)]
 pub struct RiderRoot;
+
+#[derive(Resource)]
+pub struct RideBotsPending;
 
 pub const WRAP_NS: i64 = 0x7A0_FBC2_A800;
 

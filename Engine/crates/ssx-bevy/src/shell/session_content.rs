@@ -291,7 +291,7 @@ pub fn follow_mount(
     }
     let Some(scene) = scene.as_deref_mut().and_then(crate::ui::UiScene::state) else { return };
     if changed(&[Kind::Font]) {
-        let n = crate::render::reload::ui_content::apply_fonts(scene, game.as_deref_mut().map(|g| &mut g.0));
+        let n = crate::reload::ui_content::apply_fonts(scene, game.as_deref_mut().map(|g| &mut g.0));
         info!("session: the fonts converted again, {n} text fields laid out anew");
     }
     if (riders || changed(&[Kind::String]))

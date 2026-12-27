@@ -14,13 +14,14 @@ doctest = false
 test-support = []
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
 preview-server = ["dep:ssx-modtool"]
-net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
-scripts = ["dep:ssx-script", "dep:toml", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
+net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire", "ssx-bevy-render/net"]
+scripts = ["dep:ssx-script", "dep:toml", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay", "ssx-bevy-render/scripts"]
 
 [dependencies]
 ssx-assets.workspace = true
 ssx-audio.workspace = true
 ssx-bevy-core = { path = "../ssx-bevy-core" }
+ssx-bevy-render = { path = "../ssx-bevy-render" }
 ssx-content = { workspace = true, features = ["shader"] }
 ssx-core = { workspace = true, features = ["log"] }
 ssx-files = { workspace = true, features = ["formats"] }

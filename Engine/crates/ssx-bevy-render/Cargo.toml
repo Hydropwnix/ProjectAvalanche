@@ -1,0 +1,50 @@
+[package]
+name = "ssx-bevy-render"
+description = "The Bevy render layer of ssx-bevy: materials, terrain, objects, sky, post-processing, lighting and shader hooks."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+scripts = []
+net = []
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "reflect_auto_register",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_window",
+    "bevy_winit",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_anti_alias",
+    "bevy_ui",
+] }
+ssx-bevy-core = { path = "../ssx-bevy-core" }
+ssx-assets.workspace = true
+ssx-content = { workspace = true, features = ["shader"] }
+ssx-formats.workspace = true
+ssx-physics.workspace = true
+ssx-ui.workspace = true
+anyhow.workspace = true
+wgpu = { version = "30.0.1", default-features = false }
+naga.workspace = true
+wesl.workspace = true
+half.workspace = true
+wgpu-naga-bridge = "30.0.1"
+
+[dev-dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
+
+[lints]
+workspace = true

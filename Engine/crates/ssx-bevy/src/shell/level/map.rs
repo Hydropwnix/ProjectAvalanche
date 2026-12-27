@@ -119,8 +119,8 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
     );
     super::load_particle_effects(&mut particles, &big_root, Some(&lighting), ride.as_ref(), heli.as_ref());
     let particles = Some(particles);
-    let local_lights =
-        lighting::local::load_level(Some(&big_root), Some(&lighting), ride.as_ref().map(ride::RideLoad::ride));
+    let map: Vec<_> = ride.as_ref().map_or_else(Vec::new, |r| r.ride().map_placements());
+    let local_lights = lighting::local::load_level(Some(&big_root), Some(&lighting), &map);
     let reflection = Some(lighting::game::load_reflection(&lighting));
     Ok(LevelData {
         name,

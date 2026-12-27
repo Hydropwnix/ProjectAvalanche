@@ -45,6 +45,7 @@ pub(crate) fn embed_shaders(app: &mut App) {
 
 pub fn build(app: &mut App) {
     embed_shaders(app);
+    crate::render::post::set_particle_draw(draw);
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .init_resource::<ParticleGpu>()

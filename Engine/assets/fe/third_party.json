@@ -6002,6 +6002,10 @@
    "reason": "a package of this workspace"
   },
   {
+   "package": "ssx-bevy-render 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
    "package": "ssx-bevy-script 0.5.0-dev",
    "reason": "a package of this workspace"
   },

@@ -1,7 +1,12 @@
 pub mod audio;
+pub mod avalanche;
+pub mod bridge;
 pub mod camera;
+pub mod hooks;
+pub mod lighting_fade;
 pub mod model_view;
 pub mod particles;
+pub mod reload;
 pub mod render;
 pub mod ride;
 pub mod rider;
@@ -18,7 +23,7 @@ pub use camera::schedules::CameraSchedulesPlugin;
 pub use render::surface_guard::SurfaceGuardPlugin;
 pub use render::swap_chain::SwapChainPlugin;
 pub use render::terrain::look as terrain_look;
-pub use render::{anisotropy, debug_views, hooks, lighting};
+pub use render::{anisotropy, debug_views, lighting};
 pub use rider::anim as rider_anim;
 #[cfg(feature = "preview-server")]
 pub use shell::preview_server;

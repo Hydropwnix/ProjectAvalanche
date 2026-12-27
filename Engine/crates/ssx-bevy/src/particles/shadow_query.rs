@@ -1,26 +1,20 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bevy::asset::embedded_asset;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
-use bevy::mesh::MeshVertexBufferLayoutRef;
-use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    AsBindGroup, Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, CompareFunction, MapMode, PollType,
-    RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType,
 };
 use bevy::render::renderer::{RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
 use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer, ShaderBufferData};
 use bevy::render::{Extract, ExtractSchedule, GpuResourceAppExt, MainWorld, RenderApp};
-use bevy::shader::ShaderRef;
 use wgpu::SubmissionIndex;
 
 use crate::render::post::GamePostCamera;
 use crate::ride::Ride;
 
-const SHADER_PATH: &str = "embedded://ssx_bevy/particles/shadow_query.wesl";
 const QUAD_DISTANCE: f32 = 0.6;
 const QUAD_HALF: f32 = 0.01;
 const RESULT_BYTES: u64 = 16;
@@ -39,54 +33,12 @@ impl Default for PlayerShadowQuery {
     }
 }
 
-#[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
-pub struct ShadowQueryMaterial {
-    #[storage(0, read_only, visibility(fragment))]
-    pub point: Handle<ShaderBuffer>,
-    #[storage(1, visibility(fragment))]
-    pub result: Handle<ShaderBuffer>,
-}
-
-impl Material for ShadowQueryMaterial {
-    fn fragment_shader() -> ShaderRef {
-        SHADER_PATH.into()
-    }
-
-    fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
-    }
-
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-
-    fn specialize(
-        _pipeline: &MaterialPipeline,
-        descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(false);
-            depth.depth_compare = Some(CompareFunction::Always);
-        }
-        descriptor.primitive.cull_mode = None;
-        Ok(())
-    }
-}
-
-pub(crate) fn embed_shaders(app: &mut App) {
-    embedded_asset!(app, "shadow_query.wesl");
-}
+use crate::render::materials::shadow_query::ShadowQueryMaterial;
+pub(crate) use crate::render::materials::shadow_query::embed_shaders;
 
 pub fn plugin(app: &mut App) {
-    embed_shaders(app);
-    app.add_plugins(MaterialPlugin::<ShadowQueryMaterial>::default())
-        .init_resource::<PlayerShadowQuery>()
+    crate::render::materials::shadow_query::register(app);
+    app.init_resource::<PlayerShadowQuery>()
         .init_resource::<AdvancedFrames>()
         .add_systems(Update, (spawn_query, set_point, count_frame));
     crate::shell::level::scoped::<QueryMaterial>(app);

@@ -19,8 +19,6 @@ use std::time::Instant;
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
-use bevy::render::RenderApp;
-use bevy::render::extract_component::ExtractComponent;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 use ssx_ui::image::ImageData;
 
@@ -37,13 +35,7 @@ const RENDER_SLOT: usize = MAX_VIEWS;
 // model view.
 const MAX_DONE: usize = 16;
 
-#[derive(Component, Clone, Copy, Debug, ExtractComponent)]
-#[extract_app(RenderApp)]
-pub struct ModelViewCamera;
-
-pub type GameCamera3d = (With<Camera3d>, Without<ModelViewCamera>);
-
-pub type GameViewTargets = (With<bevy::render::view::ViewTarget>, Without<ModelViewCamera>);
+pub use ssx_bevy_core::{GameCamera3d, GameViewTargets, ModelViewCamera};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ViewId {

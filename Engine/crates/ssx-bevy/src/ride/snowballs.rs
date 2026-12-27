@@ -6,17 +6,17 @@ use std::f32::consts::TAU;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::VertexAttributeValues;
-use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
-use bevy::render::storage::ShaderBuffer;
-use bevy::shader::ShaderRef;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use ssx_physics::SIM_HZ;
 use ssx_physics::foot::{MAX_BALLS, PUFF_TIME, THROW_PRESSED, THROW_RELEASE};
 
 use super::Ride;
 use crate::camera::FlyCam;
 use crate::render::lighting::game::LEVEL_LIGHT;
+pub(crate) use crate::render::materials::snow::embed_shaders;
+use crate::render::materials::snow::{SnowLit, SnowMaterial};
 use crate::rider::skin::RiderRig;
 
 const RADIUS: f32 = 0.045;
@@ -26,37 +26,8 @@ const CLOUDS: usize = 3;
 const TRAIL_TIME: f32 = 0.085;
 const TRAIL_LONG: f32 = 5.0;
 
-type SnowMaterial = ExtendedMaterial<StandardMaterial, SnowLit>;
-
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
-pub(super) struct SnowLit {
-    #[storage(100, read_only)]
-    light: Handle<ShaderBuffer>,
-    #[uniform(101)]
-    kind: Vec4,
-}
-
-impl MaterialExtension for SnowLit {
-    fn fragment_shader() -> ShaderRef {
-        "embedded://ssx_bevy/ride/snowball.wesl".into()
-    }
-
-    fn enable_prepass() -> bool {
-        false
-    }
-
-    fn enable_shadows() -> bool {
-        false
-    }
-}
-
-pub(crate) fn embed_shaders(app: &mut App) {
-    bevy::asset::embedded_asset!(app, "snowball.wesl");
-}
-
 pub(super) fn register(app: &mut App) {
-    embed_shaders(app);
-    app.add_plugins(MaterialPlugin::<SnowMaterial>::default());
+    crate::render::materials::snow::register(app);
 }
 
 fn lump() -> Option<Mesh> {

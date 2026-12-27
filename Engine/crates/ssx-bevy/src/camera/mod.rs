@@ -4,11 +4,10 @@ pub mod schedules;
 
 use std::f32::consts::FRAC_PI_2;
 
-use bevy::camera::{CameraProjection, Hdr, SubCameraView};
+use bevy::camera::Hdr;
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::light::cluster::ClusterConfig;
-use bevy::math::Vec3A;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::NoIndirectDrawing;
@@ -24,102 +23,7 @@ const WHEEL_STEP: f32 = 1.2;
 const PIXELS_PER_NOTCH: f32 = 50.0;
 const SPEED_RANGE: (f32, f32) = (1.0, 20_000.0);
 
-pub const GAME_NEAR: f32 = 0.5;
-pub const GAME_FAR: f32 = 8000.0;
-pub const GAME_REST_HFOV_DEG: f32 = 89.52;
-pub const GAME_ASPECT: f32 = 16.0 / 9.0;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GameProjection {
-    pub hfov_deg: f32,
-    pub aspect: f32,
-    pub near: f32,
-    pub far: f32,
-}
-
-impl Default for GameProjection {
-    fn default() -> Self {
-        Self { hfov_deg: GAME_REST_HFOV_DEG, aspect: GAME_ASPECT, near: GAME_NEAR, far: GAME_FAR }
-    }
-}
-
-impl GameProjection {
-    pub fn tan_half(&self) -> (f32, f32) {
-        let h = (self.hfov_deg.to_radians() * 0.5).tan();
-        if self.aspect > GAME_ASPECT {
-            // PORT(choice): a window wider than 16:9 widens the view sideways ("Hor+"), the 16:9 view's vertical FOV
-            // kept; the console never drew wider than 16:9: its aspect is the asset value `FLT_CameraViewAspectRatio`
-            // 1.7777778 (anim_all.cba; the asset id 0a4bae12-3345ce4d-88e7fcc2-6ff49954 is nowhere in the executable,
-            // no code sets it from the display) and the projection takes the FOV horizontally (`FovIsHorizontal`,
-            // 0x82DF45E0).
-            let v = h / GAME_ASPECT;
-            (v * self.aspect, v)
-        } else {
-            // TODO(guess): narrower than 16:9 (4:3, 16:10) the horizontal FOV is kept and more shows above and below;
-            // the console put the same 16:9 projection (`FLT_CameraViewAspectRatio` 1.7777778) into the 960 × 720
-            // back buffer of a 4:3 display (0x82FB57A0) and how that buffer reached the screen (letterboxed or
-            // stretched) was not traced; settle: a 4:3 console capture or the video scaler setup after 0x82FB57A0.
-            (h, h / self.aspect)
-        }
-    }
-
-    fn off_centre(&self, left: f32, right: f32, bottom: f32, top: f32) -> Mat4 {
-        let (n, f) = (self.near, self.far);
-        let r = n / (f - n);
-        Mat4::from_cols(
-            Vec4::new(2.0 * n / (right - left), 0.0, 0.0, 0.0),
-            Vec4::new(0.0, 2.0 * n / (top - bottom), 0.0, 0.0),
-            Vec4::new((right + left) / (right - left), (top + bottom) / (top - bottom), r, -1.0),
-            Vec4::new(0.0, 0.0, r * f, 0.0),
-        )
-    }
-}
-
-impl CameraProjection for GameProjection {
-    fn get_clip_from_view(&self) -> Mat4 {
-        let (th, tv) = self.tan_half();
-        let (x, y) = (th * self.near, tv * self.near);
-        self.off_centre(-x, x, -y, y)
-    }
-
-    fn get_clip_from_view_for_sub(&self, sub: &SubCameraView) -> Mat4 {
-        let (th, tv) = self.tan_half();
-        let (x, y) = (th * self.near, tv * self.near);
-        let full = sub.full_size.as_vec2();
-        let size = sub.size.as_vec2();
-        let oy = full.y - (sub.offset.y + size.y);
-        let l = -x + 2.0 * x * sub.offset.x / full.x;
-        let r = -x + 2.0 * x * (sub.offset.x + size.x) / full.x;
-        let b = -y + 2.0 * y * oy / full.y;
-        let t = -y + 2.0 * y * (oy + size.y) / full.y;
-        self.off_centre(l, r, b, t)
-    }
-
-    fn update(&mut self, width: f32, height: f32) {
-        if width > 0.0 && height > 0.0 {
-            self.aspect = width / height;
-        }
-    }
-
-    fn far(&self) -> f32 {
-        self.far
-    }
-
-    fn get_frustum_corners(&self, z_near: f32, z_far: f32) -> [Vec3A; 8] {
-        let (th, tv) = self.tan_half();
-        let corner = |z: f32, sx: f32, sy: f32| Vec3A::new(sx * z.abs() * th, sy * z.abs() * tv, z);
-        [
-            corner(z_near, 1.0, -1.0),
-            corner(z_near, 1.0, 1.0),
-            corner(z_near, -1.0, 1.0),
-            corner(z_near, -1.0, -1.0),
-            corner(z_far, 1.0, -1.0),
-            corner(z_far, 1.0, 1.0),
-            corner(z_far, -1.0, 1.0),
-            corner(z_far, -1.0, -1.0),
-        ]
-    }
-}
+pub use ssx_bevy_core::{GAME_ASPECT, GAME_FAR, GAME_NEAR, GAME_REST_HFOV_DEG, GameProjection};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {

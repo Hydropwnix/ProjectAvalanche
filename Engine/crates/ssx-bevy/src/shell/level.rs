@@ -441,7 +441,8 @@ fn load_rides(
     let riding = ride.is_some();
     let root = big_root;
     let lights = || {
-        let local = lighting::local::load_level(root, lighting, ride.as_ref().map(ride::RideLoad::ride));
+        let map: Vec<_> = ride.as_ref().map_or_else(Vec::new, |r| r.ride().map_placements());
+        let local = lighting::local::load_level(root, lighting, &map);
         (local, lighting.map(lighting::game::load_reflection))
     };
     let follow = || ride_parts(name, root, drop_key, lighting, ride.as_ref(), riders.as_ref(), riding);
@@ -864,6 +865,7 @@ pub fn register(app: &mut App, r: Registration) {
         crate::render::swap_chain::SwapChainPlugin,
         crate::render::surface_guard::SurfaceGuardPlugin,
     ));
+    crate::lighting_fade::register(app);
     if let Some(perf) = crate::shell::perf::PerfPlugin::from_env() {
         app.add_plugins(perf);
     }
@@ -878,6 +880,7 @@ pub fn register(app: &mut App, r: Registration) {
     ghosts::register(app);
     geotags::register(app);
     bots::register(app);
+    crate::bridge::register(app);
     app.add_plugins(crate::model_view::ModelViewPlugin);
     app.add_observer(tag_transform).add_observer(tag_node);
     crate::shell::device_loss::plugin(app);
@@ -1068,6 +1071,25 @@ pub(crate) fn schedule_holds<M>(
 #[cfg(test)]
 mod tests {
     use super::loads_ghost_holograms;
+
+    #[test]
+    fn the_games_levels_have_no_debug_views() {
+        use crate::render::debug_views::{DebugViewsPlugin, toggle_wireframe};
+        use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
+        use bevy::prelude::Update;
+        for debug_text in [false, true] {
+            let r = super::Registration { viewer_hud: debug_text, ..Default::default() };
+            let game = super::headless_level_app(r);
+            assert!(!game.is_plugin_added::<WireframePlugin>());
+            assert!(!game.world().contains_resource::<WireframeConfig>());
+            assert!(!super::schedule_holds(&game, Update, toggle_wireframe));
+            let mut viewer = super::headless_level_app(r);
+            viewer.add_plugins(DebugViewsPlugin { wireframe: true });
+            assert!(viewer.is_plugin_added::<WireframePlugin>());
+            assert!(viewer.world().get_resource::<WireframeConfig>().is_some_and(|c| c.global));
+            assert!(super::schedule_holds(&viewer, Update, toggle_wireframe));
+        }
+    }
 
     #[test]
     fn the_renderer_asks_for_vulkan_dx12_and_metal_and_no_opengl_is_built() {

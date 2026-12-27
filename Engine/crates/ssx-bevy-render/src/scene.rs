@@ -1,0 +1,35 @@
+use bevy::light::cluster::GlobalClusterSettings;
+use bevy::prelude::*;
+
+use crate::lighting::GameLighting;
+
+const SKY: Color = Color::srgb(0.72, 0.82, 0.93);
+const SUN_DIRECTION: Vec3 = Vec3::new(-0.35, -0.5, -0.78);
+const SUN_ILLUMINANCE: f32 = 4_500.0;
+const AMBIENT_BRIGHTNESS: f32 = 350.0;
+
+pub struct ScenePlugin;
+
+impl Plugin for ScenePlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(ClearColor(SKY))
+            .insert_resource(GlobalAmbientLight { color: SKY, brightness: AMBIENT_BRIGHTNESS, ..default() })
+            .add_plugins(crate::shadows::GameShadowPlugin)
+            .add_systems(ssx_bevy_core::LevelStartup, |commands: Commands, lighting: Option<Res<GameLighting>>| {
+                spawn_sun(commands, lighting.as_deref())
+            })
+            .add_systems(Startup, cpu_clustering);
+    }
+}
+
+fn spawn_sun(mut commands: Commands, lighting: Option<&GameLighting>) {
+    let travel = lighting.map_or(SUN_DIRECTION, |l| -l.sun_offset);
+    commands.spawn(crate::shadows::sun_components(travel, SUN_ILLUMINANCE));
+    commands.spawn(crate::shadows::character_light_components(travel));
+}
+
+fn cpu_clustering(settings: Option<ResMut<GlobalClusterSettings>>) {
+    if let Some(mut settings) = settings {
+        settings.gpu_clustering = None;
+    }
+}

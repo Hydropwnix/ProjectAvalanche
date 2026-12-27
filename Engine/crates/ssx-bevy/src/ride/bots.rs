@@ -416,6 +416,7 @@ pub fn register(app: &mut App) {
                 .run_if(resource_exists::<BotCam>),
         );
     crate::shell::level::scoped::<PendingBots>(app);
+    crate::shell::level::scoped::<ssx_bevy_core::RideBotsPending>(app);
     crate::shell::level::scoped::<BotCam>(app);
     crate::shell::level::scoped::<Bots>(app);
     crate::render::ribbons::register(app);
@@ -427,6 +428,7 @@ pub fn insert(world: &mut World, loaded: Loaded) {
         reserve.0 += lamps;
     }
     world.insert_resource(loaded);
+    world.insert_resource(ssx_bevy_core::RideBotsPending);
     if let Some((k, offset)) = world.get_resource::<crate::viewer_controls::ViewerCamera>().and_then(|v| v.bot) {
         world.insert_resource(BotCam(k, offset));
     }

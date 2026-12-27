@@ -8983,6 +8983,7 @@ dependencies = [
  "ssx-assets",
  "ssx-audio",
  "ssx-bevy-core",
+ "ssx-bevy-render",
  "ssx-content",
  "ssx-core",
  "ssx-discord",
@@ -9032,6 +9033,25 @@ dependencies = [
  "ssx-net-proto",
  "ssx-physics",
  "ssx-ui",
+]
+
+[[package]]
+name = "ssx-bevy-render"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "half",
+ "naga",
+ "ssx-assets",
+ "ssx-bevy-core",
+ "ssx-content",
+ "ssx-formats",
+ "ssx-physics",
+ "ssx-ui",
+ "wesl",
+ "wgpu",
+ "wgpu-naga-bridge",
 ]
 
 [[package]]

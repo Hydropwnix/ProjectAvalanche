@@ -253,7 +253,7 @@ pub fn load_level(
     root: &std::path::Path,
     ride: Option<&Ride>,
     lighting: Option<&crate::render::lighting::GameLighting>,
-    avalanche: Option<&crate::render::avalanche::AvalancheScene>,
+    avalanche: Option<&crate::avalanche::AvalancheScene>,
 ) -> LoadedParticles {
     LoadedParticles(build(root, ride, lighting, avalanche, Scope::of_settings()))
 }
@@ -267,7 +267,7 @@ pub fn reload_world(world: &mut World) {
         &root,
         world.get_resource::<Ride>(),
         world.get_resource::<crate::render::lighting::GameLighting>(),
-        world.get_resource::<crate::render::avalanche::AvalancheScene>(),
+        world.get_resource::<crate::avalanche::AvalancheScene>(),
         Scope::of_settings(),
     );
     world.insert_resource(ParticleWorld::new(built));

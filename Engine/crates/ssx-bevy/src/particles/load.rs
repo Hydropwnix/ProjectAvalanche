@@ -19,7 +19,7 @@ pub(super) fn build(
     root: &std::path::Path,
     ride: Option<&Ride>,
     lighting: Option<&crate::render::lighting::GameLighting>,
-    avalanche: Option<&crate::render::avalanche::AvalancheScene>,
+    avalanche: Option<&crate::avalanche::AvalancheScene>,
     scope: Scope,
 ) -> ParticleState {
     let t0 = std::time::Instant::now();

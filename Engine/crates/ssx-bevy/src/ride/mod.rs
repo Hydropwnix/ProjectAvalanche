@@ -1,6 +1,7 @@
 use bevy::prelude::{
-    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, PostUpdate, PreUpdate, Quat, Res, Resource,
-    RunFixedMainLoop, RunFixedMainLoopSystems, Update, Vec2, Vec3, World, debug, info, not, resource_exists, warn,
+    App, Assets, Commands, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, PostUpdate, PreUpdate, Quat, Res, ResMut,
+    Resource, RunFixedMainLoop, RunFixedMainLoopSystems, Update, Vec2, Vec3, World, debug, info, not, resource_exists,
+    warn,
 };
 use ssx_assets::postfx_overlay::OverlayDrop;
 use ssx_physics::SIM_HZ;
@@ -169,7 +170,8 @@ impl MapRide {
 }
 
 pub use ssx_bevy_core::{
-    CasterContact, RideStepSet, SnowContact, ground_orientation, trajectory_rotation, viewer_event_choice,
+    CasterContact, RideRenderState, RideStepSet, SnowContact, ground_orientation, trajectory_rotation,
+    viewer_event_choice,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -372,6 +374,10 @@ pub struct Ride {
 }
 
 impl Ride {
+    pub fn map_placements(&self) -> Vec<(u32, ssx_assets::track_objects::Placement)> {
+        self.map.as_ref().map_or_else(Vec::new, |m| m.placed.iter().map(|&(_, key, p)| (key, p)).collect())
+    }
+
     pub fn stream_from_start(&self) -> Option<Vec3> {
         self.stream_from_start.then_some(self.stream_start)
     }
@@ -487,7 +493,7 @@ pub struct RideLoad {
     layers: Option<anyhow::Result<crate::render::post::layers::LayersLoad>>,
     overlay: Option<anyhow::Result<crate::render::post::overlay::OverlayLoad>>,
     topogrid: Option<anyhow::Result<crate::render::post::topogrid::TopogridLoad>>,
-    avalanche: Option<crate::render::avalanche::AvalancheScene>,
+    avalanche: Option<crate::avalanche::AvalancheScene>,
     noise: Option<crate::camera::chase::CameraNoise>,
     ripple: Option<ssx_physics::controllers::ripple::RippleTuning>,
     label: String,
@@ -527,7 +533,7 @@ impl RideLoad {
         &mut self.ride
     }
 
-    pub fn avalanche(&self) -> Option<&crate::render::avalanche::AvalancheScene> {
+    pub fn avalanche(&self) -> Option<&crate::avalanche::AvalancheScene> {
         self.avalanche.as_ref()
     }
 
@@ -618,7 +624,7 @@ pub fn prepare(
     };
     let overlay = crate::render::post::overlay::load(big_root, drop);
     let (layers, overlay, topogrid) = (Some(layers), Some(overlay), Some(topogrid));
-    let avalanche = lighting.and_then(|l| crate::render::avalanche::load(big_root, l.disc_track()?, &ride));
+    let avalanche = lighting.and_then(|l| crate::avalanche::load(big_root, l.disc_track()?, &ride));
     let noise = crate::camera::chase::load_noise(big_root);
     let ripple = ssx_physics::controllers::ripple::RippleTuning::load(big_root)
         .map_err(|e| warn!("landing ripple unavailable: {e:#}"))
@@ -705,6 +711,32 @@ pub fn insert(world: &mut World, r: RideLoad) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn sync_render_state(ride: Option<Res<Ride>>, state: Option<ResMut<RideRenderState>>, mut commands: Commands) {
+    match ride {
+        Some(r) => {
+            let next = RideRenderState {
+                steps: r.steps,
+                render_time: r.render_time,
+                run: r.run,
+                contact: r.render.contact,
+                stream_from_start: r.stream_from_start(),
+            };
+            match state {
+                Some(mut s) if *s != next => *s = next,
+                Some(_) => {}
+                None => {
+                    commands.insert_resource(next);
+                }
+            }
+        }
+        None => {
+            if state.is_some() {
+                commands.remove_resource::<RideRenderState>();
+            }
+        }
+    }
+}
+
 pub fn register(app: &mut App, hud: bool) {
     let riding = resource_exists::<Ride>;
     crate::shell::level::scoped::<key_player::TestPad>(app);
@@ -731,7 +763,8 @@ pub fn register(app: &mut App, hud: bool) {
             (
                 frame_step.in_set(RideStepSet),
                 place_rider,
-                crate::render::avalanche::update,
+                sync_render_state,
+                crate::avalanche::update,
                 shade_rider,
                 animate_rider,
                 light_gear,
@@ -760,7 +793,7 @@ pub fn register(app: &mut App, hud: bool) {
     sim_clock::register(app);
     crate::camera::chase::register(app);
     snowballs::register(app);
-    crate::render::avalanche::register(app);
+    crate::avalanche::register(app);
     rider_visual::register(app);
     crate::shell::level::scoped::<Ride>(app);
     crate::shell::level::scoped::<GearHud>(app);

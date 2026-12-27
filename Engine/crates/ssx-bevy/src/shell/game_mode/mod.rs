@@ -760,7 +760,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let rendered = ssx_assets::content::GameContent::of(&a.big_root).recipe_counts().targets > 0;
     let follow = dev.is_some() || rendered || script_follow;
     if follow {
-        app.add_plugins(crate::render::reload::ReloadPlugin { big_root: a.big_root.clone(), watch: dev.clone() });
+        app.add_plugins(crate::reload::ReloadPlugin { big_root: a.big_root.clone(), watch: dev.clone() });
     }
     if let (Some(hooks), Some(setup)) = (a.scripts.as_ref(), script_setup.as_ref()) {
         (hooks.install)(&mut app, setup);

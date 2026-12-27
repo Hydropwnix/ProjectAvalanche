@@ -208,7 +208,7 @@ struct Sources<'a> {
     rig: Option<&'a RiderRig>,
     bots: Option<&'a crate::ride::bots::Bots>,
     heli: Option<&'a crate::ride::helicopter::HeliVisual>,
-    avalanche: Option<&'a crate::render::avalanche::AvalancheScene>,
+    avalanche: Option<&'a crate::avalanche::AvalancheScene>,
     big_root: Option<&'a crate::render::lighting::BigRoot>,
     camera: Vec3,
 }
@@ -506,7 +506,7 @@ pub(super) fn update(
     big_root: Option<Res<crate::render::lighting::BigRoot>>,
     cameras: Query<(&GlobalTransform, &Projection), With<GamePostCamera>>,
     lighting: Option<Res<crate::render::lighting::GameLighting>>,
-    avalanche: Option<Res<crate::render::avalanche::AvalancheScene>>,
+    avalanche: Option<Res<crate::avalanche::AvalancheScene>>,
     shadow: Option<Res<shadow_query::PlayerShadowQuery>>,
     bot_boards: Option<Res<crate::ride::bots::Bots>>,
     geotag_bursts: Option<ResMut<crate::render::geotags::GeotagBursts>>,
