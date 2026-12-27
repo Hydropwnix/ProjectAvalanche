@@ -499,6 +499,10 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
             password_file: cli.password_file,
             name: cli.name,
         }),
+        net: Some(game_mode::NetHooks {
+            register: ssx_bevy_net::register,
+            connect_at_start: ssx_bevy_net::connect_at_start,
+        }),
         launch: match &cli.launch {
             Some(s) => {
                 let (name, at) = s.rsplit_once('@').with_context(|| format!("--launch {s}: UI_DROP@SECONDS"))?;

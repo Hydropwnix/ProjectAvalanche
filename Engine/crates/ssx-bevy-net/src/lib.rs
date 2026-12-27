@@ -2,7 +2,6 @@ mod chat;
 mod errors;
 mod racers;
 mod round;
-pub(crate) use round::Rounds;
 mod send;
 mod session;
 mod spectate;
@@ -12,12 +11,15 @@ use bevy::prelude::*;
 use ssx_net::lightyear::link::RecvLinkConditioner;
 use ssx_ui::game::fe::ava::browser::NetRequest;
 
-use crate::ride::RideStepSet;
-use crate::shell::game_mode::{GameUiRes, NetConnect};
-use crate::shell::live::{LiveEnd, LiveOrigin, LiveSession};
+use ssx_bevy::ride::RideStepSet;
+use ssx_bevy::shell::game_mode::{GameUiRes, NetConnect};
+use ssx_bevy::shell::game_mode::{NetBridge, NetRoundStatus};
+use ssx_bevy::shell::live::{LiveEnd, LiveOrigin, LiveSession};
 
 pub fn register(app: &mut App) {
     app.set_error_handler(errors::handler);
+    app.insert_resource(NetBridge { request, finished });
+    app.init_resource::<NetRoundStatus>();
     app.add_plugins(ssx_net::NetClientPlugin);
     app.init_resource::<send::Sent>().init_resource::<round::Rounds>().init_resource::<racers::ViewMaps>();
     app.init_resource::<world::WorldOrders>();
@@ -32,6 +34,7 @@ pub fn register(app: &mut App) {
             world::orders,
             world::scene_target,
             round::track,
+            round::sync_status,
             round::align,
             racers::sync,
             racers::samples,
@@ -49,13 +52,13 @@ pub fn register(app: &mut App) {
     app.add_systems(FixedUpdate, (racers::step_live, round::gate).chain().before(RideStepSet).run_if(live));
     app.add_systems(
         FixedUpdate,
-        world::props_target.after(round::gate).before(crate::world_props::PropsSet).run_if(live),
+        world::props_target.after(round::gate).before(ssx_bevy::world_props::PropsSet).run_if(live),
     );
     app.add_systems(Update, world::props_end);
     app.add_systems(FixedUpdate, world::hold_frozen.before(RideStepSet).run_if(live));
 
     app.add_systems(FixedUpdate, (round::reports, spectate::camera_target).chain().after(RideStepSet).run_if(live));
-    app.add_systems(PostUpdate, racers::clock.before(crate::ride::bots::RacersDrawSet).run_if(live));
+    app.add_systems(PostUpdate, racers::clock.before(ssx_bevy::ride::bots::RacersDrawSet).run_if(live));
     app.add_systems(PostUpdate, (send::control, send::sample).chain().before(ssx_net::NetSystems::Send).run_if(live));
 }
 
@@ -100,18 +103,17 @@ fn start(world: &mut World, spec: Result<session::JoinSpec, (String, String)>) {
         Ok(spec) => {
             let origin = spec.origin;
             let server = spec.address.to_string();
-            let big_root = world.get_resource::<crate::shell::session_content::SessionRoot>().map(|r| r.0.clone());
+            let big_root = world.get_resource::<ssx_bevy::shell::session_content::SessionRoot>().map(|r| r.0.clone());
             match big_root {
-                Some(root) => match crate::shell::session_content::join_data_check(&root) {
+                Some(root) => match ssx_bevy::shell::session_content::join_data_check(&root) {
                     Ok(()) => (origin, session::NetSession::start(spec, &root).map_err(|e| (server, e))),
                     Err(incomplete) => {
                         warn!("network: no join: {incomplete}");
                         let why = match world.get_resource_mut::<GameUiRes>() {
-                            Some(mut ui) => {
-                                crate::shell::session_content::incomplete_text(&incomplete.state, &mut |key, args| {
-                                    ui.0.loc.format(key, args)
-                                })
-                            }
+                            Some(mut ui) => ssx_bevy::shell::session_content::incomplete_text(
+                                &incomplete.state,
+                                &mut |key, args| ui.0.loc.format(key, args),
+                            ),
                             None => incomplete.to_string(),
                         };
                         (origin, Err((server, why)))
@@ -220,7 +222,7 @@ mod tests {
             serde_json::json!({ "format": 2, "complete": true, "finished": finished, "movies": { "files": 36 } });
         std::fs::write(data.join(ssx_assets::setup::MARKER), marker.to_string()).unwrap();
         let mut world = World::new();
-        world.insert_resource(crate::shell::session_content::SessionRoot(data.join("big")));
+        world.insert_resource(ssx_bevy::shell::session_content::SessionRoot(data.join("big")));
         let spec = session::JoinSpec {
             address: ServerAddress::parse("127.0.0.1:1", None).unwrap(),
             name: "Player".into(),

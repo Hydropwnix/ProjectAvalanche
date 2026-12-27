@@ -7,12 +7,12 @@ use ssx_ui::game::session_board::{Entrant, SessionHud, SessionKind, SessionRacer
 use ssx_ui::game::values::id;
 
 use super::round::Rounds;
-use crate::camera::chase::SpectateTarget;
-use crate::camera::graph::Inputs;
-use crate::ride::Ride;
-use crate::shell::game_level::LevelGame;
-use crate::shell::game_mode::GameUiRes;
-use crate::shell::live::{LiveLevel, LiveSession};
+use ssx_bevy::camera::chase::SpectateTarget;
+use ssx_bevy::camera::graph::Inputs;
+use ssx_bevy::ride::Ride;
+use ssx_bevy::shell::game_level::LevelGame;
+use ssx_bevy::shell::game_mode::GameUiRes;
+use ssx_bevy::shell::live::{LiveLevel, LiveSession};
 
 pub fn nearest(riders: &[u16], place: usize, count: usize) -> Vec<u16> {
     let mut out = Vec::with_capacity(count);
@@ -192,8 +192,11 @@ pub fn spectate_inputs(view: &LiveView, finished: bool, back_press: bool) -> Inp
         heli_interact: false,
         heli_time: 0.0,
         back_press,
-        tutorial: crate::camera::graph::TutorialInputs::defaults(rotation, &crate::camera::graph::CameraPresets::DISC),
-        presets: crate::camera::graph::CameraPresets::DISC,
+        tutorial: ssx_bevy::camera::graph::TutorialInputs::defaults(
+            rotation,
+            &ssx_bevy::camera::graph::CameraPresets::DISC,
+        ),
+        presets: ssx_bevy::camera::graph::CameraPresets::DISC,
         qol: Default::default(),
     }
 }
@@ -238,7 +241,7 @@ pub fn keys(
     roster: Res<ClientRoster>,
     ride: Option<Res<Ride>>,
     (keys, pads): (Res<ButtonInput<KeyCode>>, Query<&Gamepad>),
-    capture: Option<Res<crate::shell::game_mode::MenuCapture>>,
+    capture: Option<Res<ssx_bevy::shell::game_mode::MenuCapture>>,
     ui: Res<GameUiRes>,
 ) {
     if !rounds.spectator || ui.text_focused() || ui.chat_held() || capture.is_some_and(|c| c.held()) {

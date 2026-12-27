@@ -4,10 +4,10 @@ use ssx_net::{ClientRoster, ServerClock, ServerSaid, ViewClock};
 use ssx_net_proto::{InstanceState, Mode, NetPose, PlayerStatus, PoseFlag, PoseFlags, ProgressReport, ReportKind};
 
 use super::session::NetSession;
-use crate::ride::Ride;
-use crate::ride::live::StartGate;
-use crate::shell::game_mode::GameUiRes;
-use crate::shell::live::{LiveLevel, LiveSession};
+use ssx_bevy::ride::Ride;
+use ssx_bevy::ride::live::StartGate;
+use ssx_bevy::shell::game_mode::{GameUiRes, NetRoundStatus};
+use ssx_bevy::shell::live::{LiveLevel, LiveSession};
 use ssx_ui::game::fe::ava::session::results::ResultsExit;
 
 const _: () = assert!(ssx_net_proto::round::SPLITS as usize == ssx_physics::event::SPLITS);
@@ -109,7 +109,7 @@ pub fn track(
     (roster, said): (Res<ClientRoster>, Res<ServerSaid>),
     mut rounds: ResMut<Rounds>,
     mut ui: ResMut<GameUiRes>,
-    (mut ride, level): (Option<ResMut<Ride>>, Option<ResMut<crate::shell::game_level::LevelGame>>),
+    (mut ride, level): (Option<ResMut<Ride>>, Option<ResMut<ssx_bevy::shell::game_level::LevelGame>>),
 ) {
     if !session.connected() || live.ending() {
         return;
@@ -119,7 +119,7 @@ pub fn track(
     }
     if let Err(why) = ui.session_results_exit_frame() {
         warn!("network: the session ends: {why}");
-        live.end = Some(crate::shell::live::LiveEnd { reason: Some(why), refusal: None });
+        live.end = Some(ssx_bevy::shell::live::LiveEnd { reason: Some(why), refusal: None });
         return;
     }
     let Some(instance) = roster.instance.as_ref() else { return };
@@ -171,6 +171,11 @@ pub fn track(
     }
 }
 
+pub(super) fn sync_status(rounds: Res<Rounds>, mut status: ResMut<NetRoundStatus>) {
+    status.mode = rounds.mode.map(Mode::name);
+    status.competing = matches!(rounds.state, Some(InstanceState::Countdown | InstanceState::Running));
+}
+
 fn next_round(
     rounds: &mut Rounds,
     live: &mut LiveSession,
@@ -196,7 +201,7 @@ fn next_round(
         Some(Ok(l)) => Some(l),
         Some(Err(why)) => {
             warn!("network: the session ends: {why}");
-            live.end = Some(crate::shell::live::LiveEnd { reason: Some(why), refusal: None });
+            live.end = Some(ssx_bevy::shell::live::LiveEnd { reason: Some(why), refusal: None });
             return;
         }
         None => None,

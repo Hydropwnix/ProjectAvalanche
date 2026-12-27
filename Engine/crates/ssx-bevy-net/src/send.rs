@@ -4,8 +4,8 @@ use ssx_net::{ControlOutbox, PoseOutbox, ServerClock, ViewClock};
 use ssx_net_proto::{Appearance, ClientControl, NetPose, PoseFlag, PoseFlags};
 
 use super::session::NetSession;
-use crate::ride::Ride;
-use crate::shell::live::{LiveLevel, LiveSession};
+use ssx_bevy::ride::Ride;
+use ssx_bevy::shell::live::{LiveLevel, LiveSession};
 
 const SAMPLE_TICKS: u32 = 2;
 

@@ -669,6 +669,7 @@ dependencies = [
  "clap",
  "ssx-assets",
  "ssx-bevy",
+ "ssx-bevy-net",
  "ssx-core",
  "ssx-winres",
 ]
@@ -9010,6 +9011,25 @@ name = "ssx-bevy-core"
 version = "0.5.0-dev"
 dependencies = [
  "bevy",
+]
+
+[[package]]
+name = "ssx-bevy-net"
+version = "0.5.0-dev"
+dependencies = [
+ "bevy",
+ "serde_json",
+ "ssx-assets",
+ "ssx-bevy",
+ "ssx-content",
+ "ssx-core",
+ "ssx-formats",
+ "ssx-gameplay",
+ "ssx-net",
+ "ssx-net-join",
+ "ssx-net-proto",
+ "ssx-physics",
+ "ssx-ui",
 ]
 
 [[package]]

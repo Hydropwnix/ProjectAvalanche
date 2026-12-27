@@ -113,6 +113,7 @@ pub struct GameArgs {
     pub mods: bool,
     pub classic_front_end: bool,
     pub connect: Option<NetConnect>,
+    pub net: Option<NetHooks>,
     pub open_view: Option<String>,
     pub mod_menu_sample: bool,
     pub play_movie: Option<String>,
@@ -133,6 +134,25 @@ pub struct NetConnect {
     pub server: String,
     pub password_file: Option<PathBuf>,
     pub name: Option<String>,
+}
+
+pub struct NetHooks {
+    pub register: fn(&mut App),
+    pub connect_at_start: fn(&mut App, NetConnect),
+}
+
+#[cfg(feature = "net")]
+#[derive(bevy::prelude::Resource, Clone, Copy)]
+pub struct NetBridge {
+    pub request: fn(&mut bevy::prelude::Commands, ssx_ui::game::fe::ava::browser::NetRequest),
+    pub finished: fn(&mut bevy::prelude::Commands),
+}
+
+#[cfg(feature = "net")]
+#[derive(bevy::prelude::Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NetRoundStatus {
+    pub mode: Option<&'static str>,
+    pub competing: bool,
 }
 
 fn apply_controller_scheme(ui: Res<GameUiRes>, ride: Option<ResMut<crate::ride::Ride>>) {
@@ -969,18 +989,24 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     crate::world_props::register(&mut app);
     #[cfg(feature = "net")]
     if !a.classic_front_end {
-        crate::net::register(&mut app);
         app.insert_resource(crate::shell::session_content::SessionRoot(a.big_root.clone()));
         app.add_plugins(crate::shell::session_content::SessionContentPlugin);
+    }
+    if let Some(hooks) = a.net.as_ref()
+        && !a.classic_front_end
+    {
+        (hooks.register)(&mut app);
     }
     if let Some(connect) = a.connect.clone() {
         if a.classic_front_end {
             anyhow::bail!("--connect {}: not with the classic front end", connect.server);
         }
-        #[cfg(feature = "net")]
-        crate::net::connect_at_start(&mut app, connect);
-        #[cfg(not(feature = "net"))]
-        anyhow::bail!("--connect {}: this build has no network session (the `net` feature)", connect.server);
+        match &a.net {
+            Some(hooks) => (hooks.connect_at_start)(&mut app, connect),
+            None => {
+                anyhow::bail!("--connect {}: this build has no network session (the `net` feature)", connect.server)
+            }
+        }
     }
     let exit = app.run();
     ssx_core::output::flush();

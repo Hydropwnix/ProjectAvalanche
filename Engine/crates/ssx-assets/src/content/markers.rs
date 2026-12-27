@@ -171,9 +171,8 @@ mod tests {
             let mesh = shape_meshes()[&shape].clone().unwrap();
             let expected = ssx_content::marker::shapes::mesh(shape).positions;
             assert_eq!(mesh.positions.len(), expected.len(), "{}", shape.name());
-            let close = mesh.positions.iter().zip(&expected).all(|(a, b)| {
-                a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-5)
-            });
+            let close =
+                mesh.positions.iter().zip(&expected).all(|(a, b)| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-5));
             assert!(close, "{}: {:?} != {:?}", shape.name(), mesh.positions, expected);
             let t = PortMarkers.load(&shape.id()).unwrap();
             assert_eq!(from_table(t.record().unwrap()).unwrap().look, Look::Shape(shape));

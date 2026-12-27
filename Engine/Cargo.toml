@@ -10,6 +10,7 @@ members = [
     "crates/ssx-gfx",
     "crates/ssx-audio",
     "crates/ssx-bevy-core",
+    "crates/ssx-bevy-net",
     "crates/ssx-config",
     "crates/ssx-modtool",
     "crates/ssx-lua",
@@ -64,6 +65,7 @@ ssx-config = { path = "crates/ssx-config" }
 ssx-modtool = { path = "crates/ssx-modtool" }
 ssx-lua = { path = "crates/ssx-lua" }
 ssx-bevy = { path = "crates/ssx-bevy" }
+ssx-bevy-net = { path = "crates/ssx-bevy-net" }
 ssx-content = { path = "crates/ssx-content" }
 ssx-script = { path = "crates/ssx-script" }
 ssx-net-proto = { path = "crates/ssx-net-proto" }

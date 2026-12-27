@@ -164,6 +164,8 @@ pub(super) struct Frame<'w, 's> {
     display: Option<ResMut<'w, super::display::DisplayState>>,
     exit_wait: ResMut<'w, super::exit::ExitWait>,
     live: Option<ResMut<'w, crate::shell::live::LiveSession>>,
+    #[cfg(feature = "net")]
+    net: Option<Res<'w, super::NetBridge>>,
     #[cfg(feature = "scripts")]
     relaunch: Option<ResMut<'w, crate::shell::relaunch::MapRelaunch>>,
     render_scale: Option<Res<'w, super::display::RenderScale>>,
@@ -281,7 +283,9 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     {
         f.commands.remove_resource::<crate::shell::live::LiveSession>();
         #[cfg(feature = "net")]
-        crate::net::finished(&mut f.commands);
+        if let Some(net) = f.net.as_deref() {
+            (net.finished)(&mut f.commands);
+        }
     }
     #[cfg(feature = "net")]
     if s.link.is_some()
@@ -425,7 +429,10 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
             ui.net_progress(ssx_ui::game::fe::ava::browser::NetProgress::Ended { reason, refusal: None });
             continue;
         }
-        crate::net::request(&mut f.commands, r);
+        #[cfg(feature = "net")]
+        if let Some(net) = f.net.as_deref() {
+            (net.request)(&mut f.commands, r);
+        }
     }
     let asked = ui.fe.as_mut().map(|fe| std::mem::take(&mut fe.saveload.requests)).unwrap_or_default();
     for r in asked {

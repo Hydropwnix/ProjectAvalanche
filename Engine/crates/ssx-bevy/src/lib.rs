@@ -1,20 +1,18 @@
 mod audio;
-mod camera;
+pub mod camera;
 mod model_view;
-#[cfg(feature = "net")]
-mod net;
 mod particles;
 mod render;
-mod ride;
+pub mod ride;
 mod rider;
 #[cfg(feature = "scripts")]
 mod script;
-mod shell;
+pub mod shell;
 pub mod ui;
 #[cfg(any(feature = "net", feature = "scripts"))]
-mod world_props;
+pub mod world_props;
 #[cfg(any(feature = "net", feature = "scripts"))]
-mod world_scene;
+pub mod world_scene;
 
 pub use audio::{music, sfx, sfx_input};
 pub use camera::chase::replay as camera_replay;

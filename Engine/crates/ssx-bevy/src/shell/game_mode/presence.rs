@@ -61,12 +61,10 @@ fn unix_now() -> Option<u64> {
 }
 
 #[cfg(feature = "net")]
-fn round(live: Option<&LiveSession>, rounds: Option<&crate::net::Rounds>) -> Option<Round> {
-    use ssx_net_proto::InstanceState;
+fn round(live: Option<&LiveSession>, status: Option<&super::NetRoundStatus>) -> Option<Round> {
     live?;
-    let mode = rounds.and_then(|r| r.mode).map(ssx_net_proto::Mode::name);
-    let state = rounds.and_then(|r| r.state);
-    Some(Round { mode, competing: matches!(state, Some(InstanceState::Countdown | InstanceState::Running)) })
+    let status = status.copied().unwrap_or_default();
+    Some(Round { mode: status.mode, competing: status.competing })
 }
 
 #[cfg(not(feature = "net"))]
@@ -112,11 +110,11 @@ fn update(
     mut ui: ResMut<GameUiRes>,
     level: Option<Res<LevelGame>>,
     live: Option<Res<LiveSession>>,
-    #[cfg(feature = "net")] rounds: Option<Res<crate::net::Rounds>>,
+    #[cfg(feature = "net")] status: Option<Res<super::NetRoundStatus>>,
     mut presence: ResMut<Presence>,
 ) {
     #[cfg(feature = "net")]
-    let online = round(live.as_deref(), rounds.as_deref());
+    let online = round(live.as_deref(), status.as_deref());
     #[cfg(not(feature = "net"))]
     let online = round(live.as_deref());
     let doing = observe(&shell, &ui.0, level.as_deref(), online);

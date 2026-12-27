@@ -1,0 +1,30 @@
+[package]
+name = "ssx-bevy-net"
+description = "Project Avalanche's networked game session on Bevy: join, rounds, racers, chat and spectating."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["scripts"]
+scripts = ["ssx-bevy/scripts"]
+
+[dependencies]
+ssx-bevy = { workspace = true, features = ["net"] }
+ssx-net.workspace = true
+ssx-net-proto.workspace = true
+ssx-net-join.workspace = true
+ssx-physics.workspace = true
+ssx-gameplay.workspace = true
+ssx-assets.workspace = true
+ssx-content.workspace = true
+ssx-formats.workspace = true
+ssx-core.workspace = true
+ssx-ui.workspace = true
+bevy.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

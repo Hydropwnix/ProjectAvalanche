@@ -10,9 +10,9 @@ use ssx_net_proto::PoseFlag;
 use ssx_physics::session::bots::live::{SampleFlags, Stamp};
 
 use super::session::NetSession;
-use crate::ride::Ride;
-use crate::ride::bots::Bots;
-use crate::ride::bots::live::LiveLook;
+use ssx_bevy::ride::Ride;
+use ssx_bevy::ride::bots::Bots;
+use ssx_bevy::ride::bots::live::LiveLook;
 
 fn now(view: &ViewClock, clock: &ServerClock, timeline: &LocalTimeline, fixed: &Time<Fixed>) -> Option<f64> {
     view.of(clock.server_now(timeline, fixed)?)
