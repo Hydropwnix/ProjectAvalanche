@@ -1,0 +1,50 @@
+[package]
+name = "ssx-bevy-world"
+description = "The Bevy world layer of ssx-bevy: ride, rider, camera, particles, model views and avalanche scenes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+scripts = []
+net = []
+test-support = []
+
+[dependencies]
+bevy = { workspace = true, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "reflect_auto_register",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_ui",
+    "bevy_gilrs",
+    "bevy_gizmos",
+] }
+ssx-bevy-core = { path = "../ssx-bevy-core" }
+ssx-bevy-render = { path = "../ssx-bevy-render" }
+ssx-bevy-ui = { path = "../ssx-bevy-ui" }
+ssx-bevy-audio = { path = "../ssx-bevy-audio" }
+ssx-core = { workspace = true, features = ["log"] }
+ssx-assets.workspace = true
+ssx-audio.workspace = true
+ssx-content = { workspace = true, features = ["shader"] }
+ssx-formats.workspace = true
+ssx-lua.workspace = true
+ssx-physics.workspace = true
+ssx-ui.workspace = true
+anyhow.workspace = true
+wgpu = { version = "30.0.1", default-features = false }
+
+[lints]
+workspace = true

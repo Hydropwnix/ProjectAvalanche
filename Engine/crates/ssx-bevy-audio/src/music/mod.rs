@@ -163,7 +163,14 @@ impl GameAudio {
     }
 
     pub fn silent() -> Self {
-        Self { queue: mix_queue().0, back: Back(sfx_queue::queue().0), player: script_song::Player::new() }
+        #[cfg(feature = "scripts")]
+        {
+            Self { queue: mix_queue().0, back: Back(sfx_queue::queue().0), player: script_song::Player::new() }
+        }
+        #[cfg(not(feature = "scripts"))]
+        {
+            Self { queue: mix_queue().0, back: Back(sfx_queue::queue().0) }
+        }
     }
 }
 

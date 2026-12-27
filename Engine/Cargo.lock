@@ -8969,44 +8969,14 @@ dependencies = [
 name = "ssx-bevy"
 version = "0.5.0-dev"
 dependencies = [
- "anyhow",
  "bevy",
- "chrono",
- "clap",
- "cpal",
- "half",
- "libc",
  "naga",
  "png",
- "serde",
- "serde_json",
- "ssx-assets",
- "ssx-audio",
- "ssx-bevy-audio",
- "ssx-bevy-core",
- "ssx-bevy-render",
- "ssx-bevy-ui",
- "ssx-content",
+ "ssx-bevy-shell",
  "ssx-core",
- "ssx-discord",
- "ssx-files",
  "ssx-formats",
- "ssx-gameplay",
- "ssx-lua",
- "ssx-modtool",
- "ssx-movie",
- "ssx-net",
- "ssx-net-join",
- "ssx-net-proto",
- "ssx-physics",
- "ssx-script",
- "ssx-ui",
- "toml",
  "wesl",
  "wgpu",
- "wgpu-naga-bridge",
- "windows-sys 0.61.2",
- "winit",
 ]
 
 [[package]]
@@ -9100,6 +9070,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx-bevy-shell"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "chrono",
+ "clap",
+ "cpal",
+ "half",
+ "libc",
+ "naga",
+ "png",
+ "serde",
+ "serde_json",
+ "ssx-assets",
+ "ssx-audio",
+ "ssx-bevy-audio",
+ "ssx-bevy-core",
+ "ssx-bevy-render",
+ "ssx-bevy-ui",
+ "ssx-bevy-world",
+ "ssx-content",
+ "ssx-core",
+ "ssx-discord",
+ "ssx-files",
+ "ssx-formats",
+ "ssx-gameplay",
+ "ssx-lua",
+ "ssx-modtool",
+ "ssx-movie",
+ "ssx-net",
+ "ssx-net-join",
+ "ssx-net-proto",
+ "ssx-physics",
+ "ssx-script",
+ "ssx-ui",
+ "toml",
+ "wesl",
+ "wgpu",
+ "wgpu-naga-bridge",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
 name = "ssx-bevy-ui"
 version = "0.5.0-dev"
 dependencies = [
@@ -9112,6 +9127,27 @@ dependencies = [
  "ssx-content",
  "ssx-formats",
  "ssx-movie",
+ "ssx-ui",
+ "wgpu",
+]
+
+[[package]]
+name = "ssx-bevy-world"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "ssx-assets",
+ "ssx-audio",
+ "ssx-bevy-audio",
+ "ssx-bevy-core",
+ "ssx-bevy-render",
+ "ssx-bevy-ui",
+ "ssx-content",
+ "ssx-core",
+ "ssx-formats",
+ "ssx-lua",
+ "ssx-physics",
  "ssx-ui",
  "wgpu",
 ]

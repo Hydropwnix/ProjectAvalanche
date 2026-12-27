@@ -1,6 +1,6 @@
 [package]
 name = "ssx-bevy"
-description = "The game on Bevy: rendering, audio, the UI's drawing, the game shell; used by the game and the asset viewer."
+description = "The game on Bevy: public facade re-exporting the render, UI, audio, world and shell layers."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,26 +11,16 @@ publish.workspace = true
 doctest = false
 
 [features]
-test-support = []
-shader-check = ["wgpu/noop", "wgpu/wgsl"]
-preview-server = ["dep:ssx-modtool"]
-net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire", "ssx-bevy-render/net"]
-scripts = ["dep:ssx-script", "dep:toml", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay", "ssx-bevy-render/scripts", "ssx-bevy-audio/scripts"]
+test-support = ["ssx-bevy-shell/test-support"]
+shader-check = ["ssx-bevy-shell/shader-check"]
+preview-server = ["ssx-bevy-shell/preview-server"]
+net = ["ssx-bevy-shell/net"]
+scripts = ["ssx-bevy-shell/scripts"]
 
 [dependencies]
-ssx-assets.workspace = true
-ssx-audio.workspace = true
-ssx-bevy-core = { path = "../ssx-bevy-core" }
-ssx-bevy-audio = { path = "../ssx-bevy-audio" }
-ssx-bevy-render = { path = "../ssx-bevy-render" }
-ssx-bevy-ui = { path = "../ssx-bevy-ui" }
-ssx-content = { workspace = true, features = ["shader"] }
-ssx-core = { workspace = true, features = ["log"] }
-ssx-files = { workspace = true, features = ["formats"] }
-ssx-movie.workspace = true
-ssx-discord.workspace = true
-ssx-formats.workspace = true
-ssx-lua.workspace = true
+ssx-bevy-shell = { path = "../ssx-bevy-shell" }
+
+[dev-dependencies]
 bevy = { workspace = true, features = [
     "std",
     "multi_threaded",
@@ -38,59 +28,15 @@ bevy = { workspace = true, features = [
     "reflect_auto_register",
     "bevy_asset",
     "bevy_log",
-    "bevy_clipboard",
-    "bevy_gilrs",
-    "bevy_winit",
     "bevy_window",
     "bevy_render",
     "bevy_core_pipeline",
     "bevy_pbr",
     "bevy_anti_alias",
-    "bevy_gizmos",
-    "bevy_gizmos_render",
     "bevy_ui",
-    "bevy_ui_render",
-    "bevy_text",
-    "default_font",
-    "sysinfo_plugin",
-    "x11",
-    "wayland",
 ] }
-winit.workspace = true
-cpal.workspace = true
-anyhow.workspace = true
-clap.workspace = true
-chrono.workspace = true
-ssx-physics.workspace = true
-ssx-ui.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-wgpu = { version = "30.0.1", default-features = false }
 naga.workspace = true
-wgpu-naga-bridge = "30.0.1"
 wesl.workspace = true
-half.workspace = true
-ssx-net = { workspace = true, optional = true }
-ssx-net-proto = { workspace = true, optional = true }
-ssx-net-join = { workspace = true, optional = true }
-ssx-gameplay = { workspace = true, optional = true }
-ssx-script = { workspace = true, optional = true }
-ssx-modtool = { workspace = true, optional = true }
-toml = { workspace = true, optional = true }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-libc.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = [
-    "Win32_Foundation",
-    "Win32_Devices_Display",
-    "Win32_Graphics_Gdi",
-    "Win32_System_ProcessStatus",
-    "Win32_System_Threading",
-] }
-
-[dev-dependencies]
 png.workspace = true
 ssx-core = { workspace = true, features = ["dev-master"] }
 ssx-formats = { workspace = true, features = ["test-fixtures"] }

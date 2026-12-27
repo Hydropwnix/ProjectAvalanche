@@ -4,12 +4,12 @@ use bevy::asset::AssetServer;
 use bevy::prelude::{App, Handle};
 use bevy::shader::Shader;
 
-pub(crate) fn embed_asset(app: &mut App, asset_path: &str, bytes: &'static [u8]) {
+pub fn embed_asset(app: &mut App, asset_path: &str, bytes: &'static [u8]) {
     let registry = app.world_mut().resource_mut::<bevy::asset::io::embedded::EmbeddedAssetRegistry>();
     registry.insert_asset(PathBuf::new(), Path::new(asset_path), bytes);
 }
 
-pub(crate) fn load_shader_library(app: &mut App, asset_path: &str, bytes: &'static [u8]) {
+pub fn load_shader_library(app: &mut App, asset_path: &str, bytes: &'static [u8]) {
     let registry = app.world_mut().resource_mut::<bevy::asset::io::embedded::EmbeddedAssetRegistry>();
     registry.insert_asset(PathBuf::new(), Path::new(asset_path), bytes);
     let server = app.world().resource::<AssetServer>();
