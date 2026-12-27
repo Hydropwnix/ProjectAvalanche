@@ -5,18 +5,18 @@ use bevy::prelude::*;
 use ssx_assets::content::GameContent;
 use ssx_assets::content::server::SessionMount;
 use ssx_assets::folder::State;
+use ssx_bevy_core::world_bridge::SessionRoot;
 use ssx_content::data::SimContentId;
 use ssx_core::text::shown;
 use ssx_net_join::browse::{ContentCheck, ResourceJoin};
 use ssx_net_join::resources::{CACHE_FOLDER, Fetched, Progress, ResourceOptions};
 use ssx_ui::game::fe::ava::resource_settings::ResourceSettings;
 
+#[cfg(feature = "scripts")]
+use super::game_mode::SCRIPT_DATA;
 use super::live::LiveSession;
 #[cfg(feature = "scripts")]
 use super::live::{LiveContent, ServerScripts};
-
-#[cfg(feature = "scripts")]
-pub const SCRIPT_DATA: &str = "ScriptData";
 
 #[derive(Default)]
 struct Slot {
@@ -26,8 +26,6 @@ struct Slot {
 }
 
 static MOUNT_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub use ssx_bevy_core::SessionRoot;
 
 pub struct MountSlot {
     content: Arc<GameContent>,
@@ -119,7 +117,7 @@ pub fn incomplete_text(state: &State, text: &mut dyn FnMut(&str, &[&str]) -> Str
     const REPAIR: &str = "TXT_AVA_DATA_TODO_REPAIR";
     const SETUP: &str = "TXT_AVA_DATA_TODO_SETUP";
     let (what, todo) = match state {
-        State::Complete { .. } | State::Missing => ("TXT_AVA_DATA_MISSING", SETUP),
+        State::Complete { .. } | State::NoExecutable { .. } | State::Missing => ("TXT_AVA_DATA_MISSING", SETUP),
         State::Unfinished => ("TXT_AVA_DATA_UNFINISHED", SETUP),
         State::NoMovies => ("TXT_AVA_DATA_NO_MOVIES", REPAIR),
         State::NoIndex => ("TXT_AVA_DATA_NO_INDEX", REPAIR),
@@ -267,7 +265,7 @@ pub fn follow_mount(
     root: Option<Res<SessionRoot>>,
     held: Option<Res<SessionContent>>,
     mut game: Option<ResMut<crate::shell::game_mode::GameUiRes>>,
-    mut scene: Option<ResMut<crate::ui::UiScene>>,
+    mut scene: Option<ResMut<ssx_bevy_ui::UiScene>>,
 ) {
     let Some(root) = root else { return };
     let content = GameContent::of(&root.0);
@@ -288,7 +286,7 @@ pub fn follow_mount(
             Err(e) => warn!("session: the riders' records not read again: {e:#}"),
         }
     }
-    let Some(scene) = scene.as_deref_mut().and_then(crate::ui::UiScene::state) else { return };
+    let Some(scene) = scene.as_deref_mut().and_then(ssx_bevy_ui::UiScene::state) else { return };
     if changed(&[Kind::Font]) {
         let n = crate::reload::ui_content::apply_fonts(scene, game.as_deref_mut().map(|g| &mut g.0));
         info!("session: the fonts converted again, {n} text fields laid out anew");

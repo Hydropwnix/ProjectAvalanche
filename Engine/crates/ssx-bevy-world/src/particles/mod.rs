@@ -37,8 +37,9 @@ pub struct ParticlesPlugin;
 
 impl Plugin for ParticlesPlugin {
     fn build(&self, app: &mut App) {
+        ssx_bevy_render::post::set_particle_draw(render::draw);
         app.add_plugins(ExtractResourcePlugin::<ParticleFrame>::default()).init_resource::<ParticleFrame>();
-        ssx_bevy_core::scoped::<ParticleWorld>(app);
+        ssx_bevy_core::level_scope::scoped::<ParticleWorld>(app);
         app.add_systems(Update, sample_depth)
             .add_systems(PostUpdate, update.after(bevy::transform::TransformSystems::Propagate))
             .add_systems(Last, update::finish);
@@ -107,6 +108,11 @@ struct Spray {
     inputs: crate::particles::inputs::Trackers,
 }
 
+struct StreamedSpray {
+    entity: Option<u32>,
+    spray: Spray,
+}
+
 struct TrailSlot {
     set: usize,
     chunk: usize,
@@ -169,6 +175,7 @@ pub(crate) struct ParticleState {
     spray: Option<Spray>,
     bot_sprays: Vec<Spray>,
     live_sprays: live_spray::LiveSprays,
+    streamed_sprays: Vec<StreamedSpray>,
     sun: Option<SunSlot>,
     rider: Option<rider::RiderEffects>,
     rider_tried: bool,

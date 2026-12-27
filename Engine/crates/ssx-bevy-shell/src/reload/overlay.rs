@@ -8,10 +8,10 @@ use bevy::prelude::{
 };
 use bevy::text::FontSize;
 use ssx_assets::content::dev::DevWatch;
+use ssx_audio::content::AudioContent;
 use ssx_content::Layer;
 
 use super::ReloadState;
-use ssx_audio::AudioContent;
 
 #[derive(Resource)]
 pub struct DevOverlay(pub Arc<DevWatch>);
@@ -83,7 +83,7 @@ fn lines(overlay: &DevOverlay, state: &ReloadState) -> String {
             out.push(format!("  {}: {} wins over {}", c.id, c.winner, c.losers.join(", ")));
         }
     });
-    let hooks = crate::render::hooks::runtime::summary();
+    let hooks = ssx_bevy_render::hooks::runtime::summary();
     if !hooks.is_empty() {
         out.push(hooks);
     }
@@ -112,7 +112,7 @@ pub(super) fn update(
     let s = overlay.0.status();
     let ago = s.at.and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| d.as_secs());
     let key = (
-        state.content.generation() ^ crate::render::hooks::runtime::settled() << 32,
+        state.content.generation() ^ ssx_bevy_render::hooks::runtime::settled() << 32,
         s.reloads,
         s.broken.len(),
         ago,

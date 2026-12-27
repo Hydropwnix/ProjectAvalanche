@@ -82,11 +82,11 @@ pub fn ssxdd_event(name: &str) -> Option<u32> {
 }
 
 pub fn find_file(big_root: &Path, rel: &str) -> Option<PathBuf> {
-    crate::data_roots::find(big_root, rel)
+    ssx_assets::data_roots::find(big_root, rel)
 }
 
 pub fn find_files(big_root: &Path, rel: &str, ext: &str) -> Vec<PathBuf> {
-    crate::data_roots::files_in(big_root, rel, ext)
+    ssx_assets::data_roots::files_in(big_root, rel, ext)
 }
 
 const MAX_MUS_HEAD: u64 = 16 << 20;

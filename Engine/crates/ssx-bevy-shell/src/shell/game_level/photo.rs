@@ -4,10 +4,10 @@ use bevy::prelude::*;
 use ssx_ui::game::fe::ava::photo::Moves;
 
 use super::LevelGame;
-use crate::camera::FlyCam;
-use crate::camera::chase::{ChaseCamera, fov_near, set_projection};
-use crate::ride::Ride;
 use crate::shell::game_mode::GameUiRes;
+use ssx_bevy_world::camera::FlyCam;
+use ssx_bevy_world::camera::chase::{ChaseCamera, fov_near, set_projection};
+use ssx_bevy_world::ride::Ride;
 
 const TOP: f32 = 85.0 * std::f32::consts::PI / 180.0;
 
@@ -29,7 +29,7 @@ impl Bounds {
     // whiteout (fog end 60 m) over every fifth gameplay step: the best such eye sees 54.7 m of the course ahead (20.1 m
     // within 25 m of the eye), the game's own 1.5P camera at the same steps 55.9 m (20.3 m). The console's pause had no
     // camera.
-    pub fn about(distance: f32, elevation: f32, fov: f32, p: &crate::camera::graph::CameraPresets) -> Self {
+    pub fn about(distance: f32, elevation: f32, fov: f32, p: &ssx_bevy_world::camera::graph::CameraPresets) -> Self {
         let near = distance.max(p.distance);
         let far = (p.distance_far + p.avalanche_max_distance_offset).max(near);
         let narrow = p.fov_reverse.min(fov);
@@ -54,7 +54,7 @@ impl Orbit {
         target: Vec3,
         fov: f32,
         near: f32,
-        p: &crate::camera::graph::CameraPresets,
+        p: &ssx_bevy_world::camera::graph::CameraPresets,
     ) -> Option<Self> {
         let d = eye - target;
         let distance = d.length();

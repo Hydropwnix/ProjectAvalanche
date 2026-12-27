@@ -1,3 +1,6 @@
+//! What the ride draws besides the rider: its shading inputs, the gear
+//! lights, the landing ripple, the screen effects, the fades.
+
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use ssx_assets::postfx_topogrid::TopogridValues;
@@ -6,10 +9,13 @@ use ssx_physics::SIM_HZ;
 use super::Ride;
 use super::hud::GearHud;
 use crate::rider::anim::AnimInput;
-use crate::rider::material::{CharacterMaterial, RiderShading};
 use crate::rider::skin::{self as rider_skin, RiderRig};
-use ssx_bevy_core::HudText;
+use ssx_bevy_core::ride_shared::TerrainRipple;
+use ssx_bevy_core::world_bridge::HudText;
+use ssx_bevy_render::materials::character::{CharacterMaterial, RiderShading};
 
+/// The outro's screen fade (`DO_FadeOut` / `DO_FadeIn`): a white full-screen node (`frontend.md` §24); clear in the
+/// game shell, which draws the game's fader itself (`ui::fade`).
 #[derive(Component)]
 pub(super) struct OutroFade;
 
@@ -24,7 +30,7 @@ pub(super) fn spawn_outro_fade(mut commands: Commands) {
 
 pub(super) fn outro_fade(
     ride: Res<Ride>,
-    shell: Option<Res<ssx_bevy_core::ShellLevelActive>>,
+    shell: Option<Res<ssx_bevy_core::world_bridge::ShellLevelActive>>,
     mut fade: Single<&mut BackgroundColor, With<OutroFade>>,
 ) {
     if shell.is_some() {
@@ -36,9 +42,10 @@ pub(super) fn outro_fade(
     fade.0 = Color::srgba(1.0, 1.0, 1.0, a);
 }
 
+/// `BLN_DisableWorldRender`: the 3-D cameras see the rider's and the helicopter's layers alone while it holds.
 pub(super) fn world_render(
     ride: Option<Res<Ride>>,
-    mut cameras: Query<&mut RenderLayers, crate::model_view::GameCamera3d>,
+    mut cameras: Query<&mut RenderLayers, ssx_bevy_core::model_view::GameCamera3d>,
 ) {
     let hidden = ride.is_some_and(|r| r.world_hidden);
     let want = if hidden {
@@ -67,6 +74,7 @@ pub fn toggle_viewer_hud(keys: Res<ButtonInput<KeyCode>>, mut huds: Query<&mut V
     }
 }
 
+/// The rider materials' per-frame inputs: `dynamicAOMult` per step and the `playerShadowTestResult` point.
 pub(super) fn shade_rider(
     ride: Res<Ride>,
     shading: Option<ResMut<RiderShading>>,
@@ -74,22 +82,27 @@ pub(super) fn shade_rider(
 ) {
     let Some(mut shading) = shading else { return };
     let s = &ride.state;
+    // the player's ground-contact component (0x82AC5FA0, 0x82AC5868; read by 0x829A3E84…0x829A3FE4)
     use ssx_physics::surface::{AMBIENT_OCCLUSION, SNOW_COVERAGE};
     let active = s.contact.is_some() && !ride.rewind_backwards && s.weights[SNOW_COVERAGE] > 0.0;
     let contact_ao = active.then(|| s.weights[AMBIENT_OCCLUSION]);
+    // `dynamicAOMultOverride`: 1.0 outside, 0.5 inside the helicopter
     shading.ao_override =
         ride.session.controllers.as_ref().and_then(|c| c.fx.render_attribute("dynamicAOMultOverride")).map(|v| v[0]);
     shading.sample(ride.steps, contact_ao);
     shading.wingsuit_deployed = s.wingsuit.signal;
+    // `dynamicGlowMult` by `GearStat_Glowing`; `SSX_RIDER_GLOW=on` keeps `GlowOn`
     static FORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*FORCED.get_or_init(|| std::env::var("SSX_RIDER_GLOW").is_ok_and(|v| v == "on" || v == "1"))
         && let Some(v) = ride.session.controllers.as_ref().and_then(|c| c.fx.render_attribute("dynamicGlowMult"))
     {
         shading.glow = v[1];
     }
+    // the `playerShadowTestResult` point: the trajectory point (keylight.md §11b; 0x829A3980, 0x82FC91A8)
     shading.apply(ride.render.traj, &mut materials);
 }
 
+/// The rail debug draw (N, `SSX_RIDE_RAIL_DEBUG=1`): the grind path solver's candidates and points (`grinds.md`).
 pub(super) fn draw_rail_debug(ride: Res<Ride>, mut gizmos: Gizmos) {
     if !ride.rail_debug {
         return;
@@ -125,13 +138,19 @@ pub(super) fn animate_rider(
 ) {
     let Some(mut rig) = rig else { return };
     let frac = (ride.render_time * SIM_HZ - (ride.steps as f32 - 1.0)).clamp(0.0, 1.0);
+    // the pose block at the render state's fraction: the nearer step's across a header change (0x829F2BE0)
     let frac = super::drawn_fraction(&ride.prev, &ride.curr, frac, rig.hides_goggles());
+    // the mesh mask: the snapshot drawn (snapshots of one header have one mask)
     let drawn = if frac < 0.5 { &ride.prev } else { &ride.curr };
     rig.show_goggles(drawn.hide_goggles, &mut visibility);
+    // each step's pose is recorded in world space with its own trajectory point (§5.1)
     let input = AnimInput { state: &ride.state, frac, roots: (ride.prev.traj, ride.curr.traj) };
     rider_skin::animate(&mut rig, &input, &mut transforms);
 }
 
+/// The rider's gear lights for this frame (0x8297EB84): the head
+/// lamp and the Tricky flares the `Snowboarder` controller
+/// switched (`LightTrack_Apply` 0x829361D0), into the local lights' dynamic slots (`survival.md` §16).
 pub(super) fn light_gear(
     ride: Res<Ride>,
     rig: Option<Res<RiderRig>>,
@@ -156,18 +175,18 @@ pub(super) fn light_gear(
         } else {
             fx.lights.values().find(|l| !l.head_lamp && l.on && l.group && l.name == g.group).map(|l| l.factor)
         };
+        // the light's `Enable` (+0x4C) with the entry's on flag (0x8297EC30)
         let Some(factor) = factor.filter(|_| g.light.enable) else { continue };
         let world = bevy::math::Affine3A::from_scale_rotation_translation(r.s, r.q, r.p);
         lights.lights.push(ssx_bevy_render::lighting::local::DynamicLight { world, light: g.light.clone(), factor });
     }
 }
 
-pub use ssx_bevy_core::TerrainRipple;
-
 pub(super) fn terrain_ripple(time: Res<Time>, ride: Res<Ride>, mut ripple: ResMut<TerrainRipple>) {
     let r = &mut *ripple;
     let Some(t) = r.tuning else { return };
     if let Some(fx) = ride.session.controllers.as_ref().map(|c| &c.fx) {
+        // a new session counts from 0 again
         if fx.ripples < r.seen {
             r.seen = 0;
         }
@@ -176,10 +195,14 @@ pub(super) fn terrain_ripple(time: Res<Time>, ride: Res<Ride>, mut ripple: ResMu
             r.ripple.start(fx.ripple.unwrap_or_default());
         }
     }
+    // a held ride: the render objects update with dt 0 (0x829E6860)
     let dt = if ride.hold { 0.0 } else { time.delta_secs() };
     r.params = r.ripple.update(&t, dt);
 }
 
+/// The frame's post-FX state (`post::layers`: the layers the session's post-FX service runs, blended in priority order)
+/// and what the composite reads of it: the colour cube (`post::cube`), the survival overlays (`post::overlay`) and
+/// TOPOGRID (`post::topogrid`).
 pub(super) fn screen_effects(
     ride: Res<Ride>,
     layers: Option<ResMut<ssx_bevy_render::post::layers::PostFxLayers>>,
@@ -195,6 +218,8 @@ pub(super) fn screen_effects(
     mut hud: ResMut<GearHud>,
 ) {
     let Some(mut layers) = layers else { return };
+    // `SSX_SCREEN_EFFECTS=H,T,O` replaces the three vignettes' game-state values (a debug switch): a copy of the
+    // service with the modulated tracks' weights set from them
     let forced = std::env::var("SSX_SCREEN_EFFECTS").ok().and_then(|s| {
         let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         <[f32; 3]>::try_from(v).ok()
@@ -218,8 +243,10 @@ pub(super) fn screen_effects(
         }
         _ => &ride.session.postfx,
     };
+    // the manager's frame (0x82FB9810): the layers blended, the goggles' pulse and player 0's trajectory P
     let pulse = ride.session.controllers.as_ref().map_or(0.0, |c| c.fx.goggles_pulse);
     let values = layers.scene.frame(service);
+    // the frame's colour cube (0x82FD0278)
     let cubes = cube.frame(&values.colour_cubes);
     let mut screen = String::new();
     if let (Some(effects), Some(mut overlay)) = (effects, overlay) {

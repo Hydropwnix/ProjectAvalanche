@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
-use ssx_ui::image::ImageData;
+use ssx_gfx::image::ImageData;
 
 use super::gpu::{ReadbackOf, ReadyBoard};
 use super::scene::READY_FRAMES;

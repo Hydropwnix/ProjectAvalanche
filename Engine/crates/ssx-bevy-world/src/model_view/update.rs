@@ -9,7 +9,7 @@ use super::scene::{SceneAssets, Shared, spawn, target_image};
 use super::spec::{ClipMode, Orbit};
 use super::{MAX_VIEWS, ModelViews, RENDER_SLOT, SLOTS, Slot};
 use crate::rider::anim::world_records;
-use crate::rider::material::CharacterMaterial;
+use ssx_bevy_render::materials::character::CharacterMaterial;
 use ssx_bevy_ui::{UiFrame, UiViewImages};
 
 const FIRST_SIZE: UVec2 = UVec2::splat(256);
@@ -143,6 +143,7 @@ pub(super) fn update_views(mut f: Frame) {
                     );
                     if let Some((id, _)) = s.render {
                         views.keep_reads(id, l.reads.clone());
+                        #[cfg(feature = "preview-server")]
                         views.keep_load(id, super::preview::LoadReport::of(&l));
                     }
                     let Some(shared) = views.shared.as_ref() else { continue };

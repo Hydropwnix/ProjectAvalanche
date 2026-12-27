@@ -9,18 +9,18 @@ members = [
     "crates/ssx-ui",
     "crates/ssx-gfx",
     "crates/ssx-audio",
-    "crates/ssx-bevy-core",
-    "crates/ssx-bevy-audio",
-    "crates/ssx-bevy-world",
-    "crates/ssx-bevy-shell",
-    "crates/ssx-bevy-render",
-    "crates/ssx-bevy-ui",
-    "crates/ssx-bevy-net",
-    "crates/ssx-bevy-script",
     "crates/ssx-config",
     "crates/ssx-modtool",
     "crates/ssx-lua",
+    "crates/ssx-bevy-core",
+    "crates/ssx-bevy-render",
+    "crates/ssx-bevy-ui",
+    "crates/ssx-bevy-audio",
+    "crates/ssx-bevy-world",
+    "crates/ssx-bevy-shell",
     "crates/ssx-bevy",
+    "crates/ssx-bevy-net",
+    "crates/ssx-bevy-script",
     "crates/ssx-content",
     "crates/ssx-script",
     "crates/ssx-net-proto",
@@ -43,6 +43,11 @@ members = [
     "crates/ssx-update",
     "crates/ssx-install",
     "apps/avalanche-publish",
+    "crates/ssx-ridernet",
+    "crates/ssx-ridernet-auth",
+    "crates/ssx-ridernet-proto",
+    "crates/ssx-https",
+    "crates/ssx-ridernet-game",
     "tools/avalanche-movie",
     "tools/ssx-assets-cli",
     "tools/ssx-map-check",
@@ -55,7 +60,7 @@ exclude = ["vendor"]
 version = "0.5.0-dev"
 edition = "2024"
 rust-version = "1.97.1"
-license = "MIT"
+license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
@@ -70,7 +75,12 @@ ssx-audio = { path = "crates/ssx-audio" }
 ssx-config = { path = "crates/ssx-config" }
 ssx-modtool = { path = "crates/ssx-modtool" }
 ssx-lua = { path = "crates/ssx-lua" }
-ssx-bevy = { path = "crates/ssx-bevy" }
+ssx-bevy-core = { path = "crates/ssx-bevy-core" }
+ssx-bevy-render = { path = "crates/ssx-bevy-render" }
+ssx-bevy-ui = { path = "crates/ssx-bevy-ui" }
+ssx-bevy-audio = { path = "crates/ssx-bevy-audio" }
+ssx-bevy-world = { path = "crates/ssx-bevy-world" }
+ssx-bevy-shell = { path = "crates/ssx-bevy-shell" }
 ssx-bevy-net = { path = "crates/ssx-bevy-net" }
 ssx-bevy-script = { path = "crates/ssx-bevy-script" }
 ssx-content = { path = "crates/ssx-content" }
@@ -89,10 +99,16 @@ ssx-install = { path = "crates/ssx-install" }
 ssx-net-ops = { path = "crates/ssx-net-ops" }
 ssx-discord = { path = "crates/ssx-discord" }
 ssx-modindex = { path = "crates/ssx-modindex" }
+ssx-ridernet = { path = "crates/ssx-ridernet" }
+ssx-ridernet-auth = { path = "crates/ssx-ridernet-auth" }
+ssx-ridernet-proto = { path = "crates/ssx-ridernet-proto" }
+ssx-https = { path = "crates/ssx-https" }
+ssx-ridernet-game = { path = "crates/ssx-ridernet-game" }
 ssx-winres = { path = "crates/ssx-winres" }
 winresource = { version = "0.1.34", default-features = false }
 base64 = "0.22.1"
 url = "2.5.8"
+webbrowser = "1.2.6"
 bzip2 = "0.6.1"
 qbsdiff = "1.4.4"
 zstd = { version = "0.14.5", default-features = false }
@@ -145,6 +161,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 rustls-native-certs = "0.8.5"
+ring = "0.17.14"
 socket2 = "0.6.5"
 md-5 = "0.10.6"
 quick-xml = "0.41.0"
@@ -202,6 +219,12 @@ debug = false
 opt-level = 1
 
 [profile.dev.package.ssx-formats]
+opt-level = 1
+
+[profile.dev.package.ssx-lua]
+opt-level = 1
+
+[profile.dev.package.ssx-gfx]
 opt-level = 1
 
 [patch.crates-io]

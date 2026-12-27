@@ -3,8 +3,8 @@ use ssx_ui::game::input::KEYBOARD_DEVICE;
 use ssx_ui::game::input::reader::{self as r, BUTTONS, ButtonFrame, DEVICES, DeviceFrame};
 
 use super::pads::KeyboardStart;
-use crate::ride::Ride;
 use crate::shell::game_level::LevelGame;
+use ssx_bevy_world::ride::Ride;
 
 const STICK_REST: f32 = 0.28;
 const TRIGGER_PRESS: f32 = 0.5;

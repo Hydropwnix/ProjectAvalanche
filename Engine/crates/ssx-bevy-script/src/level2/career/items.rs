@@ -14,9 +14,9 @@ use ssx_content::item::{MAX_PACKAGE_TEXTURE_BYTES, MAX_PROFILE_TEXTURE_BYTES, MA
 use ssx_content::texture::{TextureSettings, Want, decode_file};
 use ssx_content::user::{FileKind, UserFolder, UserId};
 use ssx_content::{ContentId, Kind};
+use ssx_gfx::image::ImageData;
 use ssx_script::host::game::items::{ImageRef, LookSpec, MaskSpec, TextureSpec};
 use ssx_ui::game::fe::setup::drawn_item;
-use ssx_ui::image::ImageData;
 
 pub(super) enum Picture {
     Content(ContentId),

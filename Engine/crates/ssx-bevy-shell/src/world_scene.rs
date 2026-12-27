@@ -5,10 +5,10 @@ use bevy::prelude::*;
 use ssx_net_proto::scene::{SceneField, SceneValue, SceneView, WeatherValues};
 use ssx_physics::weather::Channel;
 
-use crate::render::lighting::GameLighting;
-use crate::render::post::cube::{FrameCube, RuntimeCube};
-use crate::render::post::layers::PostFxLayers;
-use crate::ride::Ride;
+use ssx_bevy_render::lighting::GameLighting;
+use ssx_bevy_render::post::cube::{FrameCube, RuntimeCube};
+use ssx_bevy_render::post::layers::PostFxLayers;
+use ssx_bevy_world::ride::Ride;
 
 #[derive(Resource, Default)]
 pub struct SceneTarget(pub Option<SceneView>);
@@ -30,7 +30,7 @@ enum Loaded {
         cube: Option<Box<RuntimeCube>>,
     },
     Sky {
-        load: Box<crate::render::sky::SkyLoad>,
+        load: Box<ssx_bevy_render::sky::SkyLoad>,
         level: std::sync::Arc<ssx_assets::content::level::LevelPackages>,
     },
 }
@@ -147,7 +147,7 @@ fn start_load(
                 let parsed: ssx_content::ContentId = id.parse().map_err(|e: ssx_content::IdError| e.to_string())?;
                 let preset =
                     ssx_assets::content::GameContent::of(&root).map_lighting(&parsed).map_err(|e| format!("{e:#}"))?;
-                let key = crate::render::lighting::preset_key(&preset.name);
+                let key = ssx_bevy_render::lighting::preset_key(&preset.name);
                 Ok(Loaded::Lighting { key, preset: Box::new(preset) })
             })
         }
@@ -199,7 +199,7 @@ fn start_load(
                 let mut preset = l.preset.clone();
                 preset.sky = Some(sky);
                 l.level = ssx_assets::content::GameContent::of(&root).level_packages(&l.track, &preset);
-                let load = crate::render::sky::load(&l, &root).map_err(|e| format!("{e:#}"))?;
+                let load = ssx_bevy_render::sky::load(&l, &root).map_err(|e| format!("{e:#}"))?;
                 Ok(Loaded::Sky { load: Box::new(load), level: l.level })
             })
         }
@@ -272,8 +272,8 @@ fn put(
     state.fields[field as usize] = Some(value);
 }
 
-fn sky_in(load: crate::render::sky::SkyLoad, commands: &mut Commands, what: String) {
-    commands.queue(move |world: &mut World| match crate::render::sky::insert(world, load) {
+fn sky_in(load: ssx_bevy_render::sky::SkyLoad, commands: &mut Commands, what: String) {
+    commands.queue(move |world: &mut World| match ssx_bevy_render::sky::insert(world, load) {
         Ok(()) => info!("scene: sky {what} drawn"),
         Err(e) => warn!("scene: sky {what} is not drawn: {e:#}"),
     });
@@ -303,7 +303,7 @@ fn take_back(
         SceneField::Sky => {
             if let Some(base) = state.sky_base.take() {
                 lighting.level = base;
-                match crate::render::sky::load(lighting, ride.big_root()) {
+                match ssx_bevy_render::sky::load(lighting, ride.big_root()) {
                     Ok(load) => sky_in(load, commands, "of the level".into()),
                     Err(e) => warn!("scene: the level's own sky is not drawn again: {e:#}"),
                 }

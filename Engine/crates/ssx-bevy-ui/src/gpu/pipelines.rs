@@ -9,7 +9,7 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderAdapter, RenderDevice};
 use bevy::shader::{Shader, ShaderDefVal};
-use ssx_assets::port_options::{UiAntiAliasing, UiLevels};
+use ssx_config::port_options::{UiAntiAliasing, UiLevels};
 
 use super::super::{UiBlend, UiEdges};
 use super::{STENCIL_FORMAT, UI_FORMAT, UiShaders, samples};

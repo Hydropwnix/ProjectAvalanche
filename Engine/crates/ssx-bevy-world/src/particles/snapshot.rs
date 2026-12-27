@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use ssx_bevy_core::ride_shared::blend_rotation;
 
 use crate::particles::sim::{RecordView, Weather};
 
@@ -8,6 +9,7 @@ pub(super) struct Records<R = RecordView> {
     pub spray: Vec<R>,
     pub bots: Vec<Vec<R>>,
     pub live: Vec<Vec<R>>,
+    pub streamed: Vec<Vec<R>>,
     pub rider: Vec<Option<R>>,
     pub heli: Vec<Option<R>>,
     pub track: Vec<R>,
@@ -44,6 +46,7 @@ impl<R> Records<R> {
             spray: list(&self.spray, other.map(|o| &o.spray[..]), f),
             bots: lists(&self.bots, other.map(|o| &o.bots[..]), f),
             live: lists(&self.live, other.map(|o| &o.live[..]), f),
+            streamed: lists(&self.streamed, other.map(|o| &o.streamed[..]), f),
             rider: options(&self.rider, other.map(|o| &o.rider[..]), f),
             heli: options(&self.heli, other.map(|o| &o.heli[..]), f),
             track: list(&self.track, other.map(|o| &o.track[..]), f),
@@ -76,8 +79,6 @@ impl StateRecord {
 pub(super) fn blend_transform(a: (Vec3, Quat, Vec3), b: (Vec3, Quat, Vec3), t: f32) -> (Vec3, Quat, Vec3) {
     (a.0 + (b.0 - a.0) * t, blend_rotation(a.1, b.1, t), a.2 + (b.2 - a.2) * t)
 }
-
-pub(crate) use ssx_bevy_core::blend_rotation;
 
 pub(super) fn interpolate(a: Option<&StateRecord>, b: &StateRecord, t: f32) -> RecordView {
     let Some(a) = a else { return b.view.clone() };
@@ -179,6 +180,7 @@ mod tests {
             spray: Vec::new(),
             bots: Vec::new(),
             live: Vec::new(),
+            streamed: Vec::new(),
             rider: vec![rider],
             heli: Vec::new(),
             track,

@@ -8,7 +8,7 @@ pub struct PostFxLayers {
 }
 
 pub(super) fn build(app: &mut App) {
-    ssx_bevy_core::scoped::<PostFxLayers>(app);
+    ssx_bevy_core::level_scope::scoped::<PostFxLayers>(app);
 }
 
 pub struct LayersLoad {

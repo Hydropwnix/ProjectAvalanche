@@ -72,6 +72,7 @@ pub fn render_request(size: UVec2) -> Result<UVec2, String> {
     Ok(size)
 }
 
+#[cfg(feature = "preview-server")]
 pub fn preview_request(size: UVec2) -> Result<UVec2, String> {
     let (w, h) = (size.x, size.y);
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || u64::from(w) * u64::from(h) > MAX_PIXELS {
@@ -114,6 +115,7 @@ mod tests {
         assert!(render_request(UVec2::new(0, 4)).is_err());
     }
 
+    #[cfg(feature = "preview-server")]
     #[test]
     fn a_preview_size_past_the_caps_is_refused() {
         assert!(preview_request(UVec2::new(1920, 1080)).is_ok());

@@ -13,6 +13,7 @@ use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::NoIndirectDrawing;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+use ssx_bevy_core::camera::{GAME_FAR, GameProjection};
 use ssx_bevy_render::post::{GamePostCamera, PostSettings};
 use ssx_bevy_render::terrain::{Bounds, LoadedTrack};
 
@@ -22,8 +23,6 @@ const FAST_MULTIPLIER: f32 = 5.0;
 const WHEEL_STEP: f32 = 1.2;
 const PIXELS_PER_NOTCH: f32 = 50.0;
 const SPEED_RANGE: (f32, f32) = (1.0, 20_000.0);
-
-pub use ssx_bevy_core::{GAME_ASPECT, GAME_FAR, GAME_NEAR, GAME_REST_HFOV_DEG, GameProjection};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
@@ -94,7 +93,7 @@ impl Plugin for FlyCameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(schedules::CameraSchedulesPlugin);
         app.add_systems(
-            ssx_bevy_core::LevelStartup,
+            ssx_bevy_core::level_scope::LevelStartup,
             (|commands: Commands, start: Res<CameraStart>, post: Option<Res<PostSettings>>| {
                 spawn_camera(commands, start.pose, start.bounds, post.is_some())
             })
@@ -187,33 +186,5 @@ pub fn adjust_speed(scroll: Res<AccumulatedMouseScroll>, mut cameras: Query<&mut
     }
     for mut cam in &mut cameras {
         cam.speed = (cam.speed * WHEEL_STEP.powf(notches)).clamp(SPEED_RANGE.0, SPEED_RANGE.1);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_view_at_each_ratio() {
-        let game = GameProjection::default().tan_half();
-        let at = |w: f32, h: f32| GameProjection { aspect: w / h, ..default() }.tan_half();
-        assert_eq!(at(1920.0, 1080.0), game);
-        assert_eq!(at(1280.0, 720.0), game);
-        for (w, h) in [(2560.0, 1080.0), (3440.0, 1440.0), (5120.0, 1440.0)] {
-            let (th, tv) = at(w, h);
-            assert_eq!(tv, game.1, "{w}x{h}: the 16:9 height");
-            assert!((th / tv - w / h).abs() < 1e-5, "{w}x{h}: square view units");
-            assert!(th > game.0);
-        }
-        for (w, h) in [(1024.0, 768.0), (1280.0, 800.0)] {
-            let (th, tv) = at(w, h);
-            assert_eq!(th, game.0, "{w}x{h}: the game's width");
-            assert!(tv > game.1 && (th / tv - w / h).abs() < 1e-5);
-        }
-        let deg = |t: f32| (2.0 * t.atan()).to_degrees();
-        let (th, tv) = at(2560.0, 1080.0);
-        assert!((deg(th) - 105.80).abs() < 0.05 && (deg(tv) - 58.31).abs() < 0.05, "{} {}", deg(th), deg(tv));
-        assert!((deg(at(5120.0, 1440.0).0) - 126.48).abs() < 0.05);
     }
 }

@@ -31,10 +31,11 @@ fn gaussian_taps(sigma: f32) -> ([f32; 4], [f32; 4]) {
     ([w[0] + w[1], w[2] + w[3], w[4], 0.0], [-outer, -inner, inner, outer])
 }
 
-fn post_uniform(
+pub fn post_uniform(
     view: &GlobeView,
     frame: &ssx_ui::game::fe::globe_scene::GlobeFrame,
     size: UVec2,
+    quarter: UVec2,
     mode: f32,
 ) -> Vec<u8> {
     let l = &frame.light;
@@ -84,8 +85,7 @@ fn post_uniform(
     out.extend(floats_bytes(&[vig_colour[0], vig_colour[1], vig_colour[2], vig_on]));
     out.extend(floats_bytes(&[vig_bounds[0], vig_bounds[1], fm[0], fm[1]]));
     out.extend(floats_bytes(&[view.raw_scale.unwrap_or(0.0), 0.0, 0.0, 0.0]));
-    let q = UVec2::new((size.x / 4).max(1), (size.y / 4).max(1));
-    for v in [size.x, size.y, q.x, q.y] {
+    for v in [size.x, size.y, quarter.x, quarter.y] {
         out.extend(v.to_le_bytes());
     }
     out
@@ -219,7 +219,7 @@ pub(super) fn prepare(
         mode = AdaptMode::Current;
     }
     adapt.ran();
-    let post = post_uniform(&view, frame, size, mode.code());
+    let post = post_uniform(&view, frame, size, upload::quarter_of(size), mode.code());
     gpu.bloom = view.post.as_ref().is_some_and(|p| p.bloom);
     let mg = frame.midground.as_ref().zip(view.midground.as_ref()).filter(|(f, m)| f.range == m.range);
     gpu.midground = false;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::camera::graph::CameraPresets;
+use ssx_bevy_world::camera::graph::CameraPresets;
 
 const P: CameraPresets = CameraPresets::DISC;
 

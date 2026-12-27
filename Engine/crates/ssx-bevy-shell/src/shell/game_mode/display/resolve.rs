@@ -1,6 +1,6 @@
 use bevy::prelude::{Entity, UVec2};
 use bevy::window::{MonitorSelection, VideoModeSelection, WindowMode as BevyMode, WindowPosition};
-use ssx_assets::display::{Backend, DisplaySettings, VideoMode, WindowMode};
+use ssx_config::display::{Backend, DisplaySettings, VideoMode, WindowMode};
 
 use super::surface::TakenOut;
 
@@ -23,8 +23,8 @@ pub struct Resolved {
 }
 
 pub fn shown(name: &str) -> String {
-    let mut s: String = name.chars().take(ssx_assets::display::MAX_NAME).flat_map(char::escape_debug).collect();
-    if name.chars().count() > ssx_assets::display::MAX_NAME {
+    let mut s: String = name.chars().take(ssx_config::display::MAX_NAME).flat_map(char::escape_debug).collect();
+    if name.chars().count() > ssx_config::display::MAX_NAME {
         s.push('…');
     }
     format!("\"{s}\"")

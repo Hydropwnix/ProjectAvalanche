@@ -15,9 +15,10 @@ impl Plugin for ScenePlugin {
         app.insert_resource(ClearColor(SKY))
             .insert_resource(GlobalAmbientLight { color: SKY, brightness: AMBIENT_BRIGHTNESS, ..default() })
             .add_plugins(crate::shadows::GameShadowPlugin)
-            .add_systems(ssx_bevy_core::LevelStartup, |commands: Commands, lighting: Option<Res<GameLighting>>| {
-                spawn_sun(commands, lighting.as_deref())
-            })
+            .add_systems(
+                ssx_bevy_core::level_scope::LevelStartup,
+                |commands: Commands, lighting: Option<Res<GameLighting>>| spawn_sun(commands, lighting.as_deref()),
+            )
             .add_systems(Startup, cpu_clustering);
     }
 }

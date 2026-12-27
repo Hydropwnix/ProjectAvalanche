@@ -13,9 +13,9 @@ use ssx_content::ContentId;
 use ssx_content::runtime::OverrideFrom;
 use ssx_content::texture::Texture;
 use ssx_content::user::{FOLDER, FileKind, UserFolder, extensions};
+use ssx_gfx::image::ImageData;
 use ssx_script::host::game::GameFrame;
 use ssx_script::host::game::files::{FilesOrders, FilesRoots, PickOrder, Picked};
-use ssx_ui::image::ImageData;
 
 #[derive(Resource, Clone)]
 pub struct PlayedSave(pub PathBuf);
@@ -254,7 +254,7 @@ impl Made {
 pub(crate) fn run(
     mut l2: ResMut<super::Level2>,
     windows: Query<&RawHandleWrapper, With<PrimaryWindow>>,
-    globe: Option<ResMut<ssx_bevy::ui::globe::GlobeView>>,
+    globe: Option<ResMut<ssx_bevy_ui::globe::GlobeView>>,
 ) {
     let l2 = &mut *l2;
     let files = &mut l2.files;
@@ -311,7 +311,7 @@ pub(crate) fn run(
         let slot = globe.backdrop_source.as_deref().is_some_and(|s| files.as_is(slot_id.as_str(), s));
         let background = ssx_content::runtime::BACKGROUND_TEXTURE;
         let texture = globe.assets.as_ref().is_some_and(|a| files.as_is(background, &a.background_source));
-        let as_is = ssx_bevy::ui::globe::BackdropAsIs { slot, texture };
+        let as_is = ssx_bevy_ui::globe::BackdropAsIs { slot, texture };
         if globe.backdrop_as_is != as_is {
             info!("scripts: the menus' background drawn as it is: the slot's {slot}, fe_background's {texture}");
             globe.backdrop_as_is = as_is;

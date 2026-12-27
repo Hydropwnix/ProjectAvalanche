@@ -21,8 +21,8 @@ use ssx_ui::game::fe::screens::{id, nav_event};
 pub(super) use player::Player;
 
 use super::ScriptBridge;
-use ssx_bevy::shell::game_level::LevelGame;
-use ssx_bevy::ui::{UiCamera, UiScene};
+use ssx_bevy_shell::shell::game_level::LevelGame;
+use ssx_bevy_ui::{UiCamera, UiScene};
 
 #[derive(Resource, Default)]
 pub(crate) struct Level2 {
@@ -107,7 +107,7 @@ impl Level2 {
     pub(super) fn fill(
         &mut self,
         f: &mut GameFrame,
-        audio: Option<&ssx_bevy::audio::music::GameAudio>,
+        audio: Option<&ssx_bevy_audio::music::GameAudio>,
         content: &std::sync::Arc<ssx_assets::content::GameContent>,
     ) {
         f.shell = self.shell.clone();
@@ -128,10 +128,10 @@ impl Level2 {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Observed<'w, 's> {
-    ui: Res<'w, ssx_bevy::shell::game_mode::GameUiRes>,
-    ride: Option<Res<'w, ssx_bevy::ride::Ride>>,
+    ui: Res<'w, ssx_bevy_ui::GameUiRes>,
+    ride: Option<Res<'w, ssx_bevy_world::ride::Ride>>,
     level: Option<Res<'w, LevelGame>>,
-    live: Option<Res<'w, ssx_bevy::shell::live::LiveSession>>,
+    live: Option<Res<'w, ssx_bevy_shell::shell::live::LiveSession>>,
     window: Query<'w, 's, (&'static Window, &'static CursorOptions), With<PrimaryWindow>>,
     cameras: Query<'w, 's, &'static Camera, With<UiCamera>>,
     scene: Option<ResMut<'w, UiScene>>,
@@ -160,11 +160,16 @@ fn settled_shell(last: &ShellView, now: ShellView, settled: bool) -> Option<Shel
     (settled || !front_end || last.state == now.state && last.view == now.view).then_some(now)
 }
 
-fn event_of(ride: &ssx_bevy::ride::Ride) -> String {
+fn event_of(ride: &ssx_bevy_world::ride::Ride) -> String {
     super::snapshot::mode_name(ride.session.event.setup.event_type).to_string()
 }
 
-fn shell_of(ui: &GameUi, ride: Option<&ssx_bevy::ride::Ride>, level: Option<&LevelGame>, session: bool) -> ShellView {
+fn shell_of(
+    ui: &GameUi,
+    ride: Option<&ssx_bevy_world::ride::Ride>,
+    level: Option<&LevelGame>,
+    session: bool,
+) -> ShellView {
     let screen = ui.fe.as_ref().map_or(0, |fe| fe.screen);
     let event = ride.map(event_of);
     let port_view = port_view(ui);
@@ -197,20 +202,20 @@ fn screen_of(
     window: &Window,
     cursor: &CursorOptions,
     viewport: URect,
-    mode: ssx_ui::render::ScaleMode,
+    mode: ssx_gfx::render::ScaleMode,
 ) -> (Option<ScreenView>, Option<[f32; 2]>) {
     let (ws, vs) = (window.physical_size(), viewport.size());
     if ws.x == 0 || ws.y == 0 || vs.x == 0 || vs.y == 0 {
         return (None, None);
     }
-    let t = ssx_ui::render::overlay::stage_transform((vs.x, vs.y), mode);
+    let t = ssx_gfx::render::overlay::stage_transform((vs.x, vs.y), mode);
     let k = ws.as_vec2() / vs.as_vec2();
     let min = viewport.min.as_vec2();
     let to_window = |x: f32, y: f32| {
         let (a, b) = t.apply(x, y);
         ((a + min.x) * k.x, (b + min.y) * k.y)
     };
-    let (sw, sh) = ssx_ui::render::overlay::STAGE;
+    let (sw, sh) = ssx_gfx::render::overlay::STAGE;
     let ((x0, y0), (x1, y1)) = (to_window(0.0, 0.0), to_window(sw, sh));
     let screen = ScreenView { width: ws.x, height: ws.y, stage: [x0, y0, x1 - x0, y1 - y0] };
     let at = window.physical_cursor_position().filter(|_| cursor.visible);

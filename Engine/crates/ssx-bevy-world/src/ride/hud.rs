@@ -10,8 +10,8 @@ use ssx_physics::{KMH_PER_M_PER_TICK, PORT_SUMMARY};
 
 use super::{Clock, Ride};
 use crate::camera::CameraMode;
-use crate::rider::material::{CHARACTER_STATUS, RiderShading};
 use crate::rider::skin::RiderRig;
+use ssx_bevy_render::materials::character::{CHARACTER_STATUS, RiderShading};
 
 fn event_hud(ride: &Ride) -> String {
     let (ev, s) = (&ride.session.event, &ride.state);
@@ -437,7 +437,7 @@ pub(super) fn update_hud(
     mode: Res<CameraMode>,
     (wireframe, viewer): (
         Option<Res<bevy::pbr::wireframe::WireframeConfig>>,
-        Option<Res<ssx_bevy_core::ViewerControls>>,
+        Option<Res<ssx_bevy_core::world_bridge::ViewerControls>>,
     ),
     diagnostics: Res<DiagnosticsStore>,
     real: Res<Time<Real>>,

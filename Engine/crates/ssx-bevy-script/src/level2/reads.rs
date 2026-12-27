@@ -12,7 +12,7 @@ use ssx_ui::game::GameUi;
 
 use super::Level2;
 use crate::ScriptBridge;
-use ssx_bevy::shell::game_mode::GameUiRes;
+use ssx_bevy_ui::GameUiRes;
 
 #[derive(Default)]
 pub(crate) struct Reads {
@@ -33,8 +33,8 @@ impl Reads {
 pub(crate) struct Observed<'w, 's> {
     ui: ResMut<'w, GameUiRes>,
     pads: Query<'w, 's, (Entity, &'static Gamepad)>,
-    level: Option<Res<'w, ssx_bevy::shell::game_level::LevelGame>>,
-    ride: Option<Res<'w, ssx_bevy::ride::Ride>>,
+    level: Option<Res<'w, ssx_bevy_shell::shell::game_level::LevelGame>>,
+    ride: Option<Res<'w, ssx_bevy_world::ride::Ride>>,
     bridge: Res<'w, ScriptBridge>,
 }
 

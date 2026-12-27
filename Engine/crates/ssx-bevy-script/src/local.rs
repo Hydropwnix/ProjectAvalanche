@@ -6,7 +6,7 @@ use ssx_script::host::server::{InstanceFrame, PlayerView, RunView, ServerEvent, 
 
 use super::ScriptBridge;
 use super::worker::{self, LOCAL_CLIENT, LocalOut};
-use ssx_bevy::ride::Ride;
+use ssx_bevy_world::ride::Ride;
 
 pub(super) const LOCAL_INSTANCE: u16 = 1;
 const MAX_EVENTS: usize = 64;
@@ -133,7 +133,7 @@ fn wanted(ride: &Ride, names: &BTreeSet<String>, dev: Option<&str>) -> Option<St
     (names.contains(ns) || dev == Some(ns)).then(|| ns.to_string())
 }
 
-pub(super) fn player_name(ui: &ssx_bevy::shell::game_mode::GameUiRes, rider: Option<&str>) -> String {
+pub(super) fn player_name(ui: &ssx_bevy_ui::GameUiRes, rider: Option<&str>) -> String {
     #[cfg(feature = "net")]
     {
         let _ = rider;
@@ -150,7 +150,7 @@ pub(super) fn player_name(ui: &ssx_bevy::shell::game_mode::GameUiRes, rider: Opt
 pub(super) fn reserve_props(
     bridge: Res<ScriptBridge>,
     local: Res<LocalScripts>,
-    mut target: ResMut<ssx_bevy::world_props::PropsTarget>,
+    mut target: ResMut<ssx_bevy_shell::world_props::PropsTarget>,
 ) {
     let want = !local.names.is_empty() || bridge.dev.is_some();
     if target.reserve_local != want {
@@ -162,12 +162,9 @@ pub(super) fn decide(
     mut bridge: ResMut<ScriptBridge>,
     mut local: ResMut<LocalScripts>,
     ride: Option<Res<Ride>>,
-    live: Option<Res<ssx_bevy::shell::live::LiveSession>>,
-    (mut ui, level): (
-        ResMut<ssx_bevy::shell::game_mode::GameUiRes>,
-        Option<Res<ssx_bevy::shell::game_level::LevelGame>>,
-    ),
-    mut relaunch: Option<ResMut<ssx_bevy::shell::relaunch::MapRelaunch>>,
+    live: Option<Res<ssx_bevy_shell::shell::live::LiveSession>>,
+    (mut ui, level): (ResMut<ssx_bevy_ui::GameUiRes>, Option<Res<ssx_bevy_shell::shell::game_level::LevelGame>>),
+    mut relaunch: Option<ResMut<ssx_bevy_shell::shell::relaunch::MapRelaunch>>,
 ) {
     if ride.as_ref().is_some_and(|r| r.is_added()) {
         let carried = relaunch.as_deref_mut().is_some_and(|r| std::mem::take(&mut r.launched));
@@ -186,7 +183,7 @@ pub(super) fn decide(
     if let Some(why) = relaunch.as_deref_mut().and_then(|r| r.failed.take()) {
         info!("scripts: the local host's relaunch did not happen ({why}): the host ends with its level");
     }
-    let holds = relaunch.as_deref().is_some_and(ssx_bevy::shell::relaunch::MapRelaunch::holds_host);
+    let holds = relaunch.as_deref().is_some_and(ssx_bevy_shell::shell::relaunch::MapRelaunch::holds_host);
     if holds && local.asked.is_some() && live.is_none() {
         return;
     }
@@ -243,13 +240,13 @@ pub(super) fn observe(ride: Res<Ride>, mut local: ResMut<LocalScripts>) {
 pub(super) fn apply(
     mut ride: ResMut<Ride>,
     mut local: ResMut<LocalScripts>,
-    (mut ui, level): (
-        ResMut<ssx_bevy::shell::game_mode::GameUiRes>,
-        Option<Res<ssx_bevy::shell::game_level::LevelGame>>,
+    (mut ui, level): (ResMut<ssx_bevy_ui::GameUiRes>, Option<Res<ssx_bevy_shell::shell::game_level::LevelGame>>),
+    mut target: ResMut<ssx_bevy_shell::world_scene::SceneTarget>,
+    mut relaunch: Option<ResMut<ssx_bevy_shell::shell::relaunch::MapRelaunch>>,
+    (mut objects, mut props): (
+        ResMut<ssx_bevy_shell::world_props::PropObjects>,
+        ResMut<ssx_bevy_shell::world_props::PropsTarget>,
     ),
-    mut target: ResMut<ssx_bevy::world_scene::SceneTarget>,
-    mut relaunch: Option<ResMut<ssx_bevy::shell::relaunch::MapRelaunch>>,
-    (mut objects, mut props): (ResMut<ssx_bevy::world_props::PropObjects>, ResMut<ssx_bevy::world_props::PropsTarget>),
 ) {
     let shell_holds = level.is_none_or(|l| l.holds_ride());
     let shell = super::local_world::Shell { ui: &mut ui, holds: shell_holds, relaunch: relaunch.as_deref_mut() };

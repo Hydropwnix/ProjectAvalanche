@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::log::{info, warn};
-use ssx_assets::display::DisplaySettings;
+use ssx_config::display::DisplaySettings;
 use ssx_files::writer::{Asked, Writer};
 
 pub(super) struct Keeper {
@@ -40,7 +40,7 @@ fn write(file: &Path, kept: &mut DisplaySettings, next: DisplaySettings) {
     if next == *kept {
         return;
     }
-    match ssx_assets::display::write_member(file, kept, &next) {
+    match ssx_config::display::write_member(file, kept, &next) {
         Ok(()) => {
             info!("display: kept in {}", file.display());
             *kept = next;

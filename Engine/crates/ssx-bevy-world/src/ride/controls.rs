@@ -209,7 +209,7 @@ pub(super) fn latch_frame_end(input: LiveInput, mut ride: ResMut<Ride>) {
 }
 
 fn enter_held(keys: &ButtonInput<KeyCode>) -> bool {
-    keys.pressed(KeyCode::Enter) && !ssx_bevy_core::alt_held(keys)
+    keys.pressed(KeyCode::Enter) && !ssx_bevy_core::world_bridge::alt_held(keys)
 }
 
 pub(super) trait PadRead {

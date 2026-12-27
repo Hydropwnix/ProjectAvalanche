@@ -80,7 +80,7 @@ fn shared() -> Shared {
 #[test]
 fn the_smooth_close_camera_switch_steadies_the_15p_graph_and_starts_on_its_input() {
     let off = inputs();
-    let on = Inputs { qol: ssx_assets::port_options::Qol { smooth_close_camera: true, ..Default::default() }, ..off };
+    let on = Inputs { qol: ssx_config::port_options::Qol { smooth_close_camera: true, ..Default::default() }, ..off };
     let run =
         |i: &Inputs, g: &mut GraphState, s: &Shared| step_15p(Variant15::Ground, g, &mut s.clone(), i, Vec3::ZERO, 2.0);
     let s = shared();

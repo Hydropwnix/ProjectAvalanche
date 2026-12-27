@@ -2,13 +2,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bevy::log::info;
-use ssx_audio::content::audio::{AudioScope, MusicDecision, apply};
+use ssx_audio::content::AudioContent;
+use ssx_audio::content::{AudioScope, MusicDecision, apply};
 use ssx_audio::musicbox::MusicBox;
 use ssx_ui::game::fe::music::LicensedSong;
 
 use super::FrontEndAudio;
 use crate::back_log;
-use ssx_audio::AudioContent;
 
 pub struct FrontEndReload {
     plan: Arc<MusicDecision>,

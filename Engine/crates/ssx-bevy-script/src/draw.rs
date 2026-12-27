@@ -5,13 +5,13 @@ use std::sync::{Arc, Mutex};
 use bevy::prelude::*;
 use ssx_content::ContentId;
 use ssx_content::live::{ImageRef, LiveId};
+use ssx_gfx::image::ImageData;
+use ssx_gfx::render::overlay::{self, OverlayDraw};
+use ssx_gfx::text;
 use ssx_script::host::game::{Align, Draw};
-use ssx_ui::image::ImageData;
-use ssx_ui::render::overlay::{self, OverlayDraw};
-use ssx_ui::text;
 
 use super::level2::{self, view::LiveImage};
-use ssx_bevy::ui::{UiOverlay, UiScene};
+use ssx_bevy_ui::{UiOverlay, UiScene};
 
 const MAX_IMAGES: usize = 32;
 const MAX_IMAGE_BYTES: usize = 128 << 20;
@@ -199,7 +199,7 @@ pub(super) fn overlay(
     level2: Res<level2::Level2>,
     scene: Res<super::markers::MarkerScene>,
     mut ui: Option<ResMut<UiScene>>,
-    cameras: Query<(&Camera, &GlobalTransform), ssx_bevy::model_view::GameCamera3d>,
+    cameras: Query<(&Camera, &GlobalTransform), ssx_bevy_core::model_view::GameCamera3d>,
 ) {
     let ui = ui.as_deref_mut().and_then(UiScene::state);
     let p = &mut *pool;
@@ -211,7 +211,7 @@ pub(super) fn overlay(
     if let Some((camera, eye)) = cameras.iter().next()
         && let Some(size) = camera.physical_viewport_size()
     {
-        let mode = ui.as_ref().map_or(ssx_ui::render::ScaleMode::NoBorder, |u| u.scale_mode);
+        let mode = ui.as_ref().map_or(ssx_gfx::render::ScaleMode::NoBorder, |u| u.scale_mode);
         let to_stage = overlay::stage_transform((size.x, size.y), mode).inverse();
         let scale = camera.target_scaling_factor().unwrap_or(1.0);
         for (icon, at) in scene.icon_points() {

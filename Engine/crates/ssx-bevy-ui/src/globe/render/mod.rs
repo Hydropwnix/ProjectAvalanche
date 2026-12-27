@@ -32,6 +32,12 @@ pub(crate) const HOOK_ENTRY: &str = "ui/globe/render/globe.wesl";
 
 pub(crate) const GLOBE_SOURCE: &str = include_str!("globe.wesl");
 
+pub const MIDGROUND_WGSL: &str = include_str!("midground.wgsl");
+pub const POST_WGSL: &str = include_str!("globe_post.wgsl");
+pub const BACKDROP_WGSL: &str = include_str!("globe_backdrop.wgsl");
+
+pub use prepare::post_uniform;
+
 #[derive(Resource)]
 struct GlobeShaders {
     globe: Handle<Shader>,
@@ -46,9 +52,9 @@ struct GlobeShaders {
 pub fn added_shaders() -> [Shader; 7] {
     [
         Shader::from_wesl(GLOBE_SOURCE, format!("embedded://ssx_bevy/{HOOK_ENTRY}")),
-        Shader::from_wgsl(include_str!("globe_post.wgsl"), "ui/globe/render/globe_post.wgsl"),
-        Shader::from_wgsl(include_str!("midground.wgsl"), "ui/globe/render/midground.wgsl"),
-        Shader::from_wgsl(include_str!("globe_backdrop.wgsl"), "ui/globe/render/globe_backdrop.wgsl"),
+        Shader::from_wgsl(POST_WGSL, "ui/globe/render/globe_post.wgsl"),
+        Shader::from_wgsl(MIDGROUND_WGSL, "ui/globe/render/midground.wgsl"),
+        Shader::from_wgsl(BACKDROP_WGSL, "ui/globe/render/globe_backdrop.wgsl"),
         Shader::from_wgsl(include_str!("../../screen_fade.wgsl"), "ui/screen_fade.wgsl"),
         Shader::from_wgsl(include_str!("globe_clouds.wgsl"), "ui/globe/render/globe_clouds.wgsl"),
         Shader::from_wesl(include_str!("oceanwave.wesl"), "embedded://ssx_bevy/ui/globe/render/oceanwave.wesl"),

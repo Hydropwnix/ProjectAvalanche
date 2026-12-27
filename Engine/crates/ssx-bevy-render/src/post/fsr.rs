@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn a_larger_scene_is_brought_down_by_the_box_and_a_smaller_one_up() {
-        use ssx_assets::port_options::ResolutionScale;
+        use ssx_config::port_options::ResolutionScale;
         for screen in [UVec2::new(1920, 1080), UVec2::new(2560, 1440), UVec2::new(3840, 2160), UVec2::new(1366, 768)] {
             for r in ResolutionScale::ALL {
                 let scene = UVec2::from(r.render_size(screen.into()));

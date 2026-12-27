@@ -1,10 +1,10 @@
+use ssx_audio::content::AudioContent;
 use ssx_audio::musicbox::opener::{MapSong, OpenerChoice};
 use ssx_content::ContentId;
 use ssx_content::audio::opener::Marks;
 use ssx_content::map::{MusicDraw, MusicPlay};
 
 use super::*;
-use ssx_audio::AudioContent;
 
 pub struct MapMusic<'a> {
     pub map: Option<&'a ContentId>,

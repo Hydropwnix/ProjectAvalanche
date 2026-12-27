@@ -7,8 +7,8 @@ use ssx_assets::content::GameContent;
 use ssx_script::host::game::place::{MAX_MOVIES, MovieReport, WantedMovie};
 use ssx_script::host::game::screen::AnchorKey;
 
-use ssx_bevy::ui::movie::{SilentMovie, SilentStart};
-use ssx_bevy::ui::{MAX_VIEW_SLOTS, UiViewImages};
+use ssx_bevy_ui::movie::{SilentMovie, SilentStart};
+use ssx_bevy_ui::{MAX_VIEW_SLOTS, UiViewImages};
 
 const FIRST_SLOT: u32 = MAX_VIEW_SLOTS - MAX_MOVIES as u32;
 const _: () = assert!(ssx_content::live::view::MAX_VIEWS <= FIRST_SLOT as usize);
@@ -145,7 +145,7 @@ impl Movies {
             .filter_map(|p| match &p.state {
                 State::Playing { movie, size } if movie.has_picture() => Some((
                     (p.want.screen.clone(), p.want.anchor.clone()),
-                    ssx_bevy::ui::VIEW_IMAGE_BASE + (FIRST_SLOT + p.slot) as usize,
+                    ssx_bevy_ui::VIEW_IMAGE_BASE + (FIRST_SLOT + p.slot) as usize,
                     *size,
                 )),
                 _ => None,

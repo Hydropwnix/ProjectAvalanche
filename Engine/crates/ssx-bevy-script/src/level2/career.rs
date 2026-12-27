@@ -307,8 +307,8 @@ fn finish(
 
 pub(crate) fn run(
     mut l2: ResMut<Level2>,
-    mut ui: ResMut<ssx_bevy::shell::game_mode::GameUiRes>,
-    live: Option<Res<ssx_bevy::shell::live::LiveSession>>,
+    mut ui: ResMut<ssx_bevy_ui::GameUiRes>,
+    live: Option<Res<ssx_bevy_shell::shell::live::LiveSession>>,
     bridge: Res<ScriptBridge>,
     save: Option<Res<super::files::PlayedSave>>,
 ) {

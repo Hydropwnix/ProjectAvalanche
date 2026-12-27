@@ -14,7 +14,7 @@ use bevy::render::{Render, RenderApp};
 use bevy::window::PrimaryWindow;
 
 use self::timing::{FrameTimes, FrameTimingPlugin, GpuFrame};
-use crate::render::terrain::TrackStats;
+use ssx_bevy_render::terrain::TrackStats;
 
 #[derive(Default)]
 struct Shared {
@@ -37,9 +37,9 @@ struct Counts<'w> {
     archetypes: &'w bevy::ecs::archetype::Archetypes,
     meshes: Res<'w, Assets<Mesh>>,
     images: Res<'w, Assets<Image>>,
-    particles: Option<Res<'w, crate::particles::ParticleFrame>>,
-    lights: Option<Res<'w, crate::render::lighting::local::DynamicLocalLights>>,
-    snow: Option<Res<'w, crate::render::snow_tracks::SnowTracks>>,
+    particles: Option<Res<'w, ssx_bevy_world::particles::ParticleFrame>>,
+    lights: Option<Res<'w, ssx_bevy_render::lighting::local::DynamicLocalLights>>,
+    snow: Option<Res<'w, ssx_bevy_render::snow_tracks::SnowTracks>>,
 }
 
 impl Counts<'_> {
@@ -52,17 +52,18 @@ impl Counts<'_> {
         let (pd, pv) = self.particles.as_ref().map_or((0, 0), |p| (p.draws.drawn, p.draws.vertices));
         let ms = |ns: u64| ns as f64 * 1e-6;
         let mb = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
-        let calls = crate::audio::sfx::stats::CALLS.swap(0, Relaxed).max(1) as f64;
-        let sfx = ms(crate::audio::sfx::stats::NS.swap(0, Relaxed)) / calls;
-        let sfx_cmd = ms(crate::audio::sfx::stats::COMMAND_NS.swap(0, Relaxed)) / calls;
-        let sfx_max = ms(crate::audio::sfx::stats::MAX_NS.swap(0, Relaxed));
+        let calls = ssx_bevy_audio::sfx::stats::CALLS.swap(0, Relaxed).max(1) as f64;
+        let sfx = ms(ssx_bevy_audio::sfx::stats::NS.swap(0, Relaxed)) / calls;
+        let sfx_cmd = ms(ssx_bevy_audio::sfx::stats::COMMAND_NS.swap(0, Relaxed)) / calls;
+        let sfx_max = ms(ssx_bevy_audio::sfx::stats::MAX_NS.swap(0, Relaxed));
         let audio_s =
-            crate::audio::music::stats::FRAMES.swap(0, Relaxed) as f64 / f64::from(ssx_audio::sfx_aems::MIXER_RATE);
-        let load = ms(crate::audio::music::stats::RENDER_NS.swap(0, Relaxed)) / (audio_s * 1000.0).max(1e-9) * 100.0;
-        let cpu = ms(crate::audio::music::stats::RENDER_CPU_NS.swap(0, Relaxed)) / (audio_s * 1000.0).max(1e-9) * 100.0;
-        let drain = ms(crate::audio::music::stats::DRAIN_NS.swap(0, Relaxed));
-        let aud_max = ms(crate::audio::music::stats::RENDER_MAX_NS.swap(0, Relaxed));
-        let longest = crate::audio::music::stats::take_longest_drain(crate::audio::music::stats::DrainReader::Perf);
+            ssx_bevy_audio::music::stats::FRAMES.swap(0, Relaxed) as f64 / f64::from(ssx_audio::sfx_aems::MIXER_RATE);
+        let load = ms(ssx_bevy_audio::music::stats::RENDER_NS.swap(0, Relaxed)) / (audio_s * 1000.0).max(1e-9) * 100.0;
+        let cpu =
+            ms(ssx_bevy_audio::music::stats::RENDER_CPU_NS.swap(0, Relaxed)) / (audio_s * 1000.0).max(1e-9) * 100.0;
+        let drain = ms(ssx_bevy_audio::music::stats::DRAIN_NS.swap(0, Relaxed));
+        let aud_max = ms(ssx_bevy_audio::music::stats::RENDER_MAX_NS.swap(0, Relaxed));
+        let longest = ssx_bevy_audio::music::stats::take_longest_drain(ssx_bevy_audio::music::stats::DrainReader::Perf);
         let drain_max = longest.map_or(0.0, |d| ms(d.ns));
         let longest = longest.map_or_else(|| "-".to_owned(), |d| d.to_string());
         format!(
@@ -74,12 +75,12 @@ impl Counts<'_> {
             self.images.len(),
             self.lights.as_ref().map_or(0, |l| l.lights.len()),
             self.snow.as_ref().map_or(0.0, |t| t.update_ms),
-            crate::audio::music::stats::ON_DEMAND.swap(0, Relaxed),
-            crate::audio::music::stats::SILENCE.swap(0, Relaxed),
-            crate::audio::sfx::stats::VOICES.load(Relaxed),
+            ssx_bevy_audio::music::stats::ON_DEMAND.swap(0, Relaxed),
+            ssx_bevy_audio::music::stats::SILENCE.swap(0, Relaxed),
+            ssx_bevy_audio::sfx::stats::VOICES.load(Relaxed),
             gpu_memory_mb(),
-            mb(crate::render::terrain::textures::BLOCK_BYTES.load(Relaxed)),
-            mb(crate::render::terrain::textures::DECODED_BYTES.load(Relaxed)),
+            mb(ssx_bevy_render::terrain::textures::BLOCK_BYTES.load(Relaxed)),
+            mb(ssx_bevy_render::terrain::textures::DECODED_BYTES.load(Relaxed)),
         )
     }
 }

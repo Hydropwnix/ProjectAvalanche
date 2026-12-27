@@ -4,10 +4,10 @@ use std::sync::Arc;
 use bevy::math::UVec2;
 use ssx_script::host::game::view::{MAX_PENDING_RENDERS, Source, ViewReport, ViewSpec, ViewSync, ViewsFrame};
 
-use ssx_ui::image::ImageData;
+use ssx_gfx::image::ImageData;
 
 use super::{Open, Views};
-use ssx_bevy::model_view::{ModelViews, ViewState};
+use ssx_bevy_world::model_view::{ModelViews, ViewState};
 
 fn open(engine: &mut ModelViews, package: &str, version: u64, spec: &ViewSpec, now: f64) -> Open {
     match engine.open(package, spec.clone(), now) {

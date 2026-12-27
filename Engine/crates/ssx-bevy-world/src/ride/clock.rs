@@ -6,13 +6,14 @@ use ssx_physics::rider::RiderState;
 use ssx_physics::{KMH_PER_M_PER_TICK, SIM_HZ};
 
 use super::controls::LiveInput;
-use super::sim_clock::GameTime;
 use super::{CasterContact, Clock, FootView, Pose, Ride, drawn_fraction, same_header};
 use crate::camera::FlyCam;
 use crate::camera::chase::ChaseCamera;
 use crate::rider::skin::RiderRig;
-use crate::rider::visual::{self as rider_visual, RiderBody, RiderRoot};
-use ssx_bevy_core::{FIXED_FRAME, FixedShotClock, PipelinesReady};
+use crate::rider::visual::{self as rider_visual, RiderBody};
+use ssx_bevy_core::ride_shared::GameTime;
+use ssx_bevy_core::ride_shared::RiderRoot;
+use ssx_bevy_core::world_bridge::{FIXED_FRAME, FixedShotClock, PipelinesReady};
 
 pub(super) fn pose_of(s: &RiderState, contact: CasterContact, warps: u32, hide_goggles: bool) -> Pose {
     Pose {

@@ -6,8 +6,8 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use ssx_content::ContentId;
-use ssx_ui::image::ImageData;
-use ssx_ui::render::overlay::OverlayDraw;
+use ssx_gfx::image::ImageData;
+use ssx_gfx::render::overlay::OverlayDraw;
 
 use super::spec::{ClipMode, ClipSpec, Orbit, Subject, ViewSpec};
 use super::{ModelViews, RenderId, ViewId};

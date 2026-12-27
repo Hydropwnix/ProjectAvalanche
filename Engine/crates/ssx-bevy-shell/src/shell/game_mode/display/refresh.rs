@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryWindow, WindowMoved, WindowResized, WindowScaleFactorChanged};
-use ssx_assets::display::{Backend, hz_text};
-use ssx_assets::port_options::REFRESH_CAP_MHZ;
+use ssx_config::display::{Backend, hz_text};
+use ssx_config::port_options::REFRESH_CAP_MHZ;
 
 use super::DisplayState;
 use super::resolve::Resolved;

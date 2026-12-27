@@ -19,6 +19,7 @@ use super::track_packages::TrackPackages;
 
 pub const TEXTURE_CACHE: &str = "Cache/Textures";
 
+mod extensions;
 mod warm;
 
 pub struct GameContent {
@@ -40,6 +41,8 @@ pub struct GameContent {
     tracks: Mutex<BTreeMap<(String, u64, u8), Arc<TrackCell>>>,
     pub(super) presets: super::presets::PresetCache,
     pub(super) levels: super::level::LevelCache,
+    pub(super) audio: super::audio::AudioCache,
+    extensions: extensions::Extensions,
     pub riders: super::characters::RiderCache,
     pub(super) m6: super::m6::UiCache,
     pub(super) fmv: super::fmv::FmvCache,
@@ -177,6 +180,8 @@ impl GameContent {
             tracks: Mutex::new(BTreeMap::new()),
             presets: Default::default(),
             levels: Default::default(),
+            audio: Default::default(),
+            extensions: Default::default(),
             riders: Default::default(),
             m6: Default::default(),
             fmv: Default::default(),
@@ -252,6 +257,15 @@ impl GameContent {
             && let Ok(p) = super::particles::DiscParticles::index(&self.big_root)
         {
             registry.mount(Layer::Base, 0, Box::new(Shared(Arc::new(p))));
+            report.registry = registry.report();
+        }
+        let (sound, music) = super::audio::provides_audio(&registry);
+        if sound && let Some(s) = self.disc_sounds() {
+            registry.mount(Layer::Base, 0, Box::new(Shared(s)));
+            report.registry = registry.report();
+        }
+        if music && let Some(m) = self.disc_music() {
+            registry.mount(Layer::Base, 0, Box::new(Shared(m)));
             report.registry = registry.report();
         }
         if super::characters::RIDER_KINDS.iter().any(|&k| provides_kind(&registry, k))
@@ -366,6 +380,7 @@ impl GameContent {
     pub(super) fn mount_records(&self, registry: &mut Registry) -> bool {
         use std::sync::atomic::Ordering::AcqRel;
         let particles = self.mount_particles(registry)
+            | self.mount_audio(registry)
             | self.mount_riders(registry)
             | self.mount_m6(registry)
             | self.mount_fmv(registry)
@@ -512,7 +527,9 @@ impl GameContent {
     }
 
     pub fn mount_dlc(&self, root: &Path) -> DlcMountReport {
-        let set = Arc::new(super::dlc::DlcSet::load(root));
+        let mut set = super::dlc::DlcSet::load(root);
+        let geotag_notes = set.admit_geotags(self.big_root());
+        let set = Arc::new(set);
         super::dlc::set_active_roots(set.roots());
         *self.dlc_set.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(set.clone());
         let mut registry = self.registry.write().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -520,6 +537,7 @@ impl GameContent {
             registry.unmount_named(Layer::Base, &name);
         }
         let (mounted, mut notes) = self.dlc_sources_into(&mut registry, &set);
+        notes.extend(geotag_notes);
         if mounted.iter().any(|m| m.records)
             && let Some(records) = &self.records
             && !self.records_mounted.swap(true, std::sync::atomic::Ordering::AcqRel)
@@ -545,7 +563,14 @@ impl GameContent {
 
     pub fn mount_title_update(&self, tu_root: &Path, big_root: &Path) -> TuMountReport {
         let header = super::title_update::retail_header(big_root);
-        let set = Arc::new(TuSet::load(tu_root, header.as_deref()));
+        let mut set = TuSet::load(tu_root, header.as_deref());
+        let packages = super::dlc::active_roots();
+        while let Some(why) =
+            set.mounted().and_then(|e| crate::career::geotag_rows::admit_title_update(big_root, &e.root, &packages))
+        {
+            set.refuse_applied(why);
+        }
+        let set = Arc::new(set);
         super::title_update::set_active(set.clone());
         crate::data_roots::set_title_update(set.mounted_mount());
         let mut notes = set.line_strings();
@@ -651,6 +676,10 @@ impl GameContent {
 
     pub fn with_registry<R>(&self, f: impl FnOnce(&Registry) -> R) -> R {
         f(&self.registry.read().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    pub fn extension<T: std::any::Any + Default + Send + Sync>(&self) -> Arc<T> {
+        self.extensions.get_or_default()
     }
 
     pub fn texture(&self, id: &ContentId, want: &Want) -> Result<Found, LoadError> {

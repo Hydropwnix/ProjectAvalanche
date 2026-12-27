@@ -1,6 +1,6 @@
 use bevy::prelude::Resource;
 
-use crate::ride::live::LiveRules;
+use ssx_bevy_world::ride::live::LiveRules;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveEnd {

@@ -44,8 +44,8 @@ pub struct GenericPlacement {
 }
 
 pub fn placements(big_root: &Path, track: &str, drop_key: Option<u32>) -> Result<Vec<GenericPlacement>> {
-    let objects = crate::track_objects::load_track_objects(big_root, track, drop_key)?;
-    let packages = crate::content::GameContent::of(big_root).track_packages(track);
+    let objects = ssx_assets::track_objects::load_track_objects(big_root, track, drop_key)?;
+    let packages = ssx_assets::content::GameContent::of(big_root).track_packages(track);
     let mut out = Vec::new();
     for (idx, list) in &objects.instances {
         let Some(object) = objects.objects.get(*idx) else { continue };

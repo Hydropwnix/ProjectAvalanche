@@ -1,24 +1,33 @@
 [package]
 name = "ssx-audio"
-description = "Project Avalanche's audio: the sound effects engine, speech, DSP, music boxes, pathfinder scores and the content audio decisions."
+description = "Project Avalanche's audio: the sound effects engine (banks, buses, DSP, speech, the output and its mixer thread), the soundtrack (Pathfinder scores, the music box, remixes) and what a scope takes from packages' sounds and music."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+movie-decode = []
+
 [dependencies]
 ssx-assets = { path = "../ssx-assets", default-features = false, features = ["pipeline"] }
 ssx-content.workspace = true
 ssx-core.workspace = true
 ssx-formats.workspace = true
-anyhow.workspace = true
-toml.workspace = true
 ssx-lua.workspace = true
 ssx-rules.workspace = true
+anyhow.workspace = true
 
-[target.'cfg(unix)'.dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+ssx-core = { workspace = true, features = ["dev-master"] }
+sha2.workspace = true
 
 [lints]
 workspace = true

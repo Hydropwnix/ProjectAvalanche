@@ -74,18 +74,7 @@ pub fn hook_flags(accepted: &Accepted) -> Vec<ShaderDefVal> {
         .collect()
 }
 
-pub const UI_HOOK_ENTRY: &str = "ui/gpu/ui_fill.wesl";
-pub const UI_FILL_SOURCE: &str = include_str!("../../../ssx-bevy-ui/src/gpu/ui_fill.wesl");
-pub const GLOBE_HOOK_ENTRY: &str = "ui/globe/render/globe.wesl";
-pub const GLOBE_SOURCE: &str = include_str!("../../../ssx-bevy-ui/src/globe/render/globe.wesl");
-
-pub fn included_entry(entry: &str) -> Option<&'static str> {
-    match entry {
-        UI_HOOK_ENTRY => Some(UI_FILL_SOURCE),
-        GLOBE_HOOK_ENTRY => Some(GLOBE_SOURCE),
-        _ => None,
-    }
-}
+pub type IncludedEntries = fn(&str) -> Option<&'static str>;
 
 pub fn def_key(defs: &[ShaderDefVal]) -> String {
     let mut parts: Vec<String> = defs

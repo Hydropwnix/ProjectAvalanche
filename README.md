@@ -28,7 +28,7 @@ formats and behaviour were reverse-engineered from the retail Xbox 360 disc and 
 [Bevy](https://bevy.org) engine. It runs natively on Windows and Linux and sets up its game data from your own Xbox 360
 disc image.
 
-The port is built with help from Claude and is playable from start to finish: the boot movies, the menus and a new
+The port is built with help from Claude and is playable from start to finish: the intro, the menus and a new
 profile, World Tour and Explore, the rider physics decoded from the game's own code, the HUD, the music, speech and
 sound effects, the results and your saved progress. Players have finished all nine World Tour chapters and ridden
 every track on the disc in Explore. The DLC tracks have seen less play. Each release fixes details that still differ
@@ -69,7 +69,7 @@ SSX 2012 decomp or recomp. Project Avalanche is a different kind of port. The ta
 | Emulator (Xenia, RPCS3) | runs the unchanged console game in software that imitates the Xbox 360 or the PS3 | the console executable, as it is | no, a console is emulated |
 | Decomp (decompilation) | turns the game's machine code back into C or C++ source, function by function | source reconstructed from EA's code | yes, once the source is ported |
 | Recomp (static recompilation) | translates the console's PowerPC code into C++ ahead of time | EA's code in translated form | yes |
-| **Project Avalanche** (reimplementation) | reverse-engineers the formats and the behaviour, then writes a new program that reads your disc's data | **none**: new Rust code under the MIT License | yes, on Windows and Linux |
+| **Project Avalanche** (reimplementation) | reverse-engineers the formats and the behaviour, then writes a new program that reads your disc's data | **none**: new Rust code under the GNU GPL, version 3 or later | yes, on Windows and Linux |
 
 The original game is still the reference. We read its executable in Ghidra and its scripts and shaders from the
 disc to learn how it behaves, then write that behaviour as our own code. That is also why the port can have things
@@ -346,23 +346,23 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-files` | the files the programs write, replaced whole or not at all across a crash or a power cut: a partial file synced, renamed over the old one, the folder synced |
 | `crates/ssx-formats` | parsers for the disc's file formats |
 | `crates/ssx-assets` | the game data: extraction from the disc image and conversion |
+| `crates/ssx-audio` | the audio split out of `ssx-assets`: the sound effects engine, speech, DSP, the music box, the interactive score and the packages' sounds and music |
 | `crates/ssx-config` | shared settings: port options, `settings.json`, display settings, mod menu records |
-| `crates/ssx-modtool` | the mod tooling split out of `ssx-assets`: package checks, templates, packing, installation and reports |
-| `crates/ssx-audio` | the audio engine and music split out of `ssx-assets`: SFX, speech, DSP, music boxes, pathfinder scores and content audio decisions |
+| `crates/ssx-modtool` | the mod tooling split out of `ssx-assets`: package checks, templates, packing, installation, exports and reports |
 | `crates/ssx-physics` | the collision world and the rider's physics |
 | `crates/ssx-rules` | the game's rules data for the simulation and the dedicated server: the tracks' vault records, placements, locators and trigger volumes, the riders' tuning, the events and the trick table |
 | `crates/ssx-lua` | a Lua 5.1 implementation for the game's scripts |
-| `crates/ssx-ui` | the Scaleform player: the menus and the HUD |
+| `crates/ssx-ui` | the menus and the HUD: the game's side of the Scaleform UI over `ssx-gfx` |
 | `crates/ssx-gfx` | the Scaleform GFx drawing core split out of `ssx-ui`: movies, display list, timelines, tessellation, fonts and the ActionScript 2 VM |
-| `crates/ssx-bevy` | public facade re-exporting the render, UI, audio, world and shell layers |
-| `crates/ssx-bevy-core` | shared Bevy-side foundations split out of `ssx-bevy`: frame tasks and ordered load pools |
-| `crates/ssx-bevy-audio` | the Bevy audio layer split out of `ssx-bevy`: mixer integration, game music, script songs and SFX systems |
-| `crates/ssx-bevy-render` | the Bevy render layer split out of `ssx-bevy`: materials, terrain, objects, sky, post-processing, lighting and shader hooks |
-| `crates/ssx-bevy-ui` | the Bevy UI layer split out of `ssx-bevy`: Scaleform GPU renderer, globe background and screen overlays |
-| `crates/ssx-bevy-world` | the Bevy world layer split out of `ssx-bevy`: ride, rider, camera, particles, model views and avalanche scenes |
-| `crates/ssx-bevy-shell` | the game shell layer split out of `ssx-bevy`: game mode, levels, screenshots, reload bridge and viewer controls |
-| `crates/ssx-bevy-net` | the networked session layer split out of `ssx-bevy`: join, rounds, racers, chat and spectating |
-| `crates/ssx-bevy-script` | the scripted mod layer split out of `ssx-bevy`: script host bridge, mod scripts, succession and test input |
+| `crates/ssx-bevy-core` | the game on Bevy, its lowest layer: the level's scope, the game camera's projection, the values the layers share |
+| `crates/ssx-bevy-render` | the game on Bevy: rendering (terrain, objects, lighting, shadows, sky, post) and the drawn things' materials |
+| `crates/ssx-bevy-ui` | the game on Bevy: the Scaleform UI's drawing, the globe, movies |
+| `crates/ssx-bevy-audio` | the game on Bevy: music, sound effects and speech on the game's output |
+| `crates/ssx-bevy-world` | the game on Bevy: the ride, the riders, the cameras, the particles, the model views |
+| `crates/ssx-bevy-shell` | the game on Bevy: the game shell (the front end, the levels, the HUD's flow) |
+| `crates/ssx-bevy-net` | the game on Bevy: the network session |
+| `crates/ssx-bevy-script` | the game on Bevy: the client mods' script host |
+| `crates/ssx-bevy` | the game on Bevy's layers together: their features and the tests over all of them |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |
 | `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d or macOS VideoToolbox in the sandboxed `avalanche-movie` helper, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
 | `tools/avalanche-movie` | the `avalanche-movie` helper program (the sandboxed movie decoder) and its sandbox probe |
@@ -383,6 +383,11 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-install` | the install folder: which folders the program and the unpacked game data may go into, with the reason for every no, what a folder already holds, and how it is made ready for a build (`avalanche-setup`: the same for Setup) |
 | `tools/installer` | Setup for Windows: the Inno Setup scripts, their texts in English and German, the program that makes Setup out of finished files and the one that tries it |
 | `crates/ssx-winres` | the Windows programs' version data (product, description, version and build number), for the build scripts |
+| `crates/ssx-https` | HTTPS as the programs speak it to the outside: ureq 3 with rustls (the ring provider) and the system's trusted roots, no redirects, no proxy |
+| `crates/ssx-ridernet-proto` | RiderNet's wire types: every online command the game sends and every answer and notification it reads, as JSON with limits |
+| `crates/ssx-ridernet` | RiderNet's client: the game's online requests to the RiderNet service on a worker thread, each a handle the game polls per frame |
+| `crates/ssx-ridernet-auth` | signing in to RiderNet: OpenID Connect's authorization code flow with PKCE in the system browser, a loopback redirect, the session file |
+| `crates/ssx-ridernet-game` | the game's RiderNet: the client over the player's session, the online link the front end and the ride use, signing in from the game |
 | `crates/ssx-discord` | Discord Rich Presence: the Discord app's local connection (a Unix socket or a Windows named pipe), the activity the game shows, a thread of its own within Discord's rate limit; every reply read as hostile input; off unless the launcher's switch is on |
 | `vendor/` | eight third-party crates (lightyear's, bevy_replicon) as published, with the fixes their files mark "Project Avalanche patch" (`vendor/PATCHES.md`); the workspace uses them through `[patch.crates-io]` |
 
@@ -477,8 +482,10 @@ The engine:
 
 ## License
 
-The port's own code is under the [MIT License](LICENSE). That covers our code only: SSX (2012) and everything on
-its disc belong to Electronic Arts and are not part of this repository or its builds; the launcher's font (Saira
+The port's own code is free software under the [GNU General Public License, version 3 or later](LICENSE), with an
+additional permission that lets mods use any licence; [LICENSING.md](LICENSING.md) has the details, and says how the
+versions up to 0.4.x, which were MIT, stay MIT. That covers our code only: SSX (2012) and everything on its disc
+belong to Electronic Arts and are not part of this repository or its builds; the launcher's font (Saira
 Condensed) is under the SIL Open Font License (`Engine/apps/launcher/assets/fonts/OFL.txt`), and so are the Noto
 fallback fonts (`Engine/assets/fonts/OFL.txt`); the Rust crates we build on keep their own licenses.
 

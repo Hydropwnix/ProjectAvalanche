@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use ssx_assets::display::{
+use ssx_config::display::{
     Backend, DisplayList, MAX_MODES, MAX_MONITORS, MonitorInfo, VideoMode, monitor_name_valid, scale_permille,
 };
 use winit::application::ApplicationHandler;

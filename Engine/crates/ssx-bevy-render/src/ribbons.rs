@@ -1,3 +1,12 @@
+//! The racers' ribbon trails drawn (`Docs/research/bots.md` §17): per racer its `RibbonRenderObj` (ctor 0x82FC8F90,
+//! vtable 0x8219F1D8) — the console's hexagonal tube, here through the port's trail
+//! (`ssx_physics::session::bots::ribbon::smooth`), built each frame for the drawn camera (0x82FC8810) — with
+//! `ribbon.fxo` `translucent` (`ribbon.wesl`). The trails come from the racers' update (`ride::bots`, [`RibbonDraws`]).
+//!
+//! Each racer's tube is drawn from its frame in one storage buffer of a frame per pool entity, which the render world
+//! overwrites in place with one write each frame ([`RibbonFrames`], [`write_frames`]), through one static mesh: each
+//! vertex's number and the 511 segments' indices. After the level's start no mesh, material or bind group changes.
+
 use bevy::asset::{AssetId, RenderAssetUsages};
 use bevy::camera::visibility::{NoFrustumCulling, VisibilitySystems};
 use bevy::light::NotShadowCaster;
@@ -19,8 +28,9 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use ssx_formats::fxo::state;
 use ssx_physics::session::bots::RACER_POOL;
-use ssx_physics::session::bots::ribbon::smooth::{self, TRAIL_POINTS, TRAIL_VERTICES, TrailDraw, TrailTube};
 use ssx_physics::session::bots::ribbon::{self, SIDES, TubeVertex};
+// smooth trails (pull request #168)
+use ssx_physics::session::bots::ribbon::smooth::{self, TRAIL_POINTS, TRAIL_VERTICES, TrailDraw, TrailTube};
 
 use crate::fx_states;
 use crate::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
@@ -28,22 +38,33 @@ use crate::hooks::runtime::{self, HookedMaterial, PipelineEntries};
 use crate::objects::material::{LDR_FRAME_FORMAT, LDR_POST_PARTICLES_LABEL};
 
 const SHADER_PATH: &str = "embedded://ssx_bevy/render/ribbon/ribbon.wesl";
+/// The effect (`[0x8219F15C]` "ribbon", loaded by 0x82FC8ED0) and its only technique.
 const EFFECT: &str = "ribbon";
 const TECHNIQUE: &str = "translucent";
 
+/// A frame's head (`ribbon.wesl` `frames`): `ribbonColour` (four floats), the point count (a `u32`) and the pad
+/// to the vertices' 16-byte alignment.
 const FRAME_HEAD: usize = 32;
+/// One vertex as the console's (0x30 bytes, decl 0x82FC82A8): position, radial direction and colour, a float4 each.
 const VERTEX_BYTES: usize = 48;
+/// A frame's size: the head and a trail's 3072 vertices ([`TRAIL_POINTS`]; the console's two dynamic buffers held 768,
+/// 0x82FC82A8); the frames' stride in the buffer (a multiple of 16).
 const FRAME_BYTES: usize = FRAME_HEAD + TRAIL_VERTICES * VERTEX_BYTES;
 
+/// The tube mesh's only attribute: each vertex's number in the console's buffer (6 · point + side), by which the
+/// vertex shader reads it from the frame buffer. Its id is the render object's vtable, apart from Bevy's own ids.
 pub const ATTRIBUTE_RIBBON_VERTEX: MeshVertexAttribute =
     MeshVertexAttribute::new("RibbonVertex", 0x8219_F1D8, VertexFormat::Uint32);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct RibbonParams {
+    /// `distanceFadeStart`, `distanceFadeEnd`, 0, 0.
     pub fade: Vec4,
+    /// The racer's frame in the frames buffer: its pool entity.
     pub racer: u32,
 }
 
+/// The effect's pass states (`fxo_dump ribbon.fxo --states`): CULLMODE, ZFUNC / ZWRITEENABLE and the blend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RibbonStates {
     pub cull: Option<Face>,
@@ -52,17 +73,25 @@ pub struct RibbonStates {
     pub blend: Option<BlendState>,
 }
 
+/// A racer's `ribbon` effect instance.
 #[derive(Asset, AsBindGroup, TypePath, Debug, Clone)]
 #[bind_group_data(RibbonPipelineKey)]
 pub struct RibbonMaterial {
     #[uniform(0)]
     pub params: RibbonParams,
+    /// The racers' frames, one per pool entity ([`write_frame`]: `ribbonColour`, the trail's point count, the tube's
+    /// vertices).
     #[storage(1, read_only, visibility(vertex))]
     pub frames: Handle<ShaderBuffer>,
     pub states: RibbonStates,
+    /// Drawn into the tone-mapped 8-bit frame (the game's post chain runs), else into Bevy's HDR target.
     pub ldr: bool,
+    /// A package's hook of the ribbon family drawn (its variant's hash once composed and validated: `render::hooks`;
+    /// `content.md` §15.14); `None` the family's own shader.
     pub hook: Option<u64>,
+    /// The hook a package's `[shaders] ribbon` names and the key it is kept under, followed while it composes.
     pub hook_wanted: Option<(u64, String)>,
+    /// The rounds of def sets the drawn hook has had admitted (`hooks::runtime::epoch`).
     pub hook_epoch: u64,
 }
 
@@ -87,6 +116,7 @@ impl FollowedMaterial for RibbonMaterial {
     }
 }
 
+/// The ribbon family's entry module in a hook variant: the trail's vertex and fragment shader (no prepass).
 const HOOK_ENTRIES: PipelineEntries = PipelineEntries {
     fragment: "render/ribbon/ribbon.wesl",
     vertex: Some("render/ribbon/ribbon.wesl"),
@@ -129,6 +159,9 @@ impl Material for RibbonMaterial {
         false
     }
 
+    /// The `translucent` pass's states ([`RibbonStates`]) and the mesh's one attribute. `RibbonRenderObj` is the bin
+    /// `Translucent` (`renderbins.xml`), which main.scrape draws in `TranslucentPass_PostParticles`: into the
+    /// tone-mapped 8-bit frame after the particles, as the geotags (`geotags.md` §6).
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -136,6 +169,7 @@ impl Material for RibbonMaterial {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.vertex.buffers = vec![layout.0.get_layout(&[ATTRIBUTE_RIBBON_VERTEX.at_shader_location(0)])?];
+        // every vertex has a colour (the frame's; the mesh has none): Bevy's `VertexOutput` carries it under this def
         descriptor.vertex.shader_defs.push("VERTEX_COLORS".into());
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader_defs.push("VERTEX_COLORS".into());
@@ -171,6 +205,8 @@ impl Material for RibbonMaterial {
     }
 }
 
+/// An Xbox 360 blend factor (`ssx_formats::fxo::state::blend_name`) as wgpu's; the constant blend factors (12, 13)
+/// have none here: no blend constant is set.
 fn blend_factor(v: u32) -> Option<BlendFactor> {
     Some(match v {
         0 => BlendFactor::Zero,
@@ -188,6 +224,7 @@ fn blend_factor(v: u32) -> Option<BlendFactor> {
     })
 }
 
+/// BLENDOP / BLENDOPALPHA (ADD, SUBTRACT, MIN, MAX, REVSUBTRACT).
 fn blend_operation(v: u32) -> Option<BlendOperation> {
     Some(match v {
         0 => BlendOperation::Add,
@@ -199,6 +236,8 @@ fn blend_operation(v: u32) -> Option<BlendOperation> {
     })
 }
 
+/// The `translucent` pass's states as the effect file holds them: ZENABLE, ZFUNC GREATEREQUAL, ZWRITEENABLE FALSE,
+/// CULLMODE CW, ALPHABLENDENABLE with SRCALPHA / ONE / ADD and the separate alpha blend ONE / ONE / ADD.
 fn load_states() -> anyhow::Result<RibbonStates> {
     use anyhow::Context;
     let get = |name: &str| -> anyhow::Result<u32> {
@@ -228,28 +267,40 @@ fn load_states() -> anyhow::Result<RibbonStates> {
     Ok(RibbonStates { cull: fx_states::cull(EFFECT, TECHNIQUE)?, depth, depth_write, blend })
 }
 
+/// `distanceFadeStart` and `distanceFadeEnd`: the effect's defaults (20, 80). The parameters' scope `RIBBON` is one
+/// no code registers (the registry compares the names, 0x82A90978; "RIBBON" and the two names are in no file but the
+/// two `ribbon.fxo`), so no value replaces them.
 fn load_fade() -> anyhow::Result<Vec4> {
     let start = fx_states::param_default(EFFECT, "distanceFadeStart")?[0];
     let end = fx_states::param_default(EFFECT, "distanceFadeEnd")?[0];
     Ok(Vec4::new(start, end, 0.0, 0.0))
 }
 
+/// Each racer's trail for this frame (`None`: no ribbon): its record interpolated by the racers' update
+/// (`ride::bots`) between the last two steps' and its points at the record's time.
 #[derive(Resource, Default)]
 pub struct RibbonDraws {
     pub racers: Vec<Option<TrailDraw>>,
 }
 
+/// A racer's render object: its entity, its trail's tube (with the hexagon, render obj +0x60…+0xB0) and the frame's
+/// vertices.
 struct RibbonObject {
     entity: Entity,
+    // smooth trails (pull request #168)
     trail: TrailTube,
     vertices: Vec<TubeVertex>,
 }
 
+/// The level's ribbons: per pool entity its render object.
 #[derive(Resource)]
 pub struct Ribbons {
     racers: Vec<RibbonObject>,
 }
 
+/// The racers' frames as the buffer holds them, racer `k`'s at `k ·` [`FRAME_BYTES`], and the end of this frame's
+/// drawn ones: the main world's, filled by [`build`] (a frame per pool entity), and the render world's copy up to that
+/// end, written by [`write_frames`]. Between the drawn frames lie a hidden racer's last bytes, which no draw reads.
 #[derive(Resource, Default)]
 pub struct RibbonFrames {
     buffer: AssetId<ShaderBuffer>,
@@ -258,6 +309,7 @@ pub struct RibbonFrames {
 }
 
 impl RibbonFrames {
+    /// Racer `k`'s frame (`k` below the pool), the end moved past it.
     fn write(&mut self, k: usize, colour: Vec4, points: usize, vertices: &[TubeVertex]) {
         let at = k * FRAME_BYTES;
         if let Some(out) = self.bytes.get_mut(at..at + FRAME_BYTES) {
@@ -272,6 +324,10 @@ fn put_floats(out: &mut [u8; 16], v: [f32; 4]) {
     }
 }
 
+/// A ribbon's frame into `out` (one frame's bytes) as the buffer holds it (`ribbon.wesl` `frames`, little-endian):
+/// `ribbonColour`, the trail's point count, the pad, then per vertex its position (w 1), its radial direction (w 0)
+/// and its colour — at most the points `out` holds ([`TRAIL_POINTS`] of six vertices in a [`FRAME_BYTES`] frame).
+/// Returns the bytes written.
 fn write_frame(out: &mut [u8], colour: Vec4, points: usize, vertices: &[TubeVertex]) -> usize {
     let holds = out.len().saturating_sub(FRAME_HEAD) / (SIDES * VERTEX_BYTES);
     let points = points.min(holds).min(vertices.len() / SIDES);
@@ -289,6 +345,8 @@ fn write_frame(out: &mut [u8], colour: Vec4, points: usize, vertices: &[TubeVert
     FRAME_HEAD + SIDES * points * VERTEX_BYTES
 }
 
+/// The tube every ribbon draws: each vertex's number (0…3071) and the segments of [`TRAIL_POINTS`] points in the
+/// console's index layout (`smooth::trail_indices`, 18 396 indices).
 fn tube_mesh() -> Mesh {
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(ATTRIBUTE_RIBBON_VERTEX, (0..TRAIL_VERTICES as u32).collect::<Vec<u32>>());
@@ -296,6 +354,9 @@ fn tube_mesh() -> Mesh {
     mesh
 }
 
+/// The level's ribbons with its racers (`RibbonTrail::Init` 0x8294CCC0 makes each racer's render object with its pool
+/// entity): the effect's states and fade read, one render object per pool entity, hidden until its record shows, and
+/// the pipeline drawn once at the start (`render::warm_up`; the frame buffer holds no point yet, so nothing shows).
 // PORT(choice): every ribbon draws one static mesh (the vertices' numbers 0…3071 and the 511 segments' 18 396 indices
 // of a trail's 512 points) with its frame in one storage buffer of four fixed frames (147 488 bytes each:
 // ribbonColour, the point count, 3072 vertices of 0x30 bytes), which the render world overwrites in place with one
@@ -312,6 +373,7 @@ fn spawn(
     (post, root): (Option<Res<crate::post::PostSettings>>, Option<Res<crate::lighting::BigRoot>>),
     mut followed: ResMut<FollowedHooks<RibbonMaterial>>,
 ) {
+    // the frame cost's comparison (`SSX_RIBBONS=off`): neither stepped nor drawn
     if crate::post::env_is("SSX_RIBBONS", "off") {
         info!("ribbons: off (SSX_RIBBONS)");
         return;
@@ -329,6 +391,7 @@ fn spawn(
     frames.buffer_usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
     frames.label = "ribbon frames".into();
     let frames = buffers.add(frames);
+    // a package's `[shaders] ribbon` (`content.md` §15.14), followed as the content changes
     let hook = root.map(|r| HookSource::ribbon(ssx_assets::content::GameContent::of(&r.0)));
     let hook_wanted = hook.as_ref().and_then(|h| h.found.wanted.clone());
     let mut drawn = Vec::with_capacity(RACER_POOL);
@@ -376,11 +439,15 @@ fn spawn(
     commands.insert_resource(RibbonFrames { buffer: frames.id(), bytes, end: 0 });
 }
 
+/// Per racer its tube for this frame (`RibbonRenderObj`'s draw slot 0x82FC8CE8: nothing while the record's visible
+/// byte is 0; the geometry 0x82FC8810, nothing for fewer than two points) through its trail's points, seen from the
+/// drawn game camera (`gCameraPos` of the view), with the record's `ribbonColour`: its frame for the render world
+/// ([`RibbonFrames`]) and its entity shown, or hidden.
 fn build(
     ribbons: Option<ResMut<Ribbons>>,
     draws: Option<Res<RibbonDraws>>,
     frames: Option<ResMut<RibbonFrames>>,
-    cameras: Query<(&Camera, &GlobalTransform), ssx_bevy_core::GameCamera3d>,
+    cameras: Query<(&Camera, &GlobalTransform), ssx_bevy_core::model_view::GameCamera3d>,
     mut shown: Query<&mut Visibility>,
 ) {
     let (Some(mut ribbons), Some(draws), Some(mut frames)) = (ribbons, draws, frames) else { return };
@@ -399,6 +466,7 @@ fn build(
     }
 }
 
+/// The main world's frames up to their end into the render world's [`RibbonFrames`] (its allocation kept).
 fn extract_frames(mut out: ResMut<RibbonFrames>, frames: Extract<Option<Res<RibbonFrames>>>) {
     let out = &mut *out;
     out.bytes.clear();
@@ -409,6 +477,7 @@ fn extract_frames(mut out: ResMut<RibbonFrames>, frames: Extract<Option<Res<Ribb
     out.end = frames.end;
 }
 
+/// The drawn racers' frames into the buffer, in place, with one write (it lands before this frame's draws).
 fn write_frames(frames: Res<RibbonFrames>, buffers: Res<RenderAssets<GpuShaderBuffer>>, queue: Res<RenderQueue>) {
     if frames.end > 0
         && let Some(gpu) = buffers.get(frames.buffer)
@@ -417,10 +486,13 @@ fn write_frames(frames: Res<RibbonFrames>, buffers: Res<RenderAssets<GpuShaderBu
     }
 }
 
+/// The shaders of this module, registered as the game embeds them: at its build (below), and through the shell's
+/// `hooks::shaders::embed` for the shader hooks' check (`ssx-shader-check`), which composes them without a game.
 pub fn embed_shaders(app: &mut App) {
     crate::embed_asset(app, "ssx_bevy/render/ribbon/ribbon.wesl", include_bytes!("ribbon/ribbon.wesl"));
 }
 
+/// Registers the ribbons' spawn (at `LevelStartup`, with the level's racers), their frame and its write.
 pub fn register(app: &mut App) {
     embed_shaders(app);
     app.add_plugins(MaterialPlugin::<RibbonMaterial>::default())
@@ -430,9 +502,10 @@ pub fn register(app: &mut App) {
             (follow_content::<RibbonMaterial>, runtime::follow_hooks::<RibbonMaterial>).chain(),
         )
         .add_systems(
-            ssx_bevy_core::LevelStartup,
-            spawn.run_if(bevy::prelude::resource_exists::<ssx_bevy_core::RideBotsPending>),
+            ssx_bevy_core::level_scope::LevelStartup,
+            spawn.run_if(bevy::prelude::resource_exists::<ssx_bevy_core::ride_shared::RideBotsPending>),
         )
+        // the camera as drawn, before the visibility is decided
         .add_systems(
             PostUpdate,
             build.after(bevy::transform::TransformSystems::Propagate).before(VisibilitySystems::VisibilityPropagate),
@@ -443,9 +516,9 @@ pub fn register(app: &mut App) {
             .add_systems(ExtractSchedule, extract_frames)
             .add_systems(Render, write_frames.in_set(RenderSystems::PrepareResources));
     }
-    ssx_bevy_core::scoped::<Ribbons>(app);
-    ssx_bevy_core::scoped::<RibbonDraws>(app);
-    ssx_bevy_core::scoped::<RibbonFrames>(app);
+    ssx_bevy_core::level_scope::scoped::<Ribbons>(app);
+    ssx_bevy_core::level_scope::scoped::<RibbonDraws>(app);
+    ssx_bevy_core::level_scope::scoped::<RibbonFrames>(app);
 }
 
 #[cfg(test)]
@@ -458,6 +531,7 @@ mod tests {
         std::array::from_fn(|i| f32::from_le_bytes(bytes[at + 4 * i..at + 4 * i + 4].try_into().expect("4 bytes")))
     }
 
+    /// The trail's tube through `n` points 10 m apart along z, 0.1 s apart, seen from 500 m above.
     fn tube(n: usize) -> Vec<TubeVertex> {
         let points: Vec<TrailPoint> = (0..n)
             .map(|i| TrailPoint { position: Vec3::new(0.0, 0.0, 10.0 * i as f32), time: 0.1 * i as f32 })
@@ -485,6 +559,7 @@ mod tests {
 
     #[test]
     fn a_frame_fits_its_place() {
+        // a tube of more points than a frame holds (a caller's slip) is cut at the frame's end
         let vertices = tube(TRAIL_POINTS + 5);
         let mut out = vec![0; FRAME_BYTES];
         assert_eq!(write_frame(&mut out, Vec4::ONE, TRAIL_POINTS + 5, &vertices), FRAME_BYTES);

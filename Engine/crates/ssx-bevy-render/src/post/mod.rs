@@ -1,12 +1,22 @@
+//! The game's HDR post chain after Bevy's main pass on the HDR target: × globalLightingMult, the quarter-res
+//! luminance and adaptation, the Hable curve, bloom, the colour cube, FXAA and the survival overlays
+//! (`Docs/research/post-fog-sky.md` §1, §3, §4, §8, §11; the steps: §"Moved from the code"). The player's
+//! anti-aliasing ([`PostLevels::anti_aliasing`]) draws SMAA in the FXAA's place, or neither (`smaa`);
+//! Post-Processing off (`SSX_GAME_POST=off`, [`PostLevels::post`]) draws the chain without its bloom and
+//! anti-aliasing; the asset viewer alone may draw it without its colour cubes ([`ColourCubes::ViewerIdentity`],
+//! `SSX_POST_LUT=identity`).
+
 pub mod adapt;
 pub mod cube;
 pub mod fsr;
 pub mod layers;
 pub mod overlay;
 mod render;
-pub use render::{ParticleDraw, set_particle_draw};
 mod smaa;
 pub mod topogrid;
+
+// the world's particles draw in the post chain's pass (`ssx_bevy_world::particles`)
+pub use render::{ParticleDraw, set_particle_draw};
 
 use std::f32::consts::PI;
 
@@ -20,8 +30,8 @@ use bevy::render::RenderApp;
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::extract_resource::ExtractResource;
 use bevy::render::render_resource::{Extent3d, ShaderType, TextureDimension, TextureFormat};
-use ssx_assets::port_options::AntiAliasing;
 use ssx_assets::postfx;
+use ssx_config::port_options::AntiAliasing;
 use ssx_content::shader::HookFamily;
 
 use crate::hooks::runtime::{self, HookRequest};
@@ -29,40 +39,61 @@ use crate::lighting::GameLighting;
 
 pub struct PostPlugin;
 
+/// Marks the camera the chain runs on (it is given `Hdr` and no Bevy tonemapping).
 #[derive(Component, Clone, Copy, Debug, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub struct GamePostCamera;
 
+/// What the post chain and the sky do, for the HUD.
 #[derive(Resource, Clone, Debug)]
-#[allow(dead_code)]
+#[allow(dead_code)] // read by the HUD once wired
 pub struct PostStatus(pub String);
 
+/// The post family's hook module: the composite's (its `composite_pass` and `composite_codes_pass`; no defs).
 pub const HOOK_ENTRY: &str = "render/post/post_final.wesl";
 
+/// Shader constants of the chain (`post_common.wesl`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct PostUniform {
+    /// Hable `(A, B, B·C, D·E)` (`HDRUpdater_Update` 0x82FE45E0 constants).
     pub hable_a: Vec4,
+    /// `(D·F, E/F, 1/H(W), 0)`.
     pub hable_b: Vec4,
+    /// `(globalLightingMult, dynamicExposureKeyValue, dynamicExposureAdaptionRate, dt)`.
     pub exposure: Vec4,
+    /// `(bloom_threshold stops, bloom_weight, bloom active 0/1, adaptation: [`adapt::AdaptMode`])`.
     pub bloom: Vec4,
+    /// Bloom blur: tap weights `(w0+w1, w2+w3, w4, 0)` and offsets in texels.
     pub blur_h_samples: Vec4,
     pub blur_h_offsets: Vec4,
     pub blur_v_samples: Vec4,
     pub blur_v_offsets: Vec4,
+    /// `(full width, full height, quarter width, quarter height)`; filled per view.
     pub sizes: UVec4,
+    /// The shader clock (Bevy's wrapped seconds), -, -, -: a package's post hook's `time` (`content.md` §15.6).
     pub clock: Vec4,
 }
 
+/// Everything the render world needs, extracted every frame it changes.
 #[derive(Resource, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct PostSettings {
     pub uniform: PostUniform,
+    /// The shader hook the drop's preset names (a package's preset or patch in its place, `content.md` §15.6): its
+    /// hash and the name it is kept under; the composite draws through it once composed.
     pub hook: Option<(u64, String)>,
+    /// The preset's 32³ colour cube (Rgba8Unorm, R along x, G along y, B along z).
     pub lut: Handle<Image>,
+    /// Meshes are spawned (the adaptation starts then).
     pub scene_ready: bool,
+    /// A `--screenshot` capture: the adaptation starts converged and holds the current luminance while the clock
+    /// stands (reproducible captures).
     pub converge: bool,
 }
 
+/// The player's post levels (`settings.json`'s `bloom`, `anti_aliasing` and `game_post`, the game's `--no-bloom` /
+/// `--anti-aliasing` and the launcher's `SSX_GAME_POST=off`): the game's chain, bloom and FXAA, by default
+/// (`Docs/architecture/performance.md` §31.4, §59; `game-shell.md` "The Effects switches").
 // PORT(choice): the bloom and the FXAA can be switched off for slower machines, each for a measured saving (1920 ×
 // 1080 on the development laptop's Arc iGPU: bloom off 0.18 ms less GPU and 0.39 ms a frame, FXAA off 0.24–0.27 ms
 // less GPU); off, the bloom is the chain's own no-bloom path (a lighting preset's `bloom.z` = 0: no threshold or blur
@@ -82,7 +113,10 @@ pub struct PostSettings {
 #[extract_app(RenderApp)]
 pub struct PostLevels {
     pub bloom: bool,
+    /// The scene's anti-aliasing the player asks for (the game's FXAA, SMAA in its place, or none).
     pub anti_aliasing: AntiAliasing,
+    /// The player's Post-Processing; off, the bloom and the anti-aliasing are off whatever `bloom` and
+    /// `anti_aliasing` say.
     pub post: bool,
 }
 
@@ -93,14 +127,19 @@ impl Default for PostLevels {
 }
 
 impl PostLevels {
+    /// The levels the player's settings ask for: `--no-bloom`, `--anti-aliasing` and the launcher's
+    /// `SSX_GAME_POST=off`.
     pub fn of(bloom: bool, anti_aliasing: AntiAliasing) -> PostLevels {
         PostLevels { bloom, anti_aliasing, post: !env_is("SSX_GAME_POST", "off") }
     }
 
+    /// The bloom is drawn.
     pub fn bloom_drawn(self) -> bool {
         self.bloom && self.post
     }
 
+    /// The anti-aliasing asked for under the Post-Processing switch (off: none). The chain draws it once its passes
+    /// are ready, the one it drew before until then (`smaa::AntiAliasingDrawn`).
     pub fn anti_aliasing_asked(self) -> AntiAliasing {
         match self.post {
             true => self.anti_aliasing,
@@ -109,6 +148,8 @@ impl PostLevels {
     }
 }
 
+/// The shaders of this module, registered as the game embeds them: at its build (below), and through the shell's
+/// `hooks::shaders::embed` for the shader hooks' check (`ssx-shader-check`), which composes them without a game.
 pub fn embed_shaders(app: &mut App) {
     // PORT(choice): `post_common.wesl`, the WESL module the chain's shaders and the particles' (`particles.wesl`,
     // `particles_pass.wesl`) import, is loaded here at the plugin's build and kept for the app's life
@@ -128,7 +169,9 @@ pub fn embed_shaders(app: &mut App) {
 impl Plugin for PostPlugin {
     fn build(&self, app: &mut App) {
         embed_shaders(app);
+        // the chain runs on the cameras a level's settings give it; without them Bevy's tonemapping draws
         app.init_resource::<PostLevels>().add_systems(Update, (tick.run_if(resource_exists::<PostSettings>), msaa_off));
+        // a lighting cross-fade's frame: the curve, the exposure and the bloom's levels
         use crate::lighting::fade::{LightingFadeSet, faded};
         app.add_systems(Update, follow_lighting.after(LightingFadeSet).run_if(faded));
         layers::build(app);
@@ -136,10 +179,10 @@ impl Plugin for PostPlugin {
         topogrid::build(app);
         render::build(app);
         fsr::build(app);
-        ssx_bevy_core::scoped::<PostSettings>(app);
-        ssx_bevy_core::scoped::<cube::FrameCube>(app);
-        ssx_bevy_core::scoped::<overlay::ScreenEffects>(app);
-        app.add_systems(ssx_bevy_core::LevelStartup, |status: Option<Res<PostStatus>>| {
+        ssx_bevy_core::level_scope::scoped::<PostSettings>(app);
+        ssx_bevy_core::level_scope::scoped::<cube::FrameCube>(app);
+        ssx_bevy_core::level_scope::scoped::<overlay::ScreenEffects>(app);
+        app.add_systems(ssx_bevy_core::level_scope::LevelStartup, |status: Option<Res<PostStatus>>| {
             if let Some(s) = status {
                 info!("{}", s.0);
             }
@@ -147,19 +190,23 @@ impl Plugin for PostPlugin {
     }
 }
 
+/// A level starts or ends: the screen effects' maps back to the stand-ins.
 pub fn reset_level(world: &mut World) {
     overlay::reset(world);
     topogrid::reset(world);
 }
 
+/// Whether environment variable `key` is set to `value` (debug switches).
 pub fn env_is(key: &str, value: &str) -> bool {
     std::env::var(key).is_ok_and(|v| v.eq_ignore_ascii_case(value))
 }
 
+/// Hable / Uncharted-2 curve as the shader evaluates it.
 pub fn hable(x: f32, [a, b, c, d, e, f]: [f32; 6]) -> f32 {
     ((x * (a * x + c * b) + d * e) / (x * (a * x + b) + d * f)) - e / f
 }
 
+/// `PostFX_GaussianWeights9` (0x8347AD88) and `PostFX_Bloom_SetBlurSamplesOffsets` (0x83479B50): weights and offsets.
 fn gaussian_taps(sigma: f32) -> (Vec4, Vec4) {
     let mut w = [0.0f32; 9];
     for (i, v) in w.iter_mut().enumerate() {
@@ -179,21 +226,30 @@ fn lut_image(cube: &postfx::ColourCube) -> Image {
     Image::new(size, TextureDimension::D3, cube.rgba8(), TextureFormat::Rgba8Unorm, RenderAssetUsages::RENDER_WORLD)
 }
 
+/// The colour cubes a level's post chain applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColourCubes {
+    /// The drop's preset's cube and the frames' stacks: the game's levels, always.
     Game,
+    /// An identity cube and no stacks: the asset viewer's debug view (`SSX_POST_LUT=identity`, read by the viewer
+    /// alone: `render::debug_views::colour_cubes`).
     ViewerIdentity,
 }
 
+/// The drop's post-FX constants and colour cube, loaded off the app, and the HUD status.
 pub struct PostLoad {
     uniform: PostUniform,
     lut: Image,
+    /// The stacks for the frames' cubes (`cube`; none in the viewer's [`ColourCubes::ViewerIdentity`] or when they
+    /// failed to load).
     frame_cube: Option<cube::FrameCube>,
     converge: bool,
     hook: Option<(u64, String)>,
     pub status: String,
 }
 
+/// Loads the drop's post-FX preset and builds the constants (any thread); `converge`: a `--screenshot` capture;
+/// `cubes`: the game's, or the viewer's identity.
 pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool, cubes: ColourCubes) -> Result<PostLoad> {
     let name = lighting.postfx.clone().context("the drop names no post-FX preset")?;
     let (preset, build) = postfx::load_presets(root, &[name.as_str()])?.pop().context("preset not built")?;
@@ -225,6 +281,7 @@ pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool, cub
         }
     };
 
+    // the drop's preset's shader hook (a package's preset or patch in its place): the composite draws through it
     let (hook, hook_status) = match ssx_assets::content::GameContent::of(root).postfx_hook(&name) {
         None => (None, String::new()),
         Some(h) => match h.text {
@@ -260,6 +317,7 @@ pub fn load(lighting: &GameLighting, root: &std::path::Path, converge: bool, cub
     Ok(PostLoad { uniform, lut, frame_cube, converge, hook, status })
 }
 
+/// The preset's tone curve `A…F` and `W` (`HdrLighting_UpdateFromAttrib` 0x82FE4BF8).
 fn curve(l: &GameLighting) -> ([f32; 6], f32) {
     let curve = [
         l.f("toneMappingShoulderStrength"),
@@ -272,6 +330,7 @@ fn curve(l: &GameLighting) -> ([f32; 6], f32) {
     (curve, l.f("toneMappingLinearWhite"))
 }
 
+/// The constants the lighting preset gives the chain (0x82FE45E0), at the load and on a cross-fade's frames.
 fn lighting_constants(l: &GameLighting, u: &mut PostUniform) {
     let (curve, white) = curve(l);
     let [a, b, c, d, e, f] = curve;
@@ -293,6 +352,7 @@ fn follow_lighting(lighting: Res<GameLighting>, settings: Option<ResMut<PostSett
     }
 }
 
+/// Hands the loaded chain to the world: the cube's image and [`PostSettings`].
 pub fn insert(world: &mut World, load: PostLoad) -> Result<()> {
     let lut = world.get_resource_mut::<Assets<Image>>().context("no image assets")?.add(load.lut);
     world.insert_resource(PostSettings {
@@ -314,6 +374,7 @@ fn tick(time: Res<Time>, meshes: Query<(), With<Mesh3d>>, mut settings: ResMut<P
     settings.scene_ready = !meshes.is_empty();
 }
 
+/// The game draws its scene without MSAA; its anti-aliasing is the FXAA post pass.
 fn msaa_off(mut cameras: Query<&mut Msaa, Added<GamePostCamera>>) {
     for mut msaa in &mut cameras {
         *msaa = Msaa::Off;

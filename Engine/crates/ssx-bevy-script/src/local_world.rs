@@ -4,11 +4,11 @@ use ssx_script::host::server::world::{Placement, PropChange, WireScene, WorldKin
 
 use super::local::{LOCAL_INSTANCE, LocalScripts};
 use super::worker::LOCAL_CLIENT;
-use ssx_bevy::ride::Ride;
-use ssx_bevy::shell::game_mode::GameUiRes;
-use ssx_bevy::shell::relaunch::MapRelaunch;
-use ssx_bevy::world_props::{PropObjects, PropsFeed, PropsTarget};
-use ssx_bevy::world_scene::SceneTarget;
+use ssx_bevy_shell::shell::relaunch::MapRelaunch;
+use ssx_bevy_shell::world_props::{PropObjects, PropsFeed, PropsTarget};
+use ssx_bevy_shell::world_scene::SceneTarget;
+use ssx_bevy_ui::GameUiRes;
+use ssx_bevy_world::ride::Ride;
 
 pub(super) struct Shell<'a> {
     pub ui: &'a mut GameUiRes,
@@ -191,7 +191,7 @@ fn order(
                     local.round.round
                 ));
             }
-            let key = ssx_bevy::shell::relaunch::rider_key(ui, &character.to_string())?;
+            let key = ssx_bevy_shell::shell::relaunch::rider_key(ui, &character.to_string())?;
             let fe = ui.fe.as_mut().ok_or("the game has no front end")?;
             fe.session_rider = Some(key);
             local.rider_set = true;

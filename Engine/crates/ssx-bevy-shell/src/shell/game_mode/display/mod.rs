@@ -21,7 +21,7 @@ use bevy::window::{
     CursorGrabMode, CursorOptions, Monitor, PresentMode, PrimaryMonitor, PrimaryWindow, WindowFocused, WindowPosition,
     WindowResized, WindowResolution,
 };
-use ssx_assets::display::{Backend, DisplaySettings, VideoMode, WindowMode};
+use ssx_config::display::{Backend, DisplaySettings, VideoMode, WindowMode};
 use ssx_ui::game::display_class::DisplayClass;
 use ssx_ui::game::fe::ava::port_settings::WindowChoice;
 use winit::raw_window_handle::HasDisplayHandle;
@@ -31,7 +31,7 @@ pub use list::list_displays;
 use resolve::{Resolved, Screen, resolve, shown};
 use surface::{SURFACE_WAIT, Step, SurfaceSteps};
 
-use crate::render::surface_guard::{SurfaceRecovery, SurfaceReport};
+use ssx_bevy_render::surface_guard::{SurfaceRecovery, SurfaceReport};
 
 /// The display options (`Docs/architecture/game-shell.md` §5, §12); each overrides the launcher's `settings.json`.
 #[derive(clap::Args, Clone, Debug, Default)]
@@ -71,9 +71,9 @@ fn fullscreen_arg(s: &str) -> Result<WindowMode, String> {
 }
 
 fn monitor_arg(s: &str) -> Result<String, String> {
-    let ok = ssx_assets::display::monitor_name_valid(s);
+    let ok = ssx_config::display::monitor_name_valid(s);
     ok.then(|| s.to_string())
-        .ok_or_else(|| format!("1 to {} bytes, no control characters", ssx_assets::display::MAX_NAME))
+        .ok_or_else(|| format!("1 to {} bytes, no control characters", ssx_config::display::MAX_NAME))
 }
 
 fn video_arg(s: &str) -> Result<VideoMode, String> {
@@ -81,24 +81,24 @@ fn video_arg(s: &str) -> Result<VideoMode, String> {
 }
 
 fn size_arg(s: &str) -> Result<(u32, u32), String> {
-    let size = ssx_assets::display::parse_size(s).filter(|&s| ssx_assets::display::window_size_valid(s));
+    let size = ssx_config::display::parse_size(s).filter(|&s| ssx_config::display::window_size_valid(s));
     size.ok_or_else(|| {
         let (w, h, max) =
-            (ssx_assets::display::MIN_WINDOW.0, ssx_assets::display::MIN_WINDOW.1, ssx_assets::display::MAX_SIDE);
+            (ssx_config::display::MIN_WINDOW.0, ssx_config::display::MIN_WINDOW.1, ssx_config::display::MAX_SIDE);
         format!("WxH from {w}x{h} to {max}x{max}")
     })
 }
 
 fn render_height_arg(s: &str) -> Result<u32, String> {
-    let lines = || format!("{} to {} lines", ssx_assets::display::MIN_RENDER_HEIGHT, ssx_assets::display::MAX_SIDE);
+    let lines = || format!("{} to {} lines", ssx_config::display::MIN_RENDER_HEIGHT, ssx_config::display::MAX_SIDE);
     let h: u32 = s.parse().map_err(|_| lines())?;
-    ssx_assets::display::render_height_valid(h).then_some(h).ok_or_else(lines)
+    ssx_config::display::render_height_valid(h).then_some(h).ok_or_else(lines)
 }
 
 pub fn print_displays() -> AppExit {
     use std::io::Write as _;
     let written = list_displays().and_then(|list| {
-        let line = ssx_core::text::Text::with_max(list.to_json(), ssx_assets::display::MAX_LIST_BYTES);
+        let line = ssx_core::text::Text::with_max(list.to_json(), ssx_config::display::MAX_LIST_BYTES);
         let mut out = std::io::stdout().lock();
         let written = writeln!(out, "{line}").and_then(|()| out.flush());
         anyhow::Context::context(written, "writing the list to stdout")
@@ -128,7 +128,7 @@ impl WindowSpec {
     pub fn new(window: Option<&str>, cli: &DisplayCli, vsync: bool, file: Option<&Path>) -> Result<WindowSpec> {
         let (mut display, notes, file) = match (window, file) {
             (None, Some(f)) => {
-                let (d, notes) = ssx_assets::display::read_member(f);
+                let (d, notes) = ssx_config::display::read_member(f);
                 (d, notes, Some(f.to_path_buf()))
             }
             _ => (DisplaySettings::default(), Vec::new(), None),
@@ -156,7 +156,7 @@ impl WindowSpec {
         }
         let ((width, height), physical) = match window {
             Some(s) => {
-                let size = ssx_assets::display::parse_size(s);
+                let size = ssx_config::display::parse_size(s);
                 (size.ok_or_else(|| anyhow::anyhow!("--window {s}: WxH, each side 1 … 8192"))?, true)
             }
             None => (display.window.unwrap_or((crate::WINDOW_SIZE.x, crate::WINDOW_SIZE.y)), false),
@@ -212,10 +212,6 @@ fn present_mode(vsync: bool) -> PresentMode {
 fn frame_latency() -> Option<std::num::NonZeroU32> {
     let n: u32 = std::env::var("SSX_FRAME_LATENCY").ok()?.trim().parse().ok()?;
     std::num::NonZeroU32::new(n).filter(|n| n.get() <= 3)
-}
-
-pub fn alt_held(keys: &ButtonInput<KeyCode>) -> bool {
-    ssx_bevy_core::alt_held(keys)
 }
 
 const MONITOR_WAIT: u32 = 30;
@@ -278,7 +274,7 @@ pub fn register(
     spec: &WindowSpec,
     keep: bool,
     follow_focus: bool,
-    scale: ssx_assets::port_options::ResolutionScale,
+    scale: ssx_config::port_options::ResolutionScale,
 ) {
     let mut notes = spec.notes.clone();
     if !keep && spec.file.is_some() {
@@ -436,7 +432,7 @@ pub(super) fn display_class_frame(
     pending: &mut Option<(DisplayClass, f64)>,
     started: bool,
     ui: &mut ssx_ui::game::GameUi,
-    scene: &mut crate::ui::UiSceneState,
+    scene: &mut ssx_bevy_ui::UiSceneState,
     window: &Window,
     now: f64,
 ) {
@@ -585,7 +581,7 @@ fn size_frame(state: &mut DisplayState, entity: Entity, window: &Window, now: f6
     }
     let size = window.size().round();
     let size = (size.x as u32, size.y as u32);
-    if ssx_assets::display::window_size_valid(size) && state.settings.window != Some(size) {
+    if ssx_config::display::window_size_valid(size) && state.settings.window != Some(size) {
         state.settings.window = Some(size);
     }
 }

@@ -9,14 +9,14 @@ pub mod selection;
 
 use dlc::MAX_BANK_BYTES;
 pub use dlc::{BankFiles, DlcMusic, music_sets};
-pub use package::{FIRST_PACKAGE_SONG, PackageSongs, SongAudio, SongSwitches};
+pub use package::{PackageSongs, SongAudio, SongSwitches};
 pub use posts::{RACE_EVENT_PERIOD_MS, RemixClock, remix};
 pub use selection::{RaceEvent, Session, session};
 
 use posts::{RacePosts, ms_frames};
 
 use anyhow::{Context, Result, bail};
-pub use ssx_assets::song_info::{Song, parse_song_info};
+use ssx_assets::song_info::{Song, parse_song_info};
 use ssx_formats::eaac::Sps;
 use ssx_formats::ealayer3_decode::SectionDecoder;
 use ssx_formats::reader::Reader;
@@ -314,7 +314,7 @@ pub struct DiscSongFrames {
     tmp: Vec<f32>,
 }
 
-impl crate::content::audio::stream::FrameSource for DiscSongFrames {
+impl crate::content::stream::FrameSource for DiscSongFrames {
     fn rate(&self) -> u32 {
         self.rate
     }
@@ -478,7 +478,7 @@ struct SongStream {
 
 enum SongSource {
     Disc(Box<DiscSong>),
-    Package { stream: Box<crate::content::audio::stream::MusicStream>, _hold: Lease },
+    Package { stream: Box<crate::content::stream::MusicStream>, _hold: Lease },
     Refused,
 }
 
@@ -621,7 +621,7 @@ impl LicensedMusic {
         self.cur.as_ref().map(|s| s.id)
     }
 
-    pub fn replace_packages(&mut self, plan: &crate::content::audio::MusicPlan, race: Option<RaceType>) {
+    pub fn replace_packages(&mut self, plan: &crate::content::MusicPlan, race: Option<RaceType>) {
         let playing_package = self.cur.as_ref().is_some_and(|s| matches!(s.source, SongSource::Package { .. }));
         self.mb.clear_packages();
         self.mb.add_packages(plan);
@@ -703,7 +703,7 @@ impl LicensedMusic {
         if let Some(a) = self.mb.package_audio(id).cloned() {
             ssx_core::eprintln!("musicbox: {label}: {} from {}", a.file.rel, a.label);
             self.started(id, label);
-            let stream = crate::content::audio::stream::MusicStream::open(a.file, a.looping);
+            let stream = crate::content::stream::MusicStream::open(a.file, a.looping);
             // PORT(choice): a package's song (read by the port's worker, not through a pool slot) holds the MusicBox
             // player's `Music` slot for its length, as the disc's song it plays in place of does, so the Tricky voices
             // and Pathfinder find the pool as with the disc's songs; the console's songs are all the disc's.

@@ -6,9 +6,7 @@ use bevy::render::MainWorld;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 
-use crate::ui;
-
-pub fn ui_cover(frame: &ui::UiFrame) -> Option<usize> {
+pub fn ui_cover(frame: &ssx_bevy_ui::UiFrame) -> Option<usize> {
     let vp = frame.viewport.as_vec2();
     if vp.x <= 0.0 || vp.y <= 0.0 {
         return None;
@@ -17,27 +15,27 @@ pub fn ui_cover(frame: &ui::UiFrame) -> Option<usize> {
     let mut in_mask = false;
     for (i, op) in frame.ops.iter().enumerate() {
         let (draw, first_index, index_count, base_vertex) = match *op {
-            ui::UiOp::MaskBegin | ui::UiOp::MaskPopBegin => {
+            ssx_bevy_ui::UiOp::MaskBegin | ssx_bevy_ui::UiOp::MaskPopBegin => {
                 in_mask = true;
                 continue;
             }
-            ui::UiOp::MaskEnd => {
+            ssx_bevy_ui::UiOp::MaskEnd => {
                 (in_mask, masks) = (false, masks + 1);
                 continue;
             }
-            ui::UiOp::MaskPopEnd => {
+            ssx_bevy_ui::UiOp::MaskPopEnd => {
                 (in_mask, masks) = (false, masks - 1);
                 continue;
             }
-            ui::UiOp::Draw {
+            ssx_bevy_ui::UiOp::Draw {
                 draw,
                 first_index,
                 index_count,
                 base_vertex,
-                texture: ui::UiTexture::None,
-                blend: ui::UiBlend::Normal,
+                texture: ssx_bevy_ui::UiTexture::None,
+                blend: ssx_bevy_ui::UiBlend::Normal,
             } => (draw, first_index, index_count, base_vertex),
-            ui::UiOp::Draw { .. } => continue,
+            ssx_bevy_ui::UiOp::Draw { .. } => continue,
         };
         let Some(d) = frame.draws.get(draw as usize) else { continue };
         let alpha = (d[27] * d[11] + d[15]).clamp(0.0, 1.0);
@@ -168,27 +166,33 @@ mod tests {
 
     use super::*;
 
-    fn frame(rect: [f32; 4], a: f32, masked: bool) -> ui::UiFrame {
-        let mut d = [0.0f32; ui::DRAW_FLOATS];
+    fn frame(rect: [f32; 4], a: f32, masked: bool) -> ssx_bevy_ui::UiFrame {
+        let mut d = [0.0f32; ssx_bevy_ui::DRAW_FLOATS];
         d[0] = 1.0;
         d[3] = 1.0;
         d[8..12].copy_from_slice(&[1.0; 4]);
         d[27] = a;
         let [x0, y0, x1, y1] = rect;
-        let draw = ui::UiOp::Draw {
+        let draw = ssx_bevy_ui::UiOp::Draw {
             draw: 0,
             first_index: 0,
             index_count: 6,
             base_vertex: 0,
-            texture: ui::UiTexture::None,
-            blend: ui::UiBlend::Normal,
+            texture: ssx_bevy_ui::UiTexture::None,
+            blend: ssx_bevy_ui::UiBlend::Normal,
         };
         let ops = if masked {
-            vec![ui::UiOp::MaskBegin, ui::UiOp::MaskEnd, draw, ui::UiOp::MaskPopBegin, ui::UiOp::MaskPopEnd]
+            vec![
+                ssx_bevy_ui::UiOp::MaskBegin,
+                ssx_bevy_ui::UiOp::MaskEnd,
+                draw,
+                ssx_bevy_ui::UiOp::MaskPopBegin,
+                ssx_bevy_ui::UiOp::MaskPopEnd,
+            ]
         } else {
             vec![draw]
         };
-        ui::UiFrame {
+        ssx_bevy_ui::UiFrame {
             viewport: UVec2::new(1280, 720),
             vertices: Arc::new(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]),
             indices: Arc::new(vec![0, 1, 2, 0, 2, 3]),

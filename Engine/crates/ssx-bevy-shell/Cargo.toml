@@ -1,6 +1,6 @@
 [package]
 name = "ssx-bevy-shell"
-description = "The game shell layer of ssx-bevy: game mode, levels, screenshots, reload bridge and viewer controls."
+description = "The game on Bevy, its shell: the front end, the levels, the game's HUD flow, screenshots, the content reload and the viewer's controls."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,20 +11,40 @@ publish.workspace = true
 doctest = false
 
 [features]
-test-support = ["ssx-bevy-world/test-support"]
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
-preview-server = ["dep:ssx-modtool"]
-net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire", "ssx-bevy-render/net", "ssx-bevy-world/net"]
-scripts = ["dep:ssx-script", "dep:toml", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay", "ssx-bevy-render/scripts", "ssx-bevy-audio/scripts", "ssx-bevy-world/scripts"]
+net = [
+    "dep:ssx-net",
+    "dep:ssx-net-proto",
+    "dep:ssx-net-join",
+    "dep:ssx-gameplay",
+    "ssx-ui/net",
+    "ssx-script?/wire",
+    "dep:ssx-ridernet-game",
+    "ssx-bevy-render/net",
+    "ssx-bevy-world/net",
+]
+scripts = [
+    "dep:ssx-script",
+    "dep:toml",
+    "dep:ssx-net-proto",
+    "ssx-script/wire",
+    "dep:ssx-gameplay",
+    "ssx-bevy-render/scripts",
+    "ssx-bevy-audio/scripts",
+    "ssx-bevy-world/scripts",
+]
+preview-server = ["dep:ssx-modtool", "ssx-bevy-world/preview-server"]
 
 [dependencies]
+ssx-bevy-core.workspace = true
+ssx-bevy-render.workspace = true
+ssx-bevy-ui.workspace = true
+ssx-bevy-audio.workspace = true
+ssx-bevy-world.workspace = true
 ssx-assets.workspace = true
 ssx-audio.workspace = true
-ssx-bevy-core = { path = "../ssx-bevy-core" }
-ssx-bevy-audio = { path = "../ssx-bevy-audio" }
-ssx-bevy-world = { path = "../ssx-bevy-world" }
-ssx-bevy-render = { path = "../ssx-bevy-render" }
-ssx-bevy-ui = { path = "../ssx-bevy-ui" }
+ssx-config = { workspace = true, features = ["content"] }
+ssx-modtool = { workspace = true, optional = true }
 ssx-content = { workspace = true, features = ["shader"] }
 ssx-core = { workspace = true, features = ["log"] }
 ssx-files = { workspace = true, features = ["formats"] }
@@ -61,22 +81,22 @@ winit.workspace = true
 cpal.workspace = true
 anyhow.workspace = true
 clap.workspace = true
-chrono.workspace = true
 ssx-physics.workspace = true
 ssx-ui.workspace = true
+ssx-gfx.workspace = true
+ssx-ridernet-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wgpu = { version = "30.0.1", default-features = false }
 naga.workspace = true
 wgpu-naga-bridge = "30.0.1"
 wesl.workspace = true
-half.workspace = true
 ssx-net = { workspace = true, optional = true }
 ssx-net-proto = { workspace = true, optional = true }
 ssx-net-join = { workspace = true, optional = true }
 ssx-gameplay = { workspace = true, optional = true }
+ssx-ridernet-game = { workspace = true, optional = true }
 ssx-script = { workspace = true, optional = true }
-ssx-modtool = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -92,9 +112,10 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [dev-dependencies]
-png.workspace = true
 ssx-core = { workspace = true, features = ["dev-master"] }
 ssx-formats = { workspace = true, features = ["test-fixtures"] }
+ssx-ridernet-proto = { workspace = true, features = ["testkit"] }
+ssx-bevy-render = { workspace = true, features = ["testkit"] }
 wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
 
 [lints]

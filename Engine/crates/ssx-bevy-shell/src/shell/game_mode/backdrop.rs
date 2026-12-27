@@ -6,7 +6,7 @@ use ssx_assets::content::GameContent;
 use ssx_assets::content::fmv::port::fe_background_id;
 use ssx_content::ContentId;
 
-use crate::ui::movie::{LoopingMovie, LoopingStart};
+use ssx_bevy_ui::movie::{LoopingMovie, LoopingStart};
 
 enum Decided {
     Empty,

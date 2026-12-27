@@ -1,12 +1,20 @@
+//! The game's file sources over the data folder (split from the player's `fs` when the player became `ssx-gfx`, pull
+//! request #184): the extracted archives mounted over one tree, as the game mounts them (`bootcache`, `fecache`,
+//! `memresident`, … all hold `data/common/fe/`), and the packages' movies, both with the data folder's content registry
+//! (`ssx_assets::content::GameContent`) as the player's [`UiContent`].
+
+use std::any::Any;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
+use ssx_assets::content::GameContent;
+use ssx_gfx::fs::{FE_ROOT, FileSource, LibraryFont, PackageFont, PackageOrigin, UiContent, contained, normalise};
+use ssx_gfx::image::ImageData;
 
-use crate::fs::{FE_ROOT, FileSource, PackageFont, PackageOrigin, UiContent, contained, normalise};
-use crate::image::ImageData;
-
-pub struct ContentHandle(pub Arc<ssx_assets::content::GameContent>);
+/// The data folder's content registry as the player asks for it.
+struct ContentHandle(Arc<GameContent>);
 
 impl UiContent for ContentHandle {
     fn generation(&self) -> u64 {
@@ -21,7 +29,7 @@ impl UiContent for ContentHandle {
         ssx_assets::data_roots::title_update()
     }
 
-    fn disc_movie_strings(&self, id: &ssx_content::ContentId) -> Option<Arc<std::collections::BTreeSet<String>>> {
+    fn disc_movie_strings(&self, id: &ssx_content::ContentId) -> Option<Arc<BTreeSet<String>>> {
         self.0.disc_movie_strings(id)
     }
 
@@ -29,26 +37,37 @@ impl UiContent for ContentHandle {
         self.0
             .package_fonts()
             .into_iter()
-            .map(|pf| PackageFont { id: pf.id, font: pf.font, replaces: pf.replaces.map(|r| (r.region, r.name)) })
+            .map(|f| PackageFont {
+                id: f.id,
+                font: f.font,
+                replaces: f.replaces.map(|l| LibraryFont { region: l.region, name: l.name }),
+            })
             .collect()
     }
-
-    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
-        self
-    }
 }
 
-pub fn content_of(fs: &dyn FileSource) -> Option<Arc<ssx_assets::content::GameContent>> {
+/// `content` as the player's [`UiContent`].
+fn handle(content: Arc<GameContent>) -> Arc<dyn UiContent> {
+    Arc::new(ContentHandle(content))
+}
+
+/// The content registry behind `fs` (the game's sources: [`Disc`], [`PackageMovies`]), when it reads a data folder.
+pub fn content_of(fs: &dyn FileSource) -> Option<Arc<GameContent>> {
     let content = fs.content()?;
-    content.as_any().downcast_ref::<ContentHandle>().map(|h| h.0.clone())
+    let any: &dyn Any = &*content;
+    any.downcast_ref::<ContentHandle>().map(|h| h.0.clone())
 }
 
+/// The packages' movies by their `ui` ids (`content.md` §18.2): a disc movie's path serves the strongest package's
+/// movie that parses within the movie caps (`GameContent::package_movie`), a package's added movie is served at
+/// `data/common/fe/mods/<ns>/<path>.gfx`, the port's built views' keys at `ava:ui/…`. Mounted over the port's files and
+/// the disc only when a package provides movies.
 pub struct PackageMovies {
-    content: std::sync::Arc<ssx_assets::content::GameContent>,
+    content: Arc<GameContent>,
 }
 
 impl PackageMovies {
-    pub fn new(content: std::sync::Arc<ssx_assets::content::GameContent>) -> Self {
+    pub fn new(content: Arc<GameContent>) -> Self {
         PackageMovies { content }
     }
 
@@ -60,6 +79,9 @@ impl PackageMovies {
         self.content.package_movie(&id)
     }
 
+    /// A flow file's id (`content.md` §18.14) is no movie: its popups', view models', data definitions' and nav's ids
+    /// never, a package's view's when the strongest package's file there is a layout (built by the port's view
+    /// builder, `game::port::flow`), so neither is passed over as a broken movie.
     fn is_flow_file(&self, id: &ssx_content::ContentId) -> bool {
         use ssx_content::ui::flow::{Flow, is_json};
         match Flow::of(id) {
@@ -93,7 +115,7 @@ impl FileSource for PackageMovies {
     }
 
     fn content(&self) -> Option<Arc<dyn UiContent>> {
-        Some(Arc::new(ContentHandle(self.content.clone())))
+        Some(handle(self.content.clone()))
     }
 
     fn package_origin(&self, path: &str) -> Option<PackageOrigin> {
@@ -114,6 +136,8 @@ impl FileSource for PackageMovies {
     }
 }
 
+/// `Game-Data/Extracted/big`: one directory per archive, searched in name order; images through the data folder's
+/// content registry (`ssx_assets::content::GameContent`: the disc's, or a mod's).
 pub struct Disc {
     archives: Vec<PathBuf>,
     root: PathBuf,
@@ -131,11 +155,18 @@ impl Disc {
         Ok(Disc { archives, root: root.to_path_buf() })
     }
 
+    /// The file for `rel` (backslashes and case normalised: the extracted names are lower case; `.` and `..` folded,
+    /// a path that climbs out of the archives or names a drive is no file: a movie's URL is hostile input). The mounted
+    /// packages come first in the game's mount order (`content.md` §3.1), their member layout then the decode root,
+    /// then the title update's copy, then the disc's archives (`ssx_assets::data_roots`, one chain for every path
+    /// loader).
     pub fn find(&self, rel: &str) -> Option<PathBuf> {
         let rel = contained(rel)?;
         ssx_assets::data_roots::find(&self.root, &rel)
     }
 
+    /// Every file below `dir` (archive-relative), de-duplicated across archives, the mounted packages and the title
+    /// update, sorted.
     pub fn list(&self, dir: &str, extension: &str) -> Vec<String> {
         let Some(dir) = contained(dir) else { return Vec::new() };
         let mut out = std::collections::BTreeSet::new();
@@ -165,6 +196,18 @@ impl Disc {
     }
 }
 
+fn walk(dir: &Path, f: &mut dyn FnMut(&Path)) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk(&p, f);
+        } else {
+            f(&p);
+        }
+    }
+}
+
 impl FileSource for Disc {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
         std::fs::read(self.find(path)?).ok()
@@ -175,8 +218,7 @@ impl FileSource for Disc {
     }
 
     fn content(&self) -> Option<Arc<dyn UiContent>> {
-        let content = ssx_assets::content::GameContent::of(&self.root);
-        Some(Arc::new(ContentHandle(content)))
+        Some(handle(GameContent::of(&self.root)))
     }
 
     fn is_content_image(&self, path: &str) -> bool {
@@ -188,17 +230,24 @@ impl FileSource for Disc {
         Disc::list(self, dir, extension)
     }
 
+    /// The image `path` names by its texture id (`data/common/fe/x.dds` → `ssx:texture/fe/x`): the game's file —
+    /// the `.xpr` beside a `.dds` of the same name wins, as the game's image creator opens it — or a mod's.
     fn image(&self, path: &str) -> Result<ImageData> {
         let full = normalise(path);
         if !(full.ends_with(".xpr") || full.ends_with(".dds")) {
             bail!("{path}: no reader for this image type");
         }
+        // a package's texture by its front-end path, else the disc's by its own
         let id = ssx_assets::content::textures::ui_image_id(&full)
             .or_else(|| ssx_assets::content::textures::common_texture_id(&full));
         let content = ssx_assets::content::GameContent::of(&self.root);
+        // a render recipe's texture is drawn: rendered for the next draw (`content.md` §33.4), whichever file this one is
         if let Some(id) = &id {
             content.recipe_wanted(id);
         }
+        // a DLC's or the title update's own file (the update's `headtohead_icon.dds`) is decoded as the game's image
+        // creator opens it, unless a package above the base content provides the image's id (its `[override]`, a
+        // run-time override): the registry's layers decide that, as for every other texture
         let overlay = || ssx_assets::data_roots::overlay_only(&full);
         if let Some(file) = overlay_file(id.as_ref().and_then(|id| content.winner_layer(id)), overlay) {
             let texture = ssx_assets::content::textures::decode_path(&file)
@@ -221,18 +270,9 @@ impl FileSource for Disc {
     }
 }
 
-fn walk(dir: &Path, f: &mut dyn FnMut(&Path)) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            walk(&p, f);
-        } else {
-            f(&p);
-        }
-    }
-}
-
+/// The DLC's or title update's file a front-end image is decoded from (`overlay`), unless the id's winner (`winner`, its
+/// layer) lies above the base content: a package's override wins over the base content's files whichever base source
+/// holds them (`Docs/architecture/content.md` §3.1, the layers; round modgap1's defect D1).
 fn overlay_file(winner: Option<ssx_content::Layer>, overlay: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     if winner.is_some_and(|layer| layer > ssx_content::Layer::Base) {
         return None;
@@ -244,6 +284,8 @@ fn overlay_file(winner: Option<ssx_content::Layer>, overlay: impl FnOnce() -> Op
 mod tests {
     use super::*;
 
+    /// A DLC's or the title update's file decodes a front-end image unless a package above the base content provides
+    /// its id (D1: a package's picture lost to a DLC's file of that path).
     #[test]
     fn a_package_above_the_base_wins_over_an_overlay_file() {
         use ssx_content::Layer;
@@ -256,20 +298,21 @@ mod tests {
         assert_eq!(overlay_file(Some(Layer::Base), || None), None);
     }
 
+    /// A 4 × 4 DXT1 `.dds` of one colour (RGB565 `colour`, every texel colour 0).
     fn dds_dxt1(colour: u16) -> Vec<u8> {
         let mut d = Vec::new();
         d.extend_from_slice(b"DDS ");
         let mut header = [0u32; 31];
-        header[0] = 124;
-        header[1] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000;
-        header[2] = 4;
-        header[3] = 4;
-        header[4] = 8;
-        header[6] = 1;
-        header[18] = 32;
-        header[19] = 0x4;
+        header[0] = 124; // size
+        header[1] = 0x1 | 0x2 | 0x4 | 0x1000 | 0x80000; // caps, height, width, pixel format, linear size
+        header[2] = 4; // height
+        header[3] = 4; // width
+        header[4] = 8; // linear size
+        header[6] = 1; // levels
+        header[18] = 32; // the pixel format's size
+        header[19] = 0x4; // a four-cc
         header[20] = u32::from_le_bytes(*b"DXT1");
-        header[26] = 0x1000;
+        header[26] = 0x1000; // caps: a texture
         for v in header {
             d.extend_from_slice(&v.to_le_bytes());
         }
@@ -289,6 +332,8 @@ mod tests {
         out
     }
 
+    /// The whole path: a DLC overlay's `fe/d1pic.dds` (red) and a mounted package's `[override]` of its id
+    /// `ssx:texture/fe/d1pic` (a blue PNG): the front end's image is the package's; without the package, the DLC's.
     #[test]
     fn disc_image_takes_a_packages_override_over_a_dlc_file() {
         let base = std::env::temp_dir().join(format!("ssx-ui-d1-{}", std::process::id()));

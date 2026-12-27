@@ -2,14 +2,14 @@ use std::sync::Mutex;
 use std::sync::mpsc::Receiver;
 
 use bevy::prelude::*;
+use ssx_audio::content::AudioContent;
 use ssx_content::ContentId;
 use ssx_script::host::game::{CameraOrder, Orders};
 
 use super::snapshot::{BOT_KEYS, GHOST_KEYS};
-use ssx_audio::AudioContent;
-use ssx_bevy::camera::chase::SpectateTarget;
-use ssx_bevy::ride::Ride;
-use ssx_bevy::shell::game_mode::GameUiRes;
+use ssx_bevy_ui::GameUiRes;
+use ssx_bevy_world::camera::chase::SpectateTarget;
+use ssx_bevy_world::ride::Ride;
 
 #[derive(Resource, Default)]
 pub(crate) struct OrderState {
@@ -201,7 +201,7 @@ impl OrderState {
 
 pub(super) struct MusicPlace {
     pub big_root: std::path::PathBuf,
-    pub scope: Option<ssx_audio::content::audio::AudioScope>,
+    pub scope: Option<ssx_audio::content::AudioScope>,
 }
 
 impl OrderState {
@@ -261,7 +261,7 @@ fn spawn_load(
 fn load_song(
     big_root: &std::path::Path,
     id: &ContentId,
-    scope: Option<&ssx_audio::content::audio::AudioScope>,
+    scope: Option<&ssx_audio::content::AudioScope>,
 ) -> Result<ssx_audio::musicbox::LicensedMusic, String> {
     let mut mb = ssx_audio::musicbox::MusicBox::load(big_root).map_err(|e| format!("{e:#}"))?;
     let content = ssx_assets::content::GameContent::of(big_root);
@@ -274,7 +274,7 @@ fn load_song(
             let k = plan.music.added.iter().position(|t| t.from.id == *id);
             let k = k.ok_or_else(|| format!("{id}: the level's music plan does not take it"))?;
             let k = u32::try_from(k).map_err(|_| format!("{id}: beyond the MusicBox's ids"))?;
-            ssx_audio::musicbox::FIRST_PACKAGE_SONG.checked_add(k).ok_or_else(|| format!("{id}: beyond the ids"))?
+            ssx_assets::song_info::FIRST_PACKAGE_SONG.checked_add(k).ok_or_else(|| format!("{id}: beyond the ids"))?
         }
     };
     if mb.song(song).is_none() {
@@ -287,7 +287,7 @@ fn load_song(
     Ok(ssx_audio::musicbox::LicensedMusic::song(mb, song).beside_the_music_pool())
 }
 
-pub(super) fn music(mut state: ResMut<OrderState>, music: Option<Res<ssx_bevy::audio::music::Music>>) {
+pub(super) fn music(mut state: ResMut<OrderState>, music: Option<Res<ssx_bevy_audio::music::Music>>) {
     let s = &mut *state;
     let place = s.music_place.as_ref();
     let Some((id, got)) = s.music.poll(|id| spawn_load(place, id)) else { return };
@@ -320,7 +320,7 @@ const SCRIPT_SPECTATE: u16 = u16::MAX - 128;
 pub(super) fn camera_target(
     mut state: ResMut<OrderState>,
     ride: Res<Ride>,
-    level: Option<Res<ssx_bevy::shell::game_level::LevelGame>>,
+    level: Option<Res<ssx_bevy_shell::shell::game_level::LevelGame>>,
     target: Option<Res<SpectateTarget>>,
     mut commands: Commands,
 ) {
@@ -333,10 +333,9 @@ pub(super) fn camera_target(
     };
     let slot = |k: usize, base: u16| u16::MAX - 1 - base - u16::try_from(k.min(63)).unwrap_or(63);
     let followed = if key >= GHOST_KEYS {
-        let seconds = ride.session.event.clock.seconds;
         level
             .as_ref()
-            .and_then(|l| l.script_ghost(key & 0xFFFF_FFFF, seconds))
+            .and_then(|l| l.script_ghost(key & 0xFFFF_FFFF))
             .map(|(k, p, v, air)| (slot(k, 64), Vec3::from_array(p), Vec3::from_array(v), air))
     } else if let Some(k) = key.checked_sub(BOT_KEYS).and_then(|k| usize::try_from(k).ok()) {
         let bot = ride.session.bots.as_ref().and_then(|r| r.bots.get(k)).filter(|b| !b.removed);
@@ -357,6 +356,6 @@ pub(super) fn camera_target(
         }
         return;
     };
-    let inputs = ssx_bevy::camera::chase::spectate_inputs_at(position, velocity, air, ride.back_press);
+    let inputs = ssx_bevy_world::camera::chase::spectate_inputs_at(position, velocity, air, ride.back_press);
     commands.insert_resource(SpectateTarget { rider: Some(rider), inputs: Some(inputs) });
 }

@@ -3,14 +3,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
+use ssx_audio::content::AudioContent;
 use ssx_audio::sfx::{SCRIPT_BUSES, SCRIPT_EMITTER, SCRIPT_ORIGIN};
 use ssx_audio::sfx_dsp::sound3d::Emitter;
 use ssx_audio::sfx_override::OverrideSound;
 use ssx_content::{BASE_NAMESPACE, ContentId};
 use ssx_script::host::game::SoundOrder;
 
-use ssx_audio::AudioContent;
-use ssx_bevy::audio::music::GameAudio;
+use ssx_bevy_audio::music::GameAudio;
 
 const MAX_HELD: usize = 64;
 const MAX_HELD_BYTES: usize = 128 << 20;
@@ -214,7 +214,7 @@ pub(super) fn play(
     mut sounds: ResMut<ScriptSounds>,
     game: Option<Res<GameAudio>>,
     time: Res<Time<Real>>,
-    cameras: Query<&GlobalTransform, ssx_bevy::model_view::GameCamera3d>,
+    cameras: Query<&GlobalTransform, ssx_bevy_core::model_view::GameCamera3d>,
 ) {
     let s = &mut *sounds;
     s.since += time.delta_secs();

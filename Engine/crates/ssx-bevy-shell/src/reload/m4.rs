@@ -6,12 +6,12 @@ use bevy::prelude::{Commands, Local, Res, ResMut, World};
 use ssx_content::Kind;
 
 use super::{ContentReload, ReloadState, Replaced};
-use crate::render::lighting::{DropSelect, GameLighting};
+use ssx_bevy_render::lighting::{DropSelect, GameLighting};
 
 pub(super) struct Presentation {
     lighting: GameLighting,
-    sky: anyhow::Result<crate::render::sky::SkyLoad>,
-    post: anyhow::Result<crate::render::post::PostLoad>,
+    sky: anyhow::Result<ssx_bevy_render::sky::SkyLoad>,
+    post: anyhow::Result<ssx_bevy_render::post::PostLoad>,
     seconds: f64,
 }
 
@@ -64,9 +64,9 @@ pub(super) fn presentation(
     let (tx, rx) = channel();
     std::thread::spawn(move || {
         let start = std::time::Instant::now();
-        let loaded = crate::render::lighting::load(&root, &track, &DropSelect::Index(drop)).map(|lighting| {
-            let sky = crate::render::sky::load(&lighting, &root);
-            let post = crate::render::post::load(&lighting, &root, false, crate::render::post::ColourCubes::Game);
+        let loaded = ssx_bevy_render::lighting::load(&root, &track, &DropSelect::Index(drop)).map(|lighting| {
+            let sky = ssx_bevy_render::sky::load(&lighting, &root);
+            let post = ssx_bevy_render::post::load(&lighting, &root, false, ssx_bevy_render::post::ColourCubes::Game);
             Presentation { lighting, sky, post, seconds: start.elapsed().as_secs_f64() }
         });
         let _ = tx.send(loaded);
@@ -76,17 +76,17 @@ pub(super) fn presentation(
 
 fn apply(
     world: &mut World,
-    sky: anyhow::Result<crate::render::sky::SkyLoad>,
-    post: anyhow::Result<crate::render::post::PostLoad>,
+    sky: anyhow::Result<ssx_bevy_render::sky::SkyLoad>,
+    post: anyhow::Result<ssx_bevy_render::post::PostLoad>,
 ) {
-    match sky.and_then(|s| crate::render::sky::insert(world, s)) {
+    match sky.and_then(|s| ssx_bevy_render::sky::insert(world, s)) {
         Ok(()) => info!("mod-dev: the sky loaded again"),
         Err(e) => warn!("mod-dev: the sky not loaded again: {e:#}"),
     }
-    match post.and_then(|p| crate::render::post::insert(world, p)) {
+    match post.and_then(|p| ssx_bevy_render::post::insert(world, p)) {
         Ok(()) => info!("mod-dev: the post-FX preset loaded again"),
         Err(e) => warn!("mod-dev: the post-FX preset not loaded again: {e:#}"),
     }
-    crate::render::lighting::game::refresh_light_assets(world);
-    crate::particles::reload_world(world);
+    ssx_bevy_render::lighting::game::refresh_light_assets(world);
+    ssx_bevy_world::particles::reload_world(world);
 }

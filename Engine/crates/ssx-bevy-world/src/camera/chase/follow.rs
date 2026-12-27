@@ -9,10 +9,11 @@ use super::{
     TICKS_SINCE_COLLISION, WARP_HINGE_OFFSET, camera_presets, initial_type, inputs, render_blend, view_fraction,
 };
 use crate::camera::graph::{Inputs, Shared, TutorialInputs};
-use crate::camera::{CameraMode, FlyCam, GAME_FAR, GAME_NEAR, GAME_REST_HFOV_DEG, GameProjection};
+use crate::camera::{CameraMode, FlyCam, GAME_FAR, GameProjection};
 use crate::ride::Ride;
 use crate::rider::skin::RiderRig;
-use ssx_bevy_core::{ChaseView, ViewerCamera};
+use ssx_bevy_core::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
+use ssx_bevy_core::world_bridge::{ChaseView, ViewerCamera};
 use ssx_physics::session::camera::TutorialValues;
 
 pub fn toggle(
@@ -229,7 +230,7 @@ pub(super) fn step(
     mut camera: ResMut<ChaseCamera>,
     cameras: Query<(&Transform, &Projection), With<FlyCam>>,
     (clip, spectate): (Option<Res<CameraNoise>>, Option<Res<super::SpectateTarget>>),
-    (mut link, qol): (Option<ResMut<ssx_bevy_core::CameraTypeLink>>, Res<CameraQol>),
+    (mut link, qol): (Option<ResMut<ssx_bevy_core::world_bridge::CameraTypeLink>>, Res<CameraQol>),
 ) {
     if *mode == CameraMode::Chase {
         let restore = link.as_mut().and_then(|l| l.restore.take());
@@ -240,7 +241,7 @@ pub(super) fn step(
     report_type(&mut camera, link);
 }
 
-fn report_type(camera: &mut ChaseCamera, link: Option<ResMut<ssx_bevy_core::CameraTypeLink>>) {
+fn report_type(camera: &mut ChaseCamera, link: Option<ResMut<ssx_bevy_core::world_bridge::CameraTypeLink>>) {
     let (Some(mut l), Some(c)) = (link, camera.0.as_mut()) else { return };
     if l.current != Some(c.meta.camera_type) {
         l.current = Some(c.meta.camera_type);
@@ -265,7 +266,7 @@ pub fn follow(
     mut camera: ResMut<ChaseCamera>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<FlyCam>>,
     sources: FollowSources,
-    mut link: Option<ResMut<ssx_bevy_core::CameraTypeLink>>,
+    mut link: Option<ResMut<ssx_bevy_core::world_bridge::CameraTypeLink>>,
 ) {
     if *mode != CameraMode::Chase {
         return;

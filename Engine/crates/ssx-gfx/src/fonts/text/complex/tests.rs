@@ -7,7 +7,7 @@ use super::itemize::{self, Choice};
 use super::shape::{self, Src, Text};
 use super::{CharFormat, lines};
 use crate::bidi::class;
-use crate::display::tests::empty_lib;
+use crate::testkit::empty_lib;
 use crate::text::isolate;
 
 fn format() -> CharFormat {

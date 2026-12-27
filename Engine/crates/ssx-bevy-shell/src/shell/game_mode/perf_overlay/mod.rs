@@ -1,4 +1,4 @@
-mod fonts;
+pub(super) mod fonts;
 mod gpu;
 mod process;
 
@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::BlendState;
 use bevy::text::FontSize;
 use bevy::window::{PresentMode, PrimaryWindow};
-use ssx_assets::port_options::PerfOverlay;
+use ssx_config::port_options::PerfOverlay;
 use ssx_ui::game::perf_overlay::{FrameRing, GpuTime, Readings};
 
 use super::GameUiRes;

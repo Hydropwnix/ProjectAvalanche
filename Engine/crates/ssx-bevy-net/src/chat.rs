@@ -6,8 +6,8 @@ use ssx_net_proto::{ChatRefusal, ClientChat};
 use ssx_ui::game::fe::ava::session::{Body, ChatIn, ChatOut, Sender, SessionPlayer};
 
 use super::session::NetSession;
-use ssx_bevy::shell::game_mode::GameUiRes;
-use ssx_bevy::shell::live::{LiveLevel, LiveSession};
+use ssx_bevy_shell::shell::live::{LiveLevel, LiveSession};
+use ssx_bevy_ui::GameUiRes;
 
 // PORT(choice): 32 lines a frame (the layer shows 6 and keeps 32), a bound on what a server can make a frame do; the
 // original has no chat.
@@ -28,8 +28,8 @@ pub fn sync(
     (roster, said): (Res<ClientRoster>, Res<ServerSaid>),
     (mut inbox, mut send): (ResMut<ChatInbox>, ResMut<ChatSend>),
     mut ui: ResMut<GameUiRes>,
-    ride: Option<ResMut<ssx_bevy::ride::Ride>>,
-    (mut counts, content): (Local<ChatCounts>, Option<Res<ssx_bevy::shell::session_content::SessionContent>>),
+    ride: Option<ResMut<ssx_bevy_world::ride::Ride>>,
+    (mut counts, content): (Local<ChatCounts>, Option<Res<ssx_bevy_shell::shell::session_content::SessionContent>>),
 ) {
     if let Some(mut ride) = ride {
         let held = ui.chat_held();
@@ -115,7 +115,7 @@ pub fn sync(
         && level_shown
         && content.slot.serial() != counts.mods_said
     {
-        let ssx_bevy::shell::session_content::SwitchedOff { serial, mods: off, view_scripts: lights } =
+        let ssx_bevy_shell::shell::session_content::SwitchedOff { serial, mods: off, view_scripts: lights } =
             content.slot.switched_off();
         counts.mods_said = serial;
         if !off.is_empty() || !lights.is_empty() {
@@ -156,7 +156,7 @@ pub fn keys(
     live: Res<LiveSession>,
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
-    capture: Option<Res<ssx_bevy::shell::game_mode::MenuCapture>>,
+    capture: Option<Res<ssx_bevy_shell::shell::game_mode::MenuCapture>>,
     mut ui: ResMut<GameUiRes>,
 ) {
     if live.level != LiveLevel::Up || live.ending() || ui.text_focused() || ui.chat_held() {

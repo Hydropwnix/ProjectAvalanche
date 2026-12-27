@@ -91,7 +91,9 @@ fn event_avalanche_scripts(ride: &Ride) -> Vec<String> {
         // PORT(choice): a map's ride launches no `ui_drop` and has no event of the disc; its drawn avalanche takes the
         // asset viewer's choice among its world's events — on a layout its drop's `race` event by default, on a new
         // track none. The console has no maps.
-        Some(_) => ssx_physics::event::level_event(&ride.world().events, None, crate::ride::viewer_event_choice),
+        Some(_) => {
+            ssx_physics::event::level_event(&ride.world().events, None, ssx_bevy_core::ride_shared::viewer_event_choice)
+        }
     };
     def.map_or_else(Vec::new, |d| d.avalanche_scripts.clone())
 }
@@ -242,9 +244,9 @@ impl AvalancheScene {
 pub struct AvalancheChunk;
 
 pub fn register(app: &mut App) {
-    app.add_systems(ssx_bevy_core::LevelStartup, spawn_chunks.run_if(resource_exists::<AvalancheScene>))
+    app.add_systems(ssx_bevy_core::level_scope::LevelStartup, spawn_chunks.run_if(resource_exists::<AvalancheScene>))
         .add_systems(FixedPostUpdate, step_chunks.run_if(resource_exists::<AvalancheScene>));
-    ssx_bevy_core::scoped::<AvalancheScene>(app);
+    ssx_bevy_core::level_scope::scoped::<AvalancheScene>(app);
 }
 
 pub fn load(big_root: &Path, track: &str, ride: &Ride) -> Option<AvalancheScene> {

@@ -39,7 +39,7 @@ impl Successions {
     }
 }
 
-pub fn frame(mut s: ResMut<Successions>, mut ui: ResMut<ssx_bevy::shell::game_mode::GameUiRes>) {
+pub fn frame(mut s: ResMut<Successions>, mut ui: ResMut<ssx_bevy_ui::GameUiRes>) {
     let s = &mut *s;
     let got = s.reading.as_ref().map(|rx| match rx.lock().map(|r| r.try_recv()) {
         Ok(Ok(read)) => Some(Some(read)),

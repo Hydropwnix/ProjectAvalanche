@@ -1,6 +1,6 @@
 [package]
 name = "ssx-bevy-world"
-description = "The Bevy world layer of ssx-bevy: ride, rider, camera, particles, model views and avalanche scenes."
+description = "The game on Bevy, its world: a ride on a loaded track, the riders' models and animation, the cameras, the particles and the model views."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,9 +13,23 @@ doctest = false
 [features]
 scripts = []
 net = []
-test-support = []
+preview-server = []
 
 [dependencies]
+ssx-bevy-core.workspace = true
+ssx-bevy-render.workspace = true
+ssx-bevy-ui.workspace = true
+ssx-bevy-audio.workspace = true
+ssx-core = { workspace = true, features = ["log"] }
+ssx-assets.workspace = true
+ssx-audio.workspace = true
+ssx-config.workspace = true
+ssx-content = { workspace = true, features = ["shader"] }
+ssx-formats.workspace = true
+ssx-lua.workspace = true
+ssx-physics.workspace = true
+ssx-ui.workspace = true
+ssx-gfx.workspace = true
 bevy = { workspace = true, features = [
     "std",
     "multi_threaded",
@@ -30,21 +44,14 @@ bevy = { workspace = true, features = [
     "bevy_ui",
     "bevy_gilrs",
     "bevy_gizmos",
+    "bevy_gizmos_render",
+    "png",
 ] }
-ssx-bevy-core = { path = "../ssx-bevy-core" }
-ssx-bevy-render = { path = "../ssx-bevy-render" }
-ssx-bevy-ui = { path = "../ssx-bevy-ui" }
-ssx-bevy-audio = { path = "../ssx-bevy-audio" }
-ssx-core = { workspace = true, features = ["log"] }
-ssx-assets.workspace = true
-ssx-audio.workspace = true
-ssx-content = { workspace = true, features = ["shader"] }
-ssx-formats.workspace = true
-ssx-lua.workspace = true
-ssx-physics.workspace = true
-ssx-ui.workspace = true
 anyhow.workspace = true
 wgpu = { version = "30.0.1", default-features = false }
+
+[dev-dependencies]
+ssx-bevy-render = { workspace = true, features = ["testkit"] }
 
 [lints]
 workspace = true

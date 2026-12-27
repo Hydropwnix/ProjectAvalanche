@@ -10,9 +10,10 @@ use bevy::prelude::{
 use ssx_assets::vault_db::{fnv1, single};
 use ssx_formats::attrib::Value;
 
-use crate::rider::material::{CharacterMaterial, RiderShading};
 use crate::rider::skin::{self as rider_skin, LoadedRider};
+use ssx_bevy_core::ride_shared::RiderRoot;
 use ssx_bevy_render::lighting::game::GameLightAssets;
+use ssx_bevy_render::materials::character::{CharacterMaterial, RiderShading};
 use ssx_bevy_render::objects::foreground::ForegroundMaterial;
 use ssx_bevy_render::objects::material::ObjectMaterial;
 use ssx_bevy_render::objects::{LoadedPart, load_part};
@@ -22,8 +23,6 @@ pub const FALLBACK_HALF_WIDTH: f32 = 0.145;
 const BODY_RADIUS: f32 = 0.15;
 const BODY_LENGTH: f32 = 1.15;
 const BOARD_TOP: f32 = 0.06;
-
-pub use ssx_bevy_core::RiderRoot;
 
 #[derive(Component)]
 pub struct RiderBody;
@@ -93,7 +92,7 @@ struct PendingRider {
 
 pub fn register(app: &mut App) {
     app.add_systems(
-        ssx_bevy_core::LevelStartup,
+        ssx_bevy_core::level_scope::LevelStartup,
         (spawn_rider, crate::rider::look::warm_looks).chain().run_if(resource_exists::<PendingRider>),
     );
     app.init_resource::<crate::rider::look::LookHooks>();
@@ -102,9 +101,9 @@ pub fn register(app: &mut App) {
         crate::rider::reload::follow.run_if(resource_exists::<ssx_bevy_render::reload::ContentReload>),
     );
     app.add_systems(bevy::prelude::Update, crate::rider::look::fall_back);
-    ssx_bevy_core::scoped::<PendingRider>(app);
-    ssx_bevy_core::scoped::<RiderShading>(app);
-    ssx_bevy_core::scoped::<crate::rider::skin::RiderRig>(app);
+    ssx_bevy_core::level_scope::scoped::<PendingRider>(app);
+    ssx_bevy_core::level_scope::scoped::<RiderShading>(app);
+    ssx_bevy_core::level_scope::scoped::<crate::rider::skin::RiderRig>(app);
 }
 
 pub fn insert(world: &mut World, board: Option<LoadedBoard>, body: Option<LoadedRider>) {

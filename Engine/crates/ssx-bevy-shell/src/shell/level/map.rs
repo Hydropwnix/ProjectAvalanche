@@ -10,16 +10,16 @@ use ssx_physics::character::DEFAULT_GEAR_MIX;
 use ssx_physics::map::{ResolvedMap, load_map_level};
 
 use super::{LevelData, LevelSpec, RideOptions, RideWorld, ShadingArg, TerrainShading, ride_setup};
-use crate::camera;
-use crate::render::{lighting, objects, post, sky, terrain};
-use crate::ride;
+use ssx_bevy_render::{lighting, objects, post, sky, terrain};
+use ssx_bevy_world::camera;
+use ssx_bevy_world::ride;
 
 const TRACKS: &str = "data0/data/xenon/gameexplorer";
 
 pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
     let start = Instant::now();
     let big_root = spec.big_root.clone().context("a map's level needs the extracted archive root (--big-root)")?;
-    crate::render::fx_states::init(&big_root);
+    ssx_bevy_render::fx_states::init(&big_root);
     let content = GameContent::of(&big_root);
     let resolved = ResolvedMap::resolve(&content, id)?;
     let map = &resolved.map;
@@ -97,13 +97,7 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
     let live = spec.ride.as_ref().is_some_and(|o| o.live.is_some());
     let bots = match ride.as_ref() {
         _ if live => ride::bots::load_live_only(&big_root, base_track.as_deref(), riders.as_ref()),
-        Some(r) => {
-            let start = base.map_or(0, |b| b.index);
-            let starts = r.ride().world().starts.get(start);
-            starts.and_then(|s| {
-                ride::bots::load_map_level(&big_root, base_track.as_deref(), s, r.ride(), riders.as_ref())
-            })
-        }
+        Some(r) => ride::bots::load_map_level(&big_root, base_track.as_deref(), r.ride(), riders.as_ref()),
         None => None,
     };
     let heli = ride::helicopter::load_level(
@@ -111,7 +105,7 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
         base_track.as_deref(),
         ride.as_ref().and_then(ride::RideLoad::heli_intro),
     );
-    let mut particles = crate::particles::load_level(
+    let mut particles = ssx_bevy_world::particles::load_level(
         &big_root,
         ride.as_ref().map(ride::RideLoad::ride),
         Some(&lighting),
@@ -119,8 +113,11 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
     );
     super::load_particle_effects(&mut particles, &big_root, Some(&lighting), ride.as_ref(), heli.as_ref());
     let particles = Some(particles);
-    let map: Vec<_> = ride.as_ref().map_or_else(Vec::new, |r| r.ride().map_placements());
-    let local_lights = lighting::local::load_level(Some(&big_root), Some(&lighting), &map);
+    let local_lights = lighting::local::load_level(
+        Some(&big_root),
+        Some(&lighting),
+        &ride.as_ref().map_or_else(Vec::new, |r| r.ride().map_placements()),
+    );
     let reflection = Some(lighting::game::load_reflection(&lighting));
     Ok(LevelData {
         name,
@@ -322,6 +319,7 @@ fn map_ride(
         spawn,
         drop_start: cli.spawn.is_none(),
         drop_key: None,
+        start_index: Some(m.base.as_ref().map_or(0, |b| b.index)),
         load_secs: start.elapsed().as_secs_f32(),
         map: Some(map_ride),
         vault_track: m.base.as_ref().map(|b| b.track.as_str()),

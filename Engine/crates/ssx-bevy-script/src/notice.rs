@@ -160,7 +160,7 @@ fn due_of(root: &std::path::Path) -> Option<Due> {
     Some(Due { package: r.name.clone(), text: format!("{title} is active. {told}"), key })
 }
 
-pub(super) fn show(mut n: ResMut<ModNotices>, mut ui: ResMut<ssx_bevy::shell::game_mode::GameUiRes>) {
+pub(super) fn show(mut n: ResMut<ModNotices>, mut ui: ResMut<ssx_bevy_ui::GameUiRes>) {
     let n = &mut *n;
     if n.read.is_none()
         && let Some(rx) = &n.reading
@@ -177,7 +177,7 @@ pub(super) fn show(mut n: ResMut<ModNotices>, mut ui: ResMut<ssx_bevy::shell::ga
     let file = fe.ava.options.file.clone();
     if n.notices.is_none() {
         let Some(read) = n.read.take() else { return };
-        let told = match file.as_deref().map(ssx_assets::mods_told::read) {
+        let told = match file.as_deref().map(ssx_config::mods_told::read) {
             Some(Ok(told)) => told,
             Some(Err(e)) => {
                 warn!("scripts: the mods' notices: {} unread ({e}): every package is told again", "mods_told");
@@ -216,7 +216,7 @@ pub(super) fn show(mut n: ResMut<ModNotices>, mut ui: ResMut<ssx_bevy::shell::ga
             };
             let spawned =
                 std::thread::Builder::new().name("mods-told".into()).spawn(
-                    move || match ssx_assets::mods_told::record(&path, &due.package, &due.key) {
+                    move || match ssx_config::mods_told::record(&path, &due.package, &due.key) {
                         Ok(()) => info!("scripts: [{}] remembered as told ({})", due.package, due.key),
                         Err(e) => warn!("scripts: [{}] not remembered as told: {e}", due.package),
                     },

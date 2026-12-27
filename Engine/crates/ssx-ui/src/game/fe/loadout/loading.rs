@@ -6,7 +6,7 @@ use ssx_formats::attrib::collection::{self, FieldData};
 use ssx_formats::attrib::{Schema, Value as AttribValue, Vault, fnv1};
 
 use ssx_assets::career::random;
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
@@ -88,7 +88,7 @@ pub struct AttribDb {
 
 impl AttribDb {
     pub fn load(big_root: &Path) -> Result<Self> {
-        Self::from_files(&crate::fs::Disc::new(big_root)?)
+        Self::from_files(&crate::sources::Disc::new(big_root)?)
     }
 
     pub fn from_files(files: &dyn crate::fs::FileSource) -> Result<Self> {

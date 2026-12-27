@@ -16,8 +16,8 @@ use ssx_formats::crsf::SceneGraph;
 
 use crate::rider::anim::{JointRecord, RiderAnimation, world_records};
 use crate::rider::look::LookHook;
-use crate::rider::material::CharacterMaterial;
 use ssx_bevy_render::lighting::game::GameLightAssets;
+use ssx_bevy_render::materials::character::CharacterMaterial;
 use ssx_bevy_render::objects::foreground::ForegroundMaterial;
 use ssx_bevy_render::objects::material::ObjectMaterial;
 use ssx_bevy_render::objects::{LoadedPart, MaterialHandle, part_from_mesh};
@@ -377,7 +377,7 @@ pub(crate) fn spawn_parts(
         if p.part.is_character() {
             let (mesh, material) = p.part.add_character(a.meshes, a.images, a.light, a.characters);
             if let Some(mut m) = a.characters.get_mut(&material) {
-                m.extension.look = crate::rider::material::CharacterLook::none(slot);
+                m.extension.look = ssx_bevy_render::materials::character::CharacterLook::none(slot);
             }
             if p.wingsuit {
                 if let Some(mut m) = a.characters.get_mut(&material) {

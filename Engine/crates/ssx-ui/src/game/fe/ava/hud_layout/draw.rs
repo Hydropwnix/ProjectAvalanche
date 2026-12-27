@@ -1,7 +1,7 @@
 use super::HudEditor;
 use super::focus::{Box4, PANEL, box4};
-use crate::draw::render::overlay::OverlayDraw;
 use crate::game::hud::layout::{ELEMENTS, GRID, SIZES, STAGE};
+use crate::render::overlay::OverlayDraw;
 use crate::text::Align;
 
 pub(super) const SPOT_START: [f32; 2] = [590.0, 181.0];

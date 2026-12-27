@@ -3,6 +3,8 @@ mod region;
 use std::collections::{BTreeMap, VecDeque};
 
 use bevy::prelude::*;
+use ssx_gfx::avm1::bridge::{BridgeValue, Refusal};
+use ssx_gfx::render::overlay::OverlayDraw;
 use ssx_script::host::game::screen::{
     AnchorKey, AnchorView, CallDone, CallOrder, InputKind, MAX_WAITING, MovieCallView, OpenDone, OpenOrder,
     PlacedDraws, PlacementInput, PointerButton, ScreenFrame, ScreenOrders,
@@ -10,14 +12,12 @@ use ssx_script::host::game::screen::{
 use ssx_script::host::game::state::ScreenView;
 use ssx_script::host::game::{Draw, GameFrame};
 use ssx_script::value::NetValue;
-use ssx_ui::avm1::bridge::{BridgeValue, Refusal};
-use ssx_ui::render::overlay::OverlayDraw;
 
 use super::Level2;
-use ssx_bevy::shell::game_mode::{GameUiRes, PlaceInput, PlaceInputKind, PlaceRegion, PlacementPointer};
-use ssx_bevy::ui::{UiOverlay, UiScene};
+use ssx_bevy_shell::shell::game_mode::{GameUiRes, PlaceInput, PlaceInputKind, PlaceRegion, PlacementPointer};
+use ssx_bevy_ui::{UiOverlay, UiScene};
 
-const STAGE: (f32, f32) = ssx_ui::render::overlay::STAGE;
+const STAGE: (f32, f32) = ssx_gfx::render::overlay::STAGE;
 
 #[derive(Default)]
 pub(crate) struct Screens {
@@ -74,7 +74,7 @@ impl Screens {
         self.frame.calls.push(c);
     }
 
-    fn tell(&mut self, lib: &ssx_ui::library::Library, r: Refusal) {
+    fn tell(&mut self, lib: &ssx_gfx::library::Library, r: Refusal) {
         let origin = r.movie.and_then(|m| lib.origin(m)).map(|o| format!("{} ({})", o.source, o.id));
         let who = origin.clone().unwrap_or_else(|| "a disc movie".to_string());
         let n = self.told.entry(origin).or_default();
@@ -113,8 +113,8 @@ const MAX_READS: usize = 1024;
 const TOLD_PER_MOVIE: u32 = 32;
 
 pub(super) fn to_bridge(v: &NetValue, depth: usize) -> Result<BridgeValue, String> {
-    if depth > ssx_ui::avm1::bridge::caps::DEPTH {
-        return Err(format!("tables nested past {}", ssx_ui::avm1::bridge::caps::DEPTH));
+    if depth > ssx_gfx::avm1::bridge::caps::DEPTH {
+        return Err(format!("tables nested past {}", ssx_gfx::avm1::bridge::caps::DEPTH));
     }
     let text =
         |b: &[u8]| std::str::from_utf8(b).map(str::to_string).map_err(|_| "a string that is not UTF-8".to_string());
@@ -171,7 +171,7 @@ pub(super) fn to_net(v: BridgeValue) -> NetValue {
     }
 }
 
-fn on_screen(lib: &ssx_ui::library::Library, player: &ssx_ui::display::Player) -> Vec<(String, String)> {
+fn on_screen(lib: &ssx_gfx::library::Library, player: &ssx_gfx::display::Player) -> Vec<(String, String)> {
     (0..lib.movies().len())
         .filter(|&m| player.owned_by(m) > 0)
         .filter_map(|m| lib.origin(m).map(|o| (o.id.to_string(), o.source.clone())))
@@ -179,9 +179,9 @@ fn on_screen(lib: &ssx_ui::library::Library, player: &ssx_ui::display::Player) -
 }
 
 fn invoke(
-    vm: &mut ssx_ui::avm1::Vm,
-    lib: &mut ssx_ui::library::Library,
-    player: &mut ssx_ui::display::Player,
+    vm: &mut ssx_gfx::avm1::Vm,
+    lib: &mut ssx_gfx::library::Library,
+    player: &mut ssx_gfx::display::Player,
     host: &mut ssx_ui::game::GameUi,
     o: &CallOrder,
 ) -> CallDone {
@@ -203,9 +203,9 @@ fn invoke(
 
 fn read(
     ui: &ssx_ui::game::GameUi,
-    vm: &mut ssx_ui::avm1::Vm,
-    lib: &mut ssx_ui::library::Library,
-    player: &mut ssx_ui::display::Player,
+    vm: &mut ssx_gfx::avm1::Vm,
+    lib: &mut ssx_gfx::library::Library,
+    player: &mut ssx_gfx::display::Player,
     (movie, path): &AnchorKey,
     window: Option<ScreenView>,
 ) -> Result<AnchorView, String> {
@@ -298,7 +298,7 @@ fn carry_out(
 ) -> Vec<PlaceRegion> {
     let mut regions = Vec::new();
     let Some(state) = scene.and_then(UiScene::state) else { return regions };
-    let ssx_bevy::ui::UiSceneState { lib, player, vm, renderer, .. } = state;
+    let ssx_bevy_ui::UiSceneState { lib, player, vm, renderer, .. } = state;
     let Some(vm) = vm.as_mut() else { return regions };
     vm.bridge.enabled = l2.api >= 2;
     let window = l2.screen;

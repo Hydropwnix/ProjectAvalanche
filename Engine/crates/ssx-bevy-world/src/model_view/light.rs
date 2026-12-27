@@ -41,6 +41,7 @@ pub(super) fn load(big_root: &Path, id: Option<&ContentId>) -> Result<LightSet, 
     of_preset(preset)
 }
 
+#[cfg(feature = "preview-server")]
 pub(super) fn load_studio(big_root: &Path) -> Result<LightSet, String> {
     let content = GameContent::of(big_root);
     let default = VIEW_LIGHTING.parse::<ContentId>().map_err(|e| format!("{VIEW_LIGHTING}: {e}"))?;
@@ -50,6 +51,7 @@ pub(super) fn load_studio(big_root: &Path) -> Result<LightSet, String> {
     Ok(set)
 }
 
+#[cfg(feature = "preview-server")]
 pub const STUDIO_NAME: &str = "studio";
 
 // PORT(choice): the preview server's `studio` light is the disc's `default_lighting` (the views' preset, key 0.5,
@@ -57,9 +59,11 @@ pub const STUDIO_NAME: &str = "studio";
 // lit side, rampColor1 and rampColor2 the shade and bounce, dirLight_Colour the key and globalSpecularColour — and its
 // fog's amount (fog_data.w) 0, so a material shows its own colours under a light of the same strength, direction and
 // tone as a view's; the console had no preview scene (the Workbench asks for a neutral light).
+#[cfg(feature = "preview-server")]
 pub(super) const STUDIO_GREYED: [&str; 5] =
     ["rampColor0", "rampColor1", "rampColor2", "dirLight_Colour", "globalSpecularColour"];
 
+#[cfg(feature = "preview-server")]
 pub(super) fn studio(mut p: LightingPreset) -> LightingPreset {
     for name in STUDIO_GREYED {
         if let Some(v) = p.vectors.get_mut(name) {
@@ -162,6 +166,7 @@ mod tests {
         assert!((t.hable_b.z * hable(3.0, [0.22, 0.3, 0.1, 0.2, 0.01, 0.3]) - 1.0).abs() < 1e-6);
     }
 
+    #[cfg(feature = "preview-server")]
     #[test]
     fn the_studio_light_greys_the_colours_at_their_luminance_and_drops_the_fog() {
         let mut p = preset(3.0);

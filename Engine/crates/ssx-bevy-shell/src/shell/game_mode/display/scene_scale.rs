@@ -9,12 +9,11 @@ use bevy::render::render_resource::{
 use bevy::render::renderer::RenderDevice;
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::{PrimaryWindow, WindowRef};
-use ssx_assets::port_options::ResolutionScale;
+use ssx_config::port_options::ResolutionScale;
 
 use super::RenderScale;
-use crate::render::post::GamePostCamera;
-use crate::render::post::fsr::{FsrUpscale, RCAS_SHARPNESS_STOPS, SCENE_FORMAT, ScaledScene};
-use crate::ui;
+use ssx_bevy_render::post::GamePostCamera;
+use ssx_bevy_render::post::fsr::{FsrUpscale, RCAS_SHARPNESS_STOPS, SCENE_FORMAT, ScaledScene};
 
 #[derive(Resource)]
 pub struct SceneScale {
@@ -119,7 +118,7 @@ type SceneCameras<'w, 's> = Query<
         &'static mut RenderTarget,
         Option<&'static ScaledScene>,
         Has<IsDefaultUiCamera>,
-        Has<ui::UiCamera>,
+        Has<ssx_bevy_ui::UiCamera>,
         Has<Hdr>,
         &'static Msaa,
     ),
@@ -129,13 +128,13 @@ type UiCameras<'w, 's> =
     Query<'w, 's, (Entity, Option<&'static FsrUpscale>, Has<IsDefaultUiCamera>), With<ScaledSceneUi>>;
 
 // PORT(choice): at the screen's resolution a level's UI is drawn by its 3-D camera, after its post-processing and
-// Bevy's UI, before its output to the screen (`ui::gpu`'s pass and the screen fade in its `Core3d` schedule); a 2-D
-// camera of its own (order 10, sharing the 3-D camera's main texture) cost the render thread its `Core2d` schedule,
-// its 2-D passes and a second output to the screen every frame (Mount Eddie traced: 0.36 ms of the render thread's
-// schedule, 0.24 of the pool's command buffers). The UI reads the same finished picture and writes the same result,
-// which the 3-D camera's output copies to the screen as the 2-D camera's did. A scaled scene still has one: it brings
-// the scene up to the screen's resolution and draws the UI there. Bevy's cameras are the port's engine; the console
-// drew its UI into its back buffer after the scene.
+// Bevy's UI, before its output to the screen (`ssx_bevy_ui::gpu`'s pass and the screen fade in its `Core3d` schedule);
+// a 2-D camera of its own (order 10, sharing the 3-D camera's main texture) cost the render thread its `Core2d`
+// schedule, its 2-D passes and a second output to the screen every frame (Mount Eddie traced: 0.36 ms of the render
+// thread's schedule, 0.24 of the pool's command buffers). The UI reads the same finished picture and writes the same
+// result, which the 3-D camera's output copies to the screen as the 2-D camera's did. A scaled scene still has one: it
+// brings the scene up to the screen's resolution and draws the UI there. Bevy's cameras are the port's engine; the
+// console drew its UI into its back buffer after the scene.
 fn follow(
     mut commands: Commands,
     mut state: ResMut<SceneScale>,
@@ -176,7 +175,7 @@ fn follow(
         }
         if let Some((ui_cam, _, ui_default)) = ui_camera {
             commands.entity(ui_cam).despawn();
-            commands.entity(cam).insert(ui::UiCamera);
+            commands.entity(cam).insert(ssx_bevy_ui::UiCamera);
             if ui_default {
                 commands.entity(cam).insert(IsDefaultUiCamera);
             }
@@ -221,7 +220,7 @@ fn follow(
                 Tonemapping::None,
                 DebandDither::Disabled,
                 *msaa,
-                ui::UiCamera,
+                ssx_bevy_ui::UiCamera,
                 ScaledSceneUi,
                 fsr,
             ));
@@ -232,7 +231,7 @@ fn follow(
                 ui_cam.insert(IsDefaultUiCamera);
                 commands.entity(cam).remove::<IsDefaultUiCamera>();
             }
-            commands.entity(cam).remove::<ui::UiCamera>();
+            commands.entity(cam).remove::<ssx_bevy_ui::UiCamera>();
         }
     }
     if state.logged != Some((state.scale, size)) {
@@ -263,7 +262,7 @@ mod tests {
         app.world_mut().spawn((Window::default(), PrimaryWindow));
         let cam = app
             .world_mut()
-            .spawn((Camera3d::default(), GamePostCamera, Hdr, Msaa::Off, ui::UiCamera, IsDefaultUiCamera))
+            .spawn((Camera3d::default(), GamePostCamera, Hdr, Msaa::Off, ssx_bevy_ui::UiCamera, IsDefaultUiCamera))
             .id();
         let ui_cameras = |w: &mut World| w.query_filtered::<Entity, With<ScaledSceneUi>>().iter(w).collect::<Vec<_>>();
 
@@ -274,12 +273,14 @@ mod tests {
         let ui_cam = w.entity(scaled[0]);
         let fsr = ui_cam.get::<FsrUpscale>().expect("the scaled scene's FSR");
         assert!(
-            ui_cam.contains::<ui::UiCamera>() && ui_cam.contains::<IsDefaultUiCamera>() && ui_cam.contains::<Hdr>()
+            ui_cam.contains::<ssx_bevy_ui::UiCamera>()
+                && ui_cam.contains::<IsDefaultUiCamera>()
+                && ui_cam.contains::<Hdr>()
         );
         assert_eq!(ui_cam.get::<Msaa>(), Some(&Msaa::Off));
         assert_eq!(ui_cam.get::<Camera>().map(|c| c.order), Some(10));
         let scene = w.entity(cam);
-        assert!(!scene.contains::<ui::UiCamera>() && !scene.contains::<IsDefaultUiCamera>());
+        assert!(!scene.contains::<ssx_bevy_ui::UiCamera>() && !scene.contains::<IsDefaultUiCamera>());
         assert!(scene.contains::<ScaledScene>());
         assert_eq!(scene.get::<RenderTarget>().and_then(|t| t.as_image()), Some(&fsr.input));
         let size = w.resource::<Assets<Image>>().get(&fsr.input).map(|i| i.size());
@@ -293,7 +294,7 @@ mod tests {
         let w = app.world_mut();
         assert!(ui_cameras(w).is_empty() && w.get_entity(scaled[0]).is_err());
         let scene = w.entity(cam);
-        assert!(scene.contains::<ui::UiCamera>() && scene.contains::<IsDefaultUiCamera>());
+        assert!(scene.contains::<ssx_bevy_ui::UiCamera>() && scene.contains::<IsDefaultUiCamera>());
         assert!(!scene.contains::<ScaledScene>());
         assert!(matches!(scene.get::<RenderTarget>(), Some(RenderTarget::Window(WindowRef::Primary))));
         assert!(w.resource::<Assets<Image>>().is_empty(), "the scaled image dropped");

@@ -7,15 +7,15 @@ use ssx_assets::content::GameContent;
 use ssx_content::ContentId;
 use ssx_content::live::{ImageRef, LiveId};
 use ssx_content::rider::SLOTS;
+use ssx_gfx::image::ImageData;
 use ssx_script::host::game::GameFrame;
 use ssx_script::host::game::look::{LookOrders, LookSync, MAX_READ_SIDE, Pixels, ReadDone, ReadOrder, SlotLook};
-use ssx_ui::image::ImageData;
 
 use super::view::LiveImage;
-use ssx_bevy::render::hooks::runtime::{self, HookRequest, HookState};
-use ssx_bevy::rider::look::{LookHook, apply, checked_texels, load_mask, mask_image};
-use ssx_bevy::rider::material::{CharacterLook, CharacterMaterial, CharacterParams};
-use ssx_bevy::rider::skin::PartSlot;
+use ssx_bevy_render::hooks::runtime::{self, HookRequest, HookState};
+use ssx_bevy_render::materials::character::{CharacterLook, CharacterMaterial, CharacterParams};
+use ssx_bevy_world::rider::look::{LookHook, apply, checked_texels, load_mask, mask_image};
+use ssx_bevy_world::rider::skin::PartSlot;
 
 // PORT(choice): a package's part masks hold at most 64 MiB of texels in all (its 16 slots' 8 masks could otherwise hold
 // 2 GiB at 2 048 a side); a mask past that is not drawn and the package is told. A mask is made when a look names it
@@ -333,11 +333,11 @@ pub(crate) fn run(
     mut materials: ResMut<Assets<CharacterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
-    mut warmed: ResMut<ssx_bevy::rider::look::LookHooks>,
+    mut warmed: ResMut<ssx_bevy_world::rider::look::LookHooks>,
 ) {
     let l2 = &mut *level2;
     let hooks = if l2.api >= 2 && !l2.shell.session {
-        std::iter::once(ssx_bevy::rider::look::template()).chain(l2.look.declared.iter().copied()).collect()
+        std::iter::once(ssx_bevy_world::rider::look::template()).chain(l2.look.declared.iter().copied()).collect()
     } else {
         Vec::new()
     };

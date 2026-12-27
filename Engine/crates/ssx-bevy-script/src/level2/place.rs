@@ -12,10 +12,12 @@ use ssx_script::host::game::place::{
 };
 use ssx_ui::game::fe::tutorial_pause;
 
-use ssx_bevy::particles::scripted::{ScriptEffect, ScriptEffectState, ScriptEffects, ScriptLocator, ScriptSwitch};
-use ssx_bevy::render::lighting::local::{DynamicLight, DynamicLocalLights, LevelScriptLights, ScriptLightReserve};
-use ssx_bevy::render::objects::{ScriptLook, ScriptModel, ScriptModelReserve, ScriptObjectState, ScriptObjects};
-use ssx_bevy::rider::anim::JointRecord;
+use ssx_bevy_render::lighting::local::{DynamicLight, DynamicLocalLights, LevelScriptLights, ScriptLightReserve};
+use ssx_bevy_render::objects::{ScriptLook, ScriptModel, ScriptModelReserve, ScriptObjectState, ScriptObjects};
+use ssx_bevy_world::particles::scripted::{
+    ScriptEffect, ScriptEffectState, ScriptEffects, ScriptLocator, ScriptSwitch,
+};
+use ssx_bevy_world::rider::anim::JointRecord;
 
 struct Hint {
     tag: u64,
@@ -89,9 +91,9 @@ pub(crate) struct Targets<'w> {
     objects: ResMut<'w, ScriptObjects>,
     light_reserve: ResMut<'w, ScriptLightReserve>,
     model_reserve: ResMut<'w, ScriptModelReserve>,
-    ui: ResMut<'w, ssx_bevy::shell::game_mode::GameUiRes>,
+    ui: ResMut<'w, ssx_bevy_ui::GameUiRes>,
     images: ResMut<'w, Assets<Image>>,
-    shown: ResMut<'w, ssx_bevy::ui::UiViewImages>,
+    shown: ResMut<'w, ssx_bevy_ui::UiViewImages>,
     bridge: Res<'w, crate::ScriptBridge>,
     time: Res<'w, Time>,
 }
@@ -106,7 +108,7 @@ pub(crate) fn run(mut l2: ResMut<super::Level2>, mut t: Targets) {
         t.model_reserve.0 = models;
     }
     if models > 0 {
-        ssx_bevy::render::objects::keys::prefetch(t.bridge.content.big_root());
+        ssx_bevy_render::objects::keys::prefetch(t.bridge.content.big_root());
     }
     let level = t.inbox.as_ref().and_then(|i| i.level());
     let p = &mut l2.place;
@@ -334,7 +336,7 @@ fn scene_light(name: String, l: &LightSpec, projected: Option<String>) -> SceneL
 pub(crate) fn lights(
     mut l2: ResMut<super::Level2>,
     inbox: Option<Res<crate::snapshot::Inbox>>,
-    rig: Option<Res<ssx_bevy::rider::skin::RiderRig>>,
+    rig: Option<Res<ssx_bevy_world::rider::skin::RiderRig>>,
     objects: Res<ScriptObjects>,
     level_lights: Res<LevelScriptLights>,
     mut dynamic: ResMut<DynamicLocalLights>,

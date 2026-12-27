@@ -20,7 +20,11 @@ use ssx_assets::vault_db::Material;
 use ssx_ui::game::fe::globe_look::LightState;
 use ssx_ui::game::fe::globe_scene::{GlobeFrame, M4};
 
-pub use midground::{Blocks, MidgroundAssets, MipTexture, uniform as midground_uniform};
+pub use backdrop::{sky_textures, uniform as backdrop_uniform};
+pub use midground::{Blocks, MidgroundAssets, MidgroundMesh, MipTexture, uniform as midground_uniform};
+pub use render::{BACKDROP_WGSL, MIDGROUND_WGSL, POST_WGSL, post_uniform};
+
+pub use ssx_bevy_render::post::adapt::AdaptMode;
 
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GlobeSystems;

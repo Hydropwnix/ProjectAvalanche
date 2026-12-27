@@ -70,7 +70,7 @@ pub(super) fn build(app: &mut App) {
     app.add_plugins(ExtractResourcePlugin::<PostTopogrid>::default())
         .add_systems(Update, follow_gbuffer)
         .add_observer(depth_prepass);
-    ssx_bevy_core::scoped::<TopogridLevel>(app);
+    ssx_bevy_core::level_scope::scoped::<TopogridLevel>(app);
     reset(app.world_mut());
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "ssx-bevy-audio"
-description = "The Bevy audio layer of ssx-bevy: mixer integration, game music, script songs and SFX systems."
+description = "The game on Bevy, its audio: the mixer's device, the music, the scripts' songs and the sound effects of a ride."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,20 +12,21 @@ doctest = false
 
 [features]
 scripts = ["dep:ssx-script"]
+testkit = []
 
 [dependencies]
-bevy = { workspace = true, features = ["std", "multi_threaded", "async_executor", "bevy_log"] }
-ssx-bevy-core = { path = "../ssx-bevy-core" }
+ssx-bevy-core.workspace = true
 ssx-core = { workspace = true, features = ["log"] }
 ssx-assets.workspace = true
 ssx-audio.workspace = true
-ssx-content = { workspace = true, features = ["shader"] }
+ssx-content.workspace = true
 ssx-formats.workspace = true
 ssx-physics.workspace = true
 ssx-ui.workspace = true
+bevy = { workspace = true, features = ["std", "multi_threaded", "async_executor", "bevy_log"] }
+cpal.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
-cpal.workspace = true
 ssx-script = { workspace = true, optional = true }
 
 [lints]

@@ -1,3 +1,6 @@
+//! The drop helicopter's `translucent` technique (`heli_translucent.wesl`; pull request #185: out of the world's
+//! `ride::helicopter`, which draws the helicopter).
+
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MaterialPlugin};
 use bevy::prelude::*;
@@ -16,6 +19,8 @@ pub type HeliTranslucentMaterial = ExtendedMaterial<StandardMaterial, HeliTransl
 
 pub struct HeliTranslucentPlugin;
 
+/// The shaders of this module, registered as the game embeds them: at its build (below), and through the shell's
+/// `hooks::shaders::embed` for the shader hooks' check (`ssx-shader-check`), which composes them without a game.
 pub fn embed_shaders(app: &mut App) {
     crate::embed_asset(app, "ssx_bevy/ride/heli_translucent.wesl", include_bytes!("heli.wesl"));
 }
@@ -33,9 +38,11 @@ pub struct HeliTranslucentParams {
     pub tiles: Vec4,
 }
 
+/// `object_default_skinned.fx`'s `translucent` pass on the base material's diffuse texture.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[bind_group_data(HeliTranslucentKey)]
 pub struct HeliTranslucentExtension {
+    /// The level's light constants ([`LEVEL_LIGHT`]).
     #[storage(100, read_only)]
     pub light: Handle<ShaderBuffer>,
     #[uniform(101)]
@@ -47,6 +54,7 @@ pub struct HeliTranslucentExtension {
     pub specular: Handle<Image>,
     #[storage(122, read_only)]
     pub ldr_tonemap: Handle<ShaderBuffer>,
+    /// Drawn into the tone-mapped 8-bit frame (the game's post chain runs).
     pub ldr: bool,
 }
 
@@ -70,6 +78,7 @@ impl MaterialExtension for HeliTranslucentExtension {
         TRANSLUCENT_SHADER.into()
     }
 
+    /// The `translucent*` states (`fxo_dump object_default_skinned.fxo --states`).
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -94,6 +103,10 @@ impl MaterialExtension for HeliTranslucentExtension {
                 operation: BlendOperation::Add,
             },
         });
+        // the technique `translucent` has the TRAN pass only (0x829A8C68); 'TRAN' is the render type `transparency`
+        // (0x83782E28), and a `GameObjectRenderObj`'s `transparency` is the render bin `Translucent`
+        // (`renderbins.xml`), which main.scrape draws in `TranslucentPass_PostParticles`, after the particles
+        // Docs/research/object-shaders.md "The helicopter"
         if key.bind_group_data.ldr {
             target.format = LDR_FRAME_FORMAT;
             fragment.shader_defs.push("SSX_LDR_TRANSLUCENT".into());

@@ -1,6 +1,6 @@
 [package]
 name = "ssx-assets-cli"
-description = "The `ssx-assets` program: Project Avalanche's asset pipeline and mod tools."
+description = "The `ssx-assets` program: Project Avalanche's asset pipeline and mod tools on the command line (setup, extraction, conversion; mod new, check, pack and install; content ids and export)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

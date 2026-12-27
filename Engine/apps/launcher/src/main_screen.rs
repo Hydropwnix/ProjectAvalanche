@@ -52,7 +52,8 @@ impl Launcher {
         }
         let big = self.settings.big_root();
         let profiles_read = !self.profiles.busy() && self.profiles.snapshot.is_some();
-        if profiles_read && std::mem::take(&mut self.auto_play_pending) {
+        let tu_read = self.tu.has_3_02().is_some();
+        if profiles_read && tu_read && std::mem::take(&mut self.auto_play_pending) {
             let link = self.link.take();
             self.start_game(ctx, |s, id| match &link {
                 Some(link) => command::game_with_link(s, &big, id, link),
@@ -97,6 +98,7 @@ impl Launcher {
             && !self.tuner.busy()
             && !self.tu.busy()
             && !self.profiles.busy()
+            && !self.account.settling()
             && !self.updates.as_ref().is_some_and(Updates::busy)
             && !self.install_offer.busy()
             && !self.removal.busy()
@@ -262,12 +264,22 @@ impl eframe::App for Launcher {
         if closed || profiles_opened {
             self.profiles.refresh(&ctx, &self.app_dir);
         }
+        let account_opened = self.page == Page::Settings
+            && self.settings_tab == crate::ui::SettingsTab::Account
+            && (self.last_page != Page::Settings || self.last_settings_tab != crate::ui::SettingsTab::Account);
+        if account_opened {
+            self.account.refresh(&ctx, &self.app_dir);
+        }
+        self.account.poll(&ctx, &self.app_dir);
         self.last_settings_tab = self.settings_tab;
         if self.profiles.poll(&ctx, &self.app_dir) {
             self.profiles_read();
         }
         if self.tu.poll() || self.tu.needs_refresh(&self.tu_root, &big) {
             self.refresh_tu(&ctx);
+        }
+        if self.tu.download.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.last_page = self.page;
         let loading = self.gallery.loading;

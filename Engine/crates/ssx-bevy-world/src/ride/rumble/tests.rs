@@ -104,7 +104,7 @@ fn an_unattended_run_reaches_only_the_named_pad() {
     let mut world = World::new();
     let desk = world.spawn((Gamepad::default(), Name::new("Nacon GC-100"))).id();
     let test = world.spawn((Gamepad::default(), Name::new("test pad"))).id();
-    world.spawn((Gamepad::default(), Name::new("test pad"), ssx_bevy_core::ScriptPad));
+    world.spawn((Gamepad::default(), Name::new("test pad"), ssx_bevy_core::world_bridge::ScriptPad));
     let get = |world: &mut World, target: RumbleTarget, name: Option<&str>, screenshot: bool| {
         world.insert_resource(target);
         world.insert_resource(RumbleTestPad(name.map(str::to_string)));

@@ -709,5 +709,5 @@ impl Player {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests;
+#[cfg(test)]
+mod tests;

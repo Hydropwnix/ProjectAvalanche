@@ -169,11 +169,7 @@ mod tests {
         for (shape, toml_text, _) in SHAPES {
             assert_eq!(toml_text, ssx_content::marker::shapes::marker_toml(shape), "{}", shape.name());
             let mesh = shape_meshes()[&shape].clone().unwrap();
-            let expected = ssx_content::marker::shapes::mesh(shape).positions;
-            assert_eq!(mesh.positions.len(), expected.len(), "{}", shape.name());
-            let close =
-                mesh.positions.iter().zip(&expected).all(|(a, b)| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-5));
-            assert!(close, "{}: {:?} != {:?}", shape.name(), mesh.positions, expected);
+            assert_eq!(mesh.positions, ssx_content::marker::shapes::mesh(shape).positions, "{}", shape.name());
             let t = PortMarkers.load(&shape.id()).unwrap();
             assert_eq!(from_table(t.record().unwrap()).unwrap().look, Look::Shape(shape));
         }

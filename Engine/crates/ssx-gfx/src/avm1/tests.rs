@@ -6,8 +6,8 @@ use ssx_formats::gfx::avm1::{self, Action};
 use super::value::{Value, format_g, number_to_radix, number_to_string, parse_number, to_int32};
 use super::{ACTION_BUDGET, Ctx, NativeHost, Vm};
 use crate::display::Player;
-use crate::display::tests::{empty_lib, movie};
 use crate::library::{Library, MovieId};
+use crate::testkit::{empty_lib, movie};
 
 #[derive(Clone, Copy)]
 enum P<'a> {
@@ -724,7 +724,7 @@ fn geometry_setters_keep_the_record_scaleform_keeps() {
 
 #[test]
 fn a_peek_reads_data_only() {
-    use crate::display::hit::tests::{at, hit_movie};
+    use crate::testkit::{at, hit_movie};
     fn marks(cx: &mut Ctx, _: Value, _: &[Value]) -> Result<Value, super::Fault> {
         let global = Value::Object(cx.vm.global);
         cx.set_member(&global, "ran", Value::Bool(true))?;
@@ -824,6 +824,33 @@ fn a_hosted_bind_is_answered_inside_the_call() {
         queued.iter().map(|q| (q.0, q.1)).collect::<Vec<_>>(),
         [("LocalDataStore", "BindData"), ("Dispatcher", "Action")]
     );
+}
+
+#[test]
+fn dispatcher_action_is_registered_beside_data_action() {
+    let typeof_of = |var: &str, method: &str| {
+        let c = Asm::new().push(&[P::S(var), P::S("Dispatcher")]).op(0x1C).push(&[P::S(method)]).op(0x4E);
+        c.op(0x44).op(0x1D)
+    };
+    let mut c = append(typeof_of("t1", "Action"), typeof_of("t2", "DataAction"));
+    c = append(c, call("q", "Dispatcher", "Action", &[P::S("A_X"), P::I(7)]));
+    c = append(c, call("r", "Dispatcher", "DataAction", &[P::S("dp_x"), P::S("A_Y"), P::I(1)]));
+    let mut w = World::new();
+    w.run(c);
+    assert_eq!((w.text("t1"), w.text("t2")), ("function".to_string(), "function".to_string()));
+    let queued = w.vm.natives.take_queue();
+    let mut cx = w.cx();
+    let mut text = |v: &Value| cx.to_string(v).map(|s| s.to_string()).unwrap_or_default();
+    let got: Vec<(&str, &str, Vec<String>)> =
+        queued.iter().map(|q| (q.0, q.1, q.2.iter().map(&mut text).collect())).collect();
+    assert_eq!(
+        got,
+        [
+            ("Dispatcher", "Action", vec!["A_X".to_string(), "7".to_string()]),
+            ("Dispatcher", "DataAction", vec!["dp_x".to_string(), "A_Y".to_string(), "1".to_string()]),
+        ]
+    );
+    assert_eq!(w.errors(), 0);
 }
 
 #[test]

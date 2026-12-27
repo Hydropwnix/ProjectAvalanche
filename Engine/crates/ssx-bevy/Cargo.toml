@@ -1,6 +1,6 @@
 [package]
 name = "ssx-bevy"
-description = "The game on Bevy: public facade re-exporting the render, UI, audio, world and shell layers."
+description = "The game on Bevy as one package: its layers' features in one place, and the tests over every layer (the shaders composed, the source tree's rules)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,35 +11,18 @@ publish.workspace = true
 doctest = false
 
 [features]
-test-support = ["ssx-bevy-shell/test-support"]
 shader-check = ["ssx-bevy-shell/shader-check"]
-preview-server = ["ssx-bevy-shell/preview-server"]
 net = ["ssx-bevy-shell/net"]
 scripts = ["ssx-bevy-shell/scripts"]
-
-[dependencies]
-ssx-bevy-shell = { path = "../ssx-bevy-shell" }
+preview-server = ["ssx-bevy-shell/preview-server"]
 
 [dev-dependencies]
-bevy = { workspace = true, features = [
-    "std",
-    "multi_threaded",
-    "async_executor",
-    "reflect_auto_register",
-    "bevy_asset",
-    "bevy_log",
-    "bevy_window",
-    "bevy_render",
-    "bevy_core_pipeline",
-    "bevy_pbr",
-    "bevy_anti_alias",
-    "bevy_ui",
-] }
+ssx-bevy-render.workspace = true
+ssx-bevy-shell.workspace = true
+bevy = { workspace = true, features = ["std", "bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
 naga.workspace = true
 wesl.workspace = true
-png.workspace = true
-ssx-core = { workspace = true, features = ["dev-master"] }
-ssx-formats = { workspace = true, features = ["test-fixtures"] }
+ssx-core.workspace = true
 wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
 
 [lints]

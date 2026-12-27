@@ -6,10 +6,10 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::render::view::Tonemapping;
 use bevy::window::{PrimaryWindow, WindowRef};
-use ssx_assets::display::{DisplaySettings, render_size};
+use ssx_config::display::{DisplaySettings, render_size};
 
 use super::DisplayState;
-use crate::render::post::fsr::ScaledScene;
+use ssx_bevy_render::post::fsr::ScaledScene;
 
 const PRESENT_LAYER: usize = 9;
 const PRESENT_ORDER: isize = 1000;
@@ -78,7 +78,8 @@ fn target_image(size: UVec2) -> Image {
     image
 }
 
-type FollowingTargets = (Without<PresentCamera>, Without<ScaledScene>, Without<crate::model_view::ModelViewCamera>);
+type FollowingTargets =
+    (Without<PresentCamera>, Without<ScaledScene>, Without<ssx_bevy_core::model_view::ModelViewCamera>);
 
 fn follow(
     windows: Query<&Window, With<PrimaryWindow>>,

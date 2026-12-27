@@ -1,5 +1,6 @@
 use bevy::input::gamepad::{GamepadInput, GamepadSettings};
 use bevy::prelude::*;
+use ssx_bevy_core::world_bridge::ScriptPad;
 use ssx_ui::game::input::PADS;
 use ssx_ui::game::input::reader::{ButtonFrame, DeviceFrame};
 
@@ -113,8 +114,6 @@ pub fn input_frames(
     ui.input_frame(device, capture.device_frame(usize::from(device), keyboard, start));
 }
 
-pub use ssx_bevy_core::ScriptPad;
-
 type PadQuery<'w, 's> = Query<'w, 's, (Entity, Has<Gamepad>, Has<ScriptPad>), With<GamepadSettings>>;
 
 #[derive(Resource, Default)]
@@ -225,11 +224,11 @@ pub(super) fn rumble_target(
     slots: Res<PadSlots>,
     ui: Res<GameUiRes>,
     shell: Res<super::Shell>,
-    gamepads: Query<Entity, crate::ride::rumble::RealPad>,
+    gamepads: Query<Entity, ssx_bevy_world::ride::rumble::RealPad>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut target: ResMut<crate::ride::rumble::RumbleTarget>,
+    mut target: ResMut<ssx_bevy_world::ride::rumble::RumbleTarget>,
 ) {
-    use crate::ride::rumble::RumbleTarget;
+    use ssx_bevy_world::ride::rumble::RumbleTarget;
     let focused = !slots.focus_follows || window.iter().all(|w| w.focused);
     let next = if shell.exiting.is_some() || !focused {
         RumbleTarget::Pads(Vec::new())

@@ -4,7 +4,7 @@ use anyhow::Result;
 use bevy::image::{ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::render::render_resource::{Sampler, SamplerDescriptor};
 use bevy::render::renderer::{RenderAdapter, RenderDevice};
-use ssx_assets::port_options::AnisotropicFiltering;
+use ssx_config::port_options::AnisotropicFiltering;
 
 use crate::fx_states::SamplerStates;
 

@@ -218,6 +218,7 @@ impl GameUi {
         self.display = class;
         let (w, h) = class.size();
         super::set_display(&mut self.values, w as i32, h as i32);
+        self.values.set_bool(super::hud::eventtimer::IS_WIDESCREEN, class.widescreen);
         let mut cx = vm.ctx(lib, player);
         crate::avm1::natives::set_game_globals(&mut cx, w, h, class.widescreen);
         let vu = view_util(&mut cx);
@@ -231,13 +232,15 @@ impl GameUi {
             return;
         }
         // PORT(choice): a window crossing the 1.55 bound gets the new display at once in `_global`, the UI values
-        // `FE_Display*` and `ViewUtil.mIsWidescreen` (the per-update readers), the kept `RepositionIfSD` clips (205
+        // `FE_Display*` and `RENDER_isWideScreen` and `ViewUtil.mIsWidescreen` (the per-update readers), the event
+        // timer's copy of UI 0x1C7 (its provider reads it at its construction), the kept `RepositionIfSD` clips (205
         // calls in 54 movies) moved by 136, the hint panel's places and the globe's shots for it (the scene's and the
         // peaks'), and every loaded view unloaded and loaded again at the front end's next rest (35 `IsWidescreen`
         // reads in 27 movies, most at a view's initialisation); the port's window; the console's display never changed
         // while the game ran (`XGetVideoMode` once, 0x82FB57A0).
         let moved = move_kept(&mut cx, class.widescreen);
         self.hud.hint.set_wide(&mut cx, class.widescreen);
+        self.hud.eventtimer.set_widescreen(&mut cx, class.widescreen);
         if let Some(fe) = self.fe.as_mut() {
             fe.set_widescreen(class.widescreen);
         }
@@ -267,8 +270,8 @@ impl GameUi {
 mod tests {
     use super::*;
     use crate::avm1::natives::set_game_globals;
-    use crate::display::hit::tests::{at, hit_movie};
-    use crate::display::tests::empty_lib;
+    use ssx_gfx::testkit::empty_lib;
+    use ssx_gfx::testkit::{at, hit_movie};
 
     fn is_widescreen_global(cx: &mut Ctx, _: Value, _: &[Value]) -> R {
         let global = Value::Object(cx.vm.global);

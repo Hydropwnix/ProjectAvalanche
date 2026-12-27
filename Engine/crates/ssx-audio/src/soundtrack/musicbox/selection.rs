@@ -202,7 +202,7 @@ impl Session {
             let v = v.trim();
             v.strip_prefix("0x").map_or_else(|| v.parse().ok(), |h| u32::from_str_radix(h, 16).ok())
         });
-        Self::seeded(fixed.unwrap_or_else(crate::career::random::time_base))
+        Self::seeded(fixed.unwrap_or_else(ssx_assets::career::random::time_base))
     }
 
     pub fn seed(&self) -> u32 {

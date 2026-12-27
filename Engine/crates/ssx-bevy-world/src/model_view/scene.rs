@@ -13,13 +13,14 @@ use ssx_assets::rig_anim::RigClip;
 
 use super::caps::SubjectCost;
 use super::gpu::ViewParts;
+use super::layer;
 use super::load::{Loaded, Rig};
 use super::spec::Orbit;
-use super::{ModelViewCamera, layer};
 use crate::rider::anim::{JointRecord, world_records};
-use crate::rider::material::CharacterMaterial;
 use crate::rider::skin::{PartAssets, spawn_parts};
+use ssx_bevy_core::model_view::ModelViewCamera;
 use ssx_bevy_render::lighting::game::GameLightAssets;
+use ssx_bevy_render::materials::character::CharacterMaterial;
 use ssx_bevy_render::objects::MaterialHandle;
 use ssx_bevy_render::objects::foreground::ForegroundMaterial;
 use ssx_bevy_render::objects::material::ObjectMaterial;
@@ -51,7 +52,7 @@ impl Shared {
     pub fn new(a: &mut SceneAssets) -> Shared {
         let light = GameLightAssets::standalone(&mut a.images, Default::default(), "model view".into());
         let blank = a.images.add(ssx_bevy_render::lighting::local::unlit_textures());
-        let frame = crate::rider::material::idle_frame_bytes().to_vec();
+        let frame = ssx_bevy_render::materials::character::idle_frame_bytes().to_vec();
         let frame = a.buffers.add(ShaderBuffer::new(frame, RenderAssetUsages::RENDER_WORLD));
         Shared { light, blank, frame }
     }

@@ -4,15 +4,15 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use ssx_assets::content::GameContent;
-use ssx_audio::content::audio::AudioScope;
-use ssx_audio::content::audio::stream::{FrameSource, MUSIC_RATE, MusicStream, Positioned, file_source};
+use ssx_audio::content::AudioContent;
+use ssx_audio::content::AudioScope;
+use ssx_audio::content::stream::{FrameSource, MUSIC_RATE, MusicStream, Positioned, file_source};
 use ssx_content::ContentId;
 use ssx_content::user::{FileKind, UserFolder, UserId};
 use ssx_script::host::game::state::{MusicOrder, SongId, SongSource, SongView};
 
-use ssx_audio::AudioContent;
-use ssx_bevy::audio::music::GameAudio;
-use ssx_bevy::audio::music::script_song::{HELD, PLAYING, ScriptSong};
+use ssx_bevy_audio::music::GameAudio;
+use ssx_bevy_audio::music::script_song::{HELD, PLAYING, ScriptSong};
 
 struct Opened {
     src: Box<dyn FrameSource>,

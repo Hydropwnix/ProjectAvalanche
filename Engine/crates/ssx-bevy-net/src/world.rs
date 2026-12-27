@@ -8,10 +8,10 @@ use ssx_net_proto::{Answer, ClientControl, Followed, Ordered, Placement};
 use super::round::{Rounds, waiting};
 use super::send::Sent;
 use super::session::{LAUNCH_WAIT, NetSession, instance_rules, session_level};
-use ssx_bevy::ride::Ride;
-use ssx_bevy::shell::game_level::LevelGame;
-use ssx_bevy::shell::game_mode::GameUiRes;
-use ssx_bevy::shell::live::{LiveEnd, LiveLevel, LiveSession};
+use ssx_bevy_shell::shell::game_level::LevelGame;
+use ssx_bevy_shell::shell::live::{LiveEnd, LiveLevel, LiveSession};
+use ssx_bevy_ui::GameUiRes;
+use ssx_bevy_world::ride::Ride;
 
 #[derive(Resource, Default)]
 pub struct WorldOrders {
@@ -113,7 +113,7 @@ pub fn orders(
                 answer(&mut outbox, Ordered::Place, &outcome);
             }
             SaidOrder::Character(character) => {
-                let outcome = ssx_bevy::shell::relaunch::rider_key(&ui, &character).map(|key| {
+                let outcome = ssx_bevy_shell::shell::relaunch::rider_key(&ui, &character).map(|key| {
                     if let Some(fe) = ui.fe.as_mut() {
                         fe.session_rider = Some(key);
                     }
@@ -171,7 +171,7 @@ fn end(live: &mut LiveSession, why: String) {
 pub fn scene_target(
     live: Res<LiveSession>,
     roster: Res<ClientRoster>,
-    mut target: ResMut<ssx_bevy::world_scene::SceneTarget>,
+    mut target: ResMut<ssx_bevy_shell::world_scene::SceneTarget>,
 ) {
     let view = if live.ending() { None } else { roster.scene.clone() };
     if target.0 != view {
@@ -196,7 +196,7 @@ pub fn props_target(
     roster: Res<ClientRoster>,
     rounds: Res<super::round::Rounds>,
     (clock, timeline): (Res<ssx_net::ServerClock>, Res<ssx_net::lightyear::prelude::LocalTimeline>),
-    mut target: ResMut<ssx_bevy::world_props::PropsTarget>,
+    mut target: ResMut<ssx_bevy_shell::world_props::PropsTarget>,
 ) {
     let view = if live.ending() { None } else { roster.props.as_ref() };
     let time = rounds.step_clock(&clock, &timeline);
@@ -207,7 +207,7 @@ pub fn props_target(
     feed.time = time;
 }
 
-pub fn props_end(live: Option<Res<LiveSession>>, mut target: ResMut<ssx_bevy::world_props::PropsTarget>) {
+pub fn props_end(live: Option<Res<LiveSession>>, mut target: ResMut<ssx_bevy_shell::world_props::PropsTarget>) {
     if live.is_some() {
         if !target.reserve_network {
             target.reserve_network = true;

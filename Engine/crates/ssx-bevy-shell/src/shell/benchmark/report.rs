@@ -279,7 +279,7 @@ impl AudioCounters {
     pub fn now() -> AudioCounters {
         use std::sync::atomic::Ordering::Relaxed;
 
-        use crate::audio::music::stats;
+        use ssx_bevy_audio::music::stats;
         AudioCounters {
             rendered: stats::RENDERED.load(Relaxed),
             rendered_ns: stats::RENDERED_NS.load(Relaxed),

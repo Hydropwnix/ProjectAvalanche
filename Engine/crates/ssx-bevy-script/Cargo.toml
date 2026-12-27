@@ -1,38 +1,51 @@
 [package]
 name = "ssx-bevy-script"
-description = "Project Avalanche's scripted mod support on Bevy: the script host bridge, mod scripts, succession and test input."
+description = "The game on Bevy, the client mods' Luau scripts: the script host's bridge, the scripts' draws, sounds and orders, the packages' succession."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+doctest = false
+
 [features]
-default = []
-net = ["ssx-bevy/net", "dep:ssx-net"]
+net = ["ssx-bevy-shell/net", "dep:ssx-net"]
 
 [dependencies]
-ssx-bevy = { workspace = true, features = ["scripts", "net"] }
-ssx-script.workspace = true
+ssx-bevy-shell = { workspace = true, features = ["scripts"] }
+ssx-bevy-world.workspace = true
+ssx-bevy-ui.workspace = true
+ssx-bevy-audio.workspace = true
+ssx-bevy-render.workspace = true
+ssx-bevy-core.workspace = true
+ssx-script = { workspace = true, features = ["wire"] }
 ssx-content.workspace = true
 ssx-assets.workspace = true
 ssx-audio.workspace = true
+ssx-config = { workspace = true, features = ["content"] }
 ssx-physics.workspace = true
 ssx-ui.workspace = true
-ssx-core.workspace = true
+ssx-gfx.workspace = true
+ssx-core = { workspace = true, features = ["log"] }
 ssx-movie.workspace = true
+ssx-files = { workspace = true, features = ["formats"] }
 ssx-net = { workspace = true, optional = true }
 ssx-net-proto.workspace = true
 ssx-gameplay.workspace = true
 ssx-formats.workspace = true
-ssx-files.workspace = true
 toml.workspace = true
 rfd.workspace = true
 bevy.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 png.workspace = true
-ssx-bevy = { workspace = true, features = ["scripts", "net", "test-support"] }
+ssx-bevy-render = { workspace = true, features = ["testkit"] }
+ssx-bevy-audio = { workspace = true, features = ["testkit"] }
 
 [lints]
 workspace = true

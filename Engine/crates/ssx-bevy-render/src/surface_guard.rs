@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn the_test_switch_reads_its_modes() {
-        use ssx_assets::display::WindowMode;
+        use ssx_config::display::WindowMode;
         assert_eq!(fail::parse("exclusive"), Some(vec![WindowMode::Exclusive]));
         assert_eq!(fail::parse("Exclusive, borderless"), Some(vec![WindowMode::Exclusive, WindowMode::Borderless]));
         assert_eq!(fail::parse("windowed"), Some(vec![WindowMode::Windowed]));

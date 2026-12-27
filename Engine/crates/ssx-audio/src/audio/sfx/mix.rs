@@ -34,6 +34,7 @@ pub struct OutputMix {
     pub sfx_volume: f32,
     pub remix_event_type: i32,
     pub swapped: bool,
+    pub intro: Option<super::intro::Playback>,
     scratch: Vec<f32>,
 }
 
@@ -51,6 +52,7 @@ impl OutputMix {
             sfx_volume: 1.0,
             remix_event_type: 1,
             swapped: false,
+            intro: None,
             scratch: Vec::new(),
         }
     }
@@ -64,6 +66,13 @@ impl OutputMix {
     }
 
     pub fn render_channels(&mut self, out: &mut [f32], channels: usize) {
+        self.render_game(out, channels);
+        if let Some(intro) = self.intro.as_mut() {
+            intro.mix_into(out, channels, super::output::heard_after);
+        }
+    }
+
+    fn render_game(&mut self, out: &mut [f32], channels: usize) {
         out.fill(0.0);
         if self.music_tail.as_ref().is_some_and(|t| t.finished()) {
             self.music_tail = None;
@@ -88,7 +97,7 @@ impl OutputMix {
         }
         if channels != 2 {
             let mut stereo = vec![0.0f32; out.len() / channels * 2];
-            self.render_channels(&mut stereo, 2);
+            self.render_game(&mut stereo, 2);
             for (o, s) in out.chunks_exact_mut(channels).zip(stereo.as_chunks::<2>().0) {
                 (o[0], o[1]) = (s[0], s[1]);
             }

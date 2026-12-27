@@ -1,6 +1,6 @@
-use ssx_ui::library::Library;
-use ssx_ui::render::Renderer;
-use ssx_ui::render::overlay::OverlayDraw;
+use ssx_gfx::library::Library;
+use ssx_gfx::render::Renderer;
+use ssx_gfx::render::overlay::OverlayDraw;
 
 // PORT(choice): a placement's draw takes the pointer only when its colour's alpha after its anchor's fade is at least
 // 1/255, the least step of an 8-bit colour channel: a fainter draw changes no pixel of the window's 8-bit picture by

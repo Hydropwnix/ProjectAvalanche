@@ -4,7 +4,7 @@ use ssx_physics::collision::{CollisionWorld, Hit};
 use super::collision::sweep_hits;
 use super::{CAMERA_TYPE_NORMAL, Chase, MetaState, Snapshot, StepContext, camera_node};
 use crate::camera::graph::{CameraPresets, Inputs, TutorialInputs};
-use crate::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
+use ssx_bevy_core::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
 
 #[derive(Clone, Copy, Debug)]
 pub struct RecordedRider {

@@ -3,7 +3,7 @@ use ssx_content::Kind;
 
 use super::ContentReload;
 use crate::shell::game_mode::GameUiRes;
-use crate::ui::{UiScene, UiSceneState};
+use ssx_bevy_ui::{UiScene, UiSceneState};
 
 pub(crate) fn apply_fonts(scene: &mut UiSceneState, game: Option<&mut ssx_ui::game::GameUi>) -> usize {
     let region = game.as_ref().map_or("na", |g| g.loc.language.font_region());

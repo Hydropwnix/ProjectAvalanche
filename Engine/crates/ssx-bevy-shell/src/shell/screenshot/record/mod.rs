@@ -15,10 +15,10 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::PrimaryWindow;
 
-use crate::audio::music::stats;
 use encode::Encoder;
 use map::{MapWriter, Row};
 use order::Order;
+use ssx_bevy_audio::music::stats;
 use timeline::{Placed, Timeline};
 
 pub const FRAME_RATES: [u32; 2] = [30, 60];
@@ -383,7 +383,7 @@ impl Drop for Recorder {
 fn frame_end(
     mut commands: Commands,
     mut rec: ResMut<Recorder>,
-    ride: Option<Res<crate::ride::Ride>>,
+    ride: Option<Res<ssx_bevy_world::ride::Ride>>,
     real: Res<Time<Real>>,
     window: Query<&Window, With<PrimaryWindow>>,
     mut strategy: ResMut<TimeUpdateStrategy>,

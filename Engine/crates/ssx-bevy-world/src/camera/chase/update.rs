@@ -484,6 +484,49 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_on_a_racer_at_hostile_places_does_not_panic() {
+        let pose = Channels {
+            position: Vec3::new(-8.0, 5.0, 0.0),
+            rotation: Quat::IDENTITY,
+            interest: Vec3::ZERO,
+            fov_deg: 90.0,
+        };
+        let eye = (Quat::IDENTITY, Vec3::ZERO);
+        let layers =
+            Layers { clip: None, signals: NoiseSignals { carving: (0.0, 0.0), wipeout: (0.0, 0.0) }, shake: 0.0 };
+        let places = [
+            Vec3::NAN,
+            Vec3::INFINITY,
+            Vec3::NEG_INFINITY,
+            Vec3::splat(1.1e36),
+            Vec3::splat(-1.1e36),
+            Vec3::new(f32::NAN, f32::NAN, f32::NEG_INFINITY),
+        ];
+        for (camera_type, node) in [(CAMERA_TYPE_NORMAL, CamNode::Normal), (CAMERA_TYPE_15P, CamNode::P15)] {
+            for place in places {
+                let shared = Shared::new(Vec3::ZERO, &CameraPresets::DISC);
+                let mut c = Chase::base(0, shared, MetaState::typed(camera_type), node, pose, eye);
+                for _ in 0..20 {
+                    c.sf_camera(&airborne_at(Vec3::ZERO), (pose.position, pose.rotation), &layers, 2.0);
+                }
+                for k in 0..120 {
+                    let i = Inputs { airborne: k % 2 == 0, velocity: place, speed: f32::NAN, ..airborne_at(place) };
+                    c.sf_camera(&i, (pose.position, pose.rotation), &layers, 2.0);
+                }
+                c.rebuild(camera_type);
+                for _ in 0..20 {
+                    c.sf_camera(&airborne_at(Vec3::ZERO), (pose.position, pose.rotation), &layers, 2.0);
+                }
+                let back = c.sf_camera(&airborne_at(Vec3::ZERO), (pose.position, pose.rotation), &layers, 2.0);
+                ssx_core::eprintln!(
+                    "type {camera_type} after {place}: the pose back on a finite target {:?}",
+                    back.channels
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_rewind_restore_keeps_the_excluded_camera_type() {
         let pose = Channels {
             position: Vec3::new(-8.0, 5.0, 0.0),
@@ -537,7 +580,7 @@ mod tests {
                 pose,
                 eye,
             );
-            let qol = ssx_assets::port_options::Qol { smooth_close_camera: smooth, ..Default::default() };
+            let qol = ssx_config::port_options::Qol { smooth_close_camera: smooth, ..Default::default() };
             let at = |p: Vec3| Inputs { qol, ..airborne_at(p) };
             for _ in 0..40 {
                 c.sf_camera(&at(Vec3::ZERO), (pose.position, pose.rotation), &layers, 2.0);
@@ -571,7 +614,7 @@ mod tests {
             );
             c.meta.ticks_in_intro_cam = 1000.0;
             c.record(5, REWIND_SNAPSHOTS);
-            let qol = ssx_assets::port_options::Qol { keep_camera: keep, ..Default::default() };
+            let qol = ssx_config::port_options::Qol { keep_camera: keep, ..Default::default() };
             let back = Inputs { back_press: true, qol, ..airborne_at(Vec3::ZERO) };
             c.meta(&back, &pose, None, 2.0);
             assert_eq!((c.meta.camera_type, c.picked.take()), (CAMERA_TYPE_15P, Some(CAMERA_TYPE_15P)), "reported");

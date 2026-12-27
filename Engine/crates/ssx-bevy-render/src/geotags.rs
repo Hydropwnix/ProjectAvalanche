@@ -1,3 +1,8 @@
+//! The drop's geotags drawn (`Docs/research/geotags.md`): one entity per placed record, posed by its `GeoCache`
+//! controller and drawn with its object's `object_geotag.fx` `translucent` (`geotag.wesl`) — an offline tier's, or with
+//! the online manager an online schema's, indexed apart (`GeotagObject`); a pickup is logged and queued as a burst for
+//! the particles. Riding: the session's geotags; else opt-in (`SSX_GEOTAGS=on`).
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -7,9 +12,9 @@ use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::{
-    AlphaMode, App, Asset, Assets, Commands, Entity, Handle, Image, IntoScheduleConfigs, Mesh, Mesh3d, MeshMaterial3d,
-    Name, Quat, Query, Reflect, Res, ResMut, Resource, Time, Transform, Vec3, Vec4, Visibility, World, debug, default,
-    error, info, resource_exists, warn,
+    AlphaMode, App, Asset, Assets, Camera, Commands, Entity, GlobalTransform, Handle, Image, IntoScheduleConfigs, Mesh,
+    Mesh3d, MeshMaterial3d, Name, Quat, Query, Reflect, Res, ResMut, Resource, Time, Transform, Vec3, Vec4, Visibility,
+    World, debug, default, error, info, resource_exists, warn,
 };
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
@@ -22,8 +27,8 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use ssx_assets::particles::ParticleNode;
 use ssx_assets::texture_slots::{GEOTAG_EFFECT, GEOTAG_TEXTURE};
-use ssx_assets::track_objects::geotags::{DistanceScale, GeotagAssets, distance_scale, load};
-use ssx_physics::session::geotags::{GeotagData, GeotagRun};
+use ssx_assets::track_objects::geotags::{DistanceScale, GeotagAssets, distance_scale, load, load_online};
+use ssx_physics::session::geotags::{GeotagData, GeotagObject, GeotagRun, GeotagSource};
 
 use crate::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
 use crate::hooks::runtime::{self, HookRequest, HookedMaterial, PipelineEntries};
@@ -43,21 +48,32 @@ pub struct GeotagParams {
     pub light: Vec4,
 }
 
+/// The effects' `Time` (scope `misc`, registered by the device's constructor 0x828D5BC8 at 0x828D5DF8): the frame
+/// clock in seconds as a float32 (0x828F4548), written per frame by [`write_time`] (`geotags.md` §6).
 pub const TIME_BUFFER: Handle<ShaderBuffer> = uuid_handle!("6d2c8e14-3f7a-4b95-a0c1-58e2d9b7f364");
 
+/// A tier's `geotag_tier*_sphere_mat`.
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
 #[bind_group_data(GeotagPipelineKey)]
 pub struct GeotagMaterial {
     #[uniform(0)]
     pub params: GeotagParams,
+    /// `diffuseTexture` = `geotag_sphere_diff` (raw texels: the shader squares green itself).
     #[texture(1)]
     #[sampler(2)]
     pub diffuse: Handle<Image>,
+    /// [`TIME_BUFFER`]: `Time`.
     #[storage(3, read_only)]
     pub time: Handle<ShaderBuffer>,
+    /// Drawn into the tone-mapped 8-bit frame (the game's post chain runs), else into Bevy's HDR target.
     pub ldr: bool,
+    /// A package's hook of the geotag family drawn (its variant's hash once composed and validated: `render::hooks`;
+    /// `content.md` §15.14); `None` the family's own shader.
     pub hook: Option<u64>,
+    /// The hook a package's material in the tier's `geotag_tier*_sphere_mat` place names and the key it is kept
+    /// under, followed while it composes.
     pub hook_wanted: Option<(u64, String)>,
+    /// The rounds of def sets the drawn hook has had admitted (`hooks::runtime::epoch`).
     pub hook_epoch: u64,
 }
 
@@ -82,6 +98,8 @@ impl FollowedMaterial for GeotagMaterial {
     }
 }
 
+/// The geotag family's entry module in a hook variant: the fragment shader (the vertex shader is Bevy's, and the
+/// hologram has no prepass).
 const HOOK_ENTRIES: PipelineEntries = PipelineEntries {
     fragment: "render/geotag/geotag.wesl",
     vertex: None,
@@ -119,6 +137,11 @@ impl Material for GeotagMaterial {
         false
     }
 
+    /// The `translucent` states (`fxo_dump object_geotag.fxo --states`): additive, depth test without the write, no
+    /// culling. The technique `translucent` gives the mesh the `TRAN` pass only (0x829A8C68), 'TRAN' is the render
+    /// type `transparency` (0x83782E28), and `GameObjectRenderObj` `transparency` is the bin `Translucent`
+    /// (`renderbins.xml`), which main.scrape draws in `TranslucentPass_PostParticles`: into the tone-mapped 8-bit
+    /// frame after the particles (`geotags.md` §6).
     fn specialize(
         _pipeline: &MaterialPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -148,6 +171,7 @@ impl Material for GeotagMaterial {
     }
 }
 
+/// A pickup's burst: the tier's particle node (`Collected`'s `ParticleTrack`) at the entity's transform.
 #[derive(Clone, Debug)]
 pub struct GeotagBurst {
     pub entity: usize,
@@ -156,42 +180,70 @@ pub struct GeotagBurst {
     pub rotation: Quat,
 }
 
+/// The bursts not yet taken by the particle system (cleared after a second).
 #[derive(Resource, Default)]
 pub struct GeotagBursts {
     pub pending: Vec<(f32, GeotagBurst)>,
 }
 
 pub struct Loaded {
+    /// The offline tiers' objects, then — with the online manager — the online schemas' ([`Slots`]).
     assets: GeotagAssets,
+    slots: Slots,
     meshes: Vec<Mesh>,
     diffuse: Image,
+    /// The diffuse texture's id and the data folder (the hot reload's recipe).
     diffuse_id: ssx_content::ContentId,
     root: std::path::PathBuf,
     scale: DistanceScale,
     track_key: u32,
     fly: Option<GeotagRun>,
+    /// Per tier: the shader hook a package's material in its material's place names (`content.md` §15.14), followed
+    /// from the spawn as the content changes.
     hooks: Vec<HookSource>,
 }
 
 #[derive(Resource)]
 struct PendingGeotags(Option<Loaded>);
 
+/// Where an entity's object is in the loaded list: the offline tiers first, the online schemas after them.
+#[derive(Clone, Copy, Debug)]
+struct Slots {
+    offline: usize,
+    online: usize,
+}
+
+impl Slots {
+    fn of(&self, object: GeotagObject) -> Option<usize> {
+        match object {
+            GeotagObject::Offline(t) => (t < self.offline).then_some(t),
+            GeotagObject::Online(s) => (s < self.online).then_some(self.offline + s),
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct Geotags {
     tiers: Vec<(Handle<Mesh>, Handle<GeotagMaterial>)>,
-    bursts: Vec<ParticleNode>,
-    entities: Vec<Entity>,
+    slots: Slots,
+    bursts: Vec<Option<ParticleNode>>,
+    /// Per run entity: its Bevy entity (`None`: its object was not loaded).
+    entities: Vec<Option<Entity>>,
+    /// The pickups of each entity handled so far (`GeotagEntity::pickups`: one burst each).
     seen: Vec<u32>,
     scale: DistanceScale,
     track_key: u32,
     fly: Option<GeotagRun>,
+    /// A fresh profile the pickups pay (the ride has no front end's profile).
     profile: ssx_assets::career::Profile,
 }
 
+/// The seed of the random choice for a reproducible run (`SSX_GEOTAG_SEED`); `None`: the game's global generator.
 pub fn seed() -> Option<u32> {
     std::env::var("SSX_GEOTAG_SEED").ok().and_then(|v| v.trim().parse().ok())
 }
 
+/// A `.geom` as a Bevy mesh: positions, unit normals, UV 0 and c0's UBYTE4N lanes in `COLOR` (bytes 3, 2, 1, 0).
 fn to_mesh(m: ssx_assets::object_mesh::ObjectMesh) -> Mesh {
     let mut out = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, m.positions)
@@ -213,9 +265,17 @@ fn to_mesh(m: ssx_assets::object_mesh::ObjectMesh) -> Mesh {
     out
 }
 
-fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
-    let Some(data) = GeotagData::load(root, track)? else { return Ok(None) };
-    let assets = load(root, track)?;
+fn load_all(root: &Path, track: &str, riding: bool, online: bool) -> Result<Option<Loaded>> {
+    let data = GeotagData::load(root, track)?;
+    if data.is_none() && !online {
+        return Ok(None);
+    }
+    let mut assets = load(root, track)?;
+    let offline = assets.objects.len();
+    if online {
+        assets.objects.extend(load_online(root, track)?.objects);
+    }
+    let slots = Slots { offline, online: assets.objects.len() - offline };
     let meshes = assets
         .objects
         .iter()
@@ -225,9 +285,10 @@ fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
         assets.objects[0].material.textures.get(GEOTAG_TEXTURE).with_context(|| format!("no {GEOTAG_TEXTURE}"))?;
     let id = ssx_assets::content::textures::texture_id(tex).with_context(|| format!("{tex:?}: not a texture id"))?;
     let diffuse = texture_2d(&load_chain(root, &id, &ssx_content::texture::Want::PLANE)?, Texels::Linear, default());
-    let track_key = data.track_key;
-    let fly = (!riding)
-        .then(|| GeotagRun::new(Arc::new(data), |_| false, &mut ssx_assets::career::random::Source::seeded(seed())));
+    let track_key = ssx_assets::vault_db::fnv1(&format!("{track}_track"));
+    let fly = data
+        .filter(|_| !riding)
+        .map(|data| GeotagRun::new(Arc::new(data), |_| false, &mut ssx_assets::career::random::Source::seeded(seed())));
     let (diffuse_id, root_dir) = (id, root.to_path_buf());
     let content = ssx_assets::content::GameContent::of(root);
     let hooks = assets
@@ -246,6 +307,7 @@ fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
         .collect();
     Ok(Some(Loaded {
         assets,
+        slots,
         meshes,
         diffuse,
         diffuse_id,
@@ -257,10 +319,13 @@ fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
     }))
 }
 
+/// The shaders of this module, registered as the game embeds them: at its build (below), and through the shell's
+/// `hooks::shaders::embed` for the shader hooks' check (`ssx-shader-check`), which composes them without a game.
 pub fn embed_shaders(app: &mut App) {
     crate::embed_asset(app, "ssx_bevy/render/geotag/geotag.wesl", include_bytes!("geotag/geotag.wesl"));
 }
 
+/// Registers the geotags' spawn (at `LevelStartup`); their update is the shell's system ([`update`], with the ride).
 pub fn register(app: &mut App) {
     embed_shaders(app);
     match app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() {
@@ -282,16 +347,23 @@ pub fn register(app: &mut App) {
             (follow_content::<GeotagMaterial>, runtime::follow_hooks::<GeotagMaterial>).chain(),
         )
         .init_resource::<GeotagBursts>()
-        .add_systems(ssx_bevy_core::LevelStartup, spawn.run_if(resource_exists::<PendingGeotags>));
-    ssx_bevy_core::scoped::<PendingGeotags>(app);
-    ssx_bevy_core::scoped::<Geotags>(app);
+        .add_systems(ssx_bevy_core::level_scope::LevelStartup, spawn.run_if(resource_exists::<PendingGeotags>));
+    ssx_bevy_core::level_scope::scoped::<PendingGeotags>(app);
+    ssx_bevy_core::level_scope::scoped::<Geotags>(app);
 }
 
+/// `Time` for this frame: the renderer's per-frame update (vtable 0x8219D2C0 slot 0, 0x82FB69D8, from
+/// `FSGameRenderBE` 0x8237DCA8 at 0x8237DD74) hands the render loop's clock (`LoopRender` +0x50, ns: zeroed once
+/// when the loop thread starts, 0x83046B20; advanced by each step, 0x83046E00; held at the newest simulation
+/// snapshot, 0x8237DD80…0x8237DDB0) × 1e-9 to 0x828F4548, which stores `frsp(t)`: seconds since boot as a float32
+/// — no wrap, no reset per level, running on through the pause (the simulation stamps a snapshot at every step,
+/// paused or not: 0x823D31C8).
 // PORT(choice): the clock is Bevy's virtual time since the app started (`Time::elapsed_secs_f64`, unwrapped, f32 at
 // the end; its step capped at Bevy's 250 ms), the port's frame clock; the console had its render loop's
 // nanosecond clock since the loop thread started.
 fn write_time(time: Res<Time>, buffers: Res<RenderAssets<GpuShaderBuffer>>, queue: Res<RenderQueue>) {
     if let Some(buffer) = buffers.get(&TIME_BUFFER) {
+        // `frsp`: the double's seconds rounded to a float32
         queue.write_buffer(&buffer.buffer, 0, &(time.elapsed_secs_f64() as f32).to_le_bytes());
     }
 }
@@ -304,12 +376,13 @@ pub fn insert(world: &mut World, loaded: Loaded) {
     world.insert_resource(PendingGeotags(Some(loaded)));
 }
 
-pub fn load_level(big_root: Option<&Path>, track: &str, riding: bool) -> Option<Loaded> {
+/// Loads the track's geotags (any thread), with `online` the online schemas' objects too; `None` without them.
+pub fn load_level(big_root: Option<&Path>, track: &str, riding: bool, online: bool) -> Option<Loaded> {
     if crate::post::env_is("SSX_GEOTAGS", "off") || (!riding && !crate::post::env_is("SSX_GEOTAGS", "on")) {
         return None;
     }
     let root = big_root?;
-    let loaded = match load_all(root, track, riding) {
+    let loaded = match load_all(root, track, riding, online) {
         Ok(Some(l)) => l,
         Ok(None) => {
             info!("geotags: {track} has none");
@@ -401,6 +474,7 @@ fn spawn(
             (meshes.add(mesh), material)
         })
         .collect();
+    // each tier drawn once at the start (`render::warm_up`)
     for (mesh, material) in &tiers {
         let warm = crate::warm_up::draw();
         commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), NotShadowCaster, warm));
@@ -408,6 +482,7 @@ fn spawn(
     let bursts = loaded.assets.objects.iter().map(|o| o.burst.clone()).collect();
     commands.insert_resource(Geotags {
         tiers,
+        slots: loaded.slots,
         bursts,
         entities: Vec::new(),
         seen: Vec::new(),
@@ -418,84 +493,112 @@ fn spawn(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-impl Geotags {
-    pub fn update_ride(
-        &mut self,
-        ride_run: Option<&GeotagRun>,
-        ride_steps: Option<u64>,
-        eye: Option<Vec3>,
-        now: f32,
-        dt: f32,
-        commands: &mut Commands,
-        placed: &mut Query<(&mut Transform, &mut Visibility)>,
-        bursts: &mut GeotagBursts,
-    ) {
-        let g = self;
-        if let Some(run) = g.fly.as_mut() {
-            run.update(dt, Vec3::new(0.0, 1.0e7, 0.0), false);
+/// What the geotags' update reads and writes each frame ([`update`]).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct GeotagUpdate<'w, 's> {
+    commands: Commands<'w, 's>,
+    geotags: Option<ResMut<'w, Geotags>>,
+    cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), ssx_bevy_core::model_view::GameCamera3d>,
+    placed: Query<'w, 's, (&'static mut Transform, &'static mut Visibility)>,
+    bursts: ResMut<'w, GeotagBursts>,
+    time: Res<'w, Time>,
+}
+
+/// Places the entities from the run, scales them by the camera's distance, handles each pickup once (a burst each;
+/// the first logged as paid). `ride_run`: the ride's session's geotags (else the fly run's); `ride_step`: the ride's
+/// step, for the log. The shell's system hands the ride over (the ride is the world's, above this crate), before the
+/// transforms propagate.
+pub fn update(ride_run: Option<&GeotagRun>, ride_step: Option<u64>, update: GeotagUpdate) {
+    let GeotagUpdate { mut commands, geotags, cameras, mut placed, mut bursts, time } = update;
+    let Some(mut g) = geotags else { return };
+    let g = &mut *g;
+    if let Some(run) = g.fly.as_mut() {
+        // nobody to collect them: the player far away
+        run.update(time.delta_secs(), Vec3::new(0.0, 1.0e7, 0.0), false);
+    }
+    let Some(run) = ride_run.or(g.fly.as_ref()) else { return };
+    let eye = cameras.iter().find(|(c, _)| c.is_active).map(|(_, t)| t.translation());
+    let now = time.elapsed_secs();
+    bursts.pending.retain(|(t, b)| {
+        let keep = now - t < 1.0;
+        if !keep {
+            let effect = b.node.lynx.as_ref().map_or("-", |l| l.name.as_str());
+            debug!("geotag burst {effect} at {:.1} ({:?}) not taken by the particle system", b.position, b.rotation);
         }
-        let Some(run) = ride_run.or(g.fly.as_ref()) else { return };
-        bursts.pending.retain(|(t, b)| {
-            let keep = now - t < 1.0;
-            if !keep {
-                let effect = b.node.lynx.as_ref().map_or("-", |l| l.name.as_str());
-                debug!(
-                    "geotag burst {effect} at {:.1} ({:?}) not taken by the particle system",
-                    b.position, b.rotation
-                );
-            }
-            keep
-        });
-        for (i, e) in run.entities.iter().enumerate() {
-            if i == g.entities.len() {
-                let (mesh, material) = g.tiers[e.record.tier].clone();
-                let id = commands
-                    .spawn((
-                        Name::new(format!("geotag {}", e.record.row.id)),
-                        Mesh3d(mesh),
-                        MeshMaterial3d(material),
-                        Transform::from_translation(e.position),
-                        Visibility::Hidden,
-                        NotShadowCaster,
-                    ))
-                    .id();
-                g.entities.push(id);
+        keep
+    });
+    for (i, e) in run.entities.iter().enumerate() {
+        if i == g.entities.len() {
+            let Some((mesh, material)) = g.slots.of(e.source.object()).and_then(|k| g.tiers.get(k)).cloned() else {
+                // (an online entity in a level loaded without the online objects: nothing to draw)
+                warn!("geotag {i}: {:?} not loaded", e.source.object());
+                g.entities.push(None);
                 g.seen.push(0);
                 continue;
-            }
-            if let Ok((mut t, mut vis)) = placed.get_mut(g.entities[i]) {
-                let s = eye.map_or(1.0, |c| g.scale.at(c.distance(e.position)));
-                *t = Transform { translation: e.position, rotation: e.rotation, scale: Vec3::splat(s) };
-                *vis = if e.visible { Visibility::Visible } else { Visibility::Hidden };
-            }
-            if e.pickups <= g.seen[i] {
-                g.seen[i] = e.pickups;
+            };
+            let name = match &e.source {
+                GeotagSource::Disc(r) => format!("geotag {}", r.row.id),
+                GeotagSource::Online(o) => format!("online geotag {}", o.key),
+            };
+            let id = commands
+                .spawn((
+                    Name::new(name),
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
+                    Transform::from_translation(e.position),
+                    Visibility::Hidden,
+                    NotShadowCaster,
+                ))
+                .id();
+            g.entities.push(Some(id));
+            g.seen.push(0);
+            continue;
+        }
+        if let Some(Ok((mut t, mut vis))) = g.entities[i].map(|id| placed.get_mut(id)) {
+            // the distance scale over the transform's own (a placeable preview's 0.25 and its growth)
+            let s = eye.map_or(1.0, |c| g.scale.at(c.distance(e.position))) * e.scale;
+            *t = Transform { translation: e.position, rotation: e.rotation, scale: Vec3::splat(s) };
+            *vis = if e.visible { Visibility::Visible } else { Visibility::Hidden };
+        }
+        // (fewer than handled: a new run's entity)
+        if e.pickups <= g.seen[i] {
+            g.seen[i] = e.pickups;
+            continue;
+        }
+        let first = g.seen[i] == 0;
+        g.seen[i] = e.pickups;
+        let record = match &e.source {
+            GeotagSource::Disc(r) => r,
+            GeotagSource::Online(o) => {
+                // paid by the online manager's list (the game shell), not here
+                info!("online geotag {} (schema {}) collected (ride step {:?})", o.key, o.schema, ride_step);
+                if let Some(node) = g.slots.of(e.source.object()).and_then(|k| g.bursts.get(k)).cloned().flatten() {
+                    bursts
+                        .pending
+                        .push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
+                }
                 continue;
             }
-            let first = g.seen[i] == 0;
-            g.seen[i] = e.pickups;
-            if first {
-                let paid = g.profile.collect_geotag(g.track_key, &e.record.row);
-                info!(
-                    "geotag {} collected (tier {}, ride step {:?}): value {}, paid {paid:?} -> credits {}, collected {} of {}, \
-                     GEOCACHE_ResultList {:?}",
-                    e.record.row.id,
-                    e.record.tier + 1,
-                    ride_steps,
-                    e.record.value,
-                    g.profile.credits(),
-                    g.profile.collected_geotags.len(),
-                    run.data.disc_total,
-                    run.result_list
-                );
-            } else {
-                info!(
-                    "geotag {} collected again (ride step {:?}): no record, nothing paid",
-                    e.record.row.id, ride_steps
-                );
-            }
-            let node = g.bursts[e.record.tier].clone();
+        };
+        if first {
+            let paid = g.profile.collect_geotag(g.track_key, &record.row);
+            info!(
+                "geotag {} collected (tier {}, ride step {:?}): value {}, paid {paid:?} -> credits {}, collected {} of {}, \
+                 GEOCACHE_ResultList {:?}",
+                record.row.id,
+                record.tier + 1,
+                ride_step,
+                record.value,
+                g.profile.credits(),
+                g.profile.collected_geotags.len(),
+                run.data.disc_total,
+                run.result_list
+            );
+        } else {
+            // a touch after a survive loop's reset: the burst again, no record to pay (`GeotagEvent::CollectedAgain`)
+            info!("geotag {} collected again (ride step {:?}): no record, nothing paid", record.row.id, ride_step);
+        }
+        if let Some(node) = g.slots.of(e.source.object()).and_then(|k| g.bursts.get(k)).cloned().flatten() {
             bursts.pending.push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
         }
     }

@@ -165,7 +165,10 @@ impl Cull<'_> {
 pub(super) fn terrain_views(
     lods: Option<Res<TerrainLods>>,
     path: Option<ResMut<TerrainPath>>,
-    mut cameras: Query<(Entity, &Frustum, Has<NoCpuCulling>, &mut VisibleEntities), ssx_bevy_core::GameCamera3d>,
+    mut cameras: Query<
+        (Entity, &Frustum, Has<NoCpuCulling>, &mut VisibleEntities),
+        ssx_bevy_core::model_view::GameCamera3d,
+    >,
     mut lights: Query<(Entity, &CascadesFrusta, &mut CascadesVisibleEntities, Has<GameSun>)>,
 ) {
     let Some(mut path) = path else { return };
@@ -279,7 +282,7 @@ pub(super) fn register(app: &mut App) {
             .before(VisibilitySystems::MarkNewlyHiddenEntitiesInvisible),
     );
     app.add_plugins(super::draw::TerrainDrawPlugin);
-    ssx_bevy_core::scoped::<TerrainPath>(app);
+    ssx_bevy_core::level_scope::scoped::<TerrainPath>(app);
 }
 
 #[cfg(test)]

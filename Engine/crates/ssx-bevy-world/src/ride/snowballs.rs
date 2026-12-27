@@ -6,7 +6,6 @@ use std::f32::consts::TAU;
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::VertexAttributeValues;
-
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use ssx_physics::SIM_HZ;
@@ -16,7 +15,6 @@ use super::Ride;
 use crate::camera::FlyCam;
 use crate::rider::skin::RiderRig;
 use ssx_bevy_render::lighting::game::LEVEL_LIGHT;
-pub use ssx_bevy_render::materials::snow::embed_shaders;
 use ssx_bevy_render::materials::snow::{SnowLit, SnowMaterial};
 
 const RADIUS: f32 = 0.045;
@@ -25,10 +23,6 @@ const CLUMPS: usize = 12;
 const CLOUDS: usize = 3;
 const TRAIL_TIME: f32 = 0.085;
 const TRAIL_LONG: f32 = 5.0;
-
-pub(super) fn register(app: &mut App) {
-    ssx_bevy_render::materials::snow::register(app);
-}
 
 fn lump() -> Option<Mesh> {
     let mut mesh = Sphere::new(1.0).mesh().ico(5).ok()?;

@@ -1,11 +1,12 @@
 pub mod anims;
 mod ant;
+pub mod audio;
 pub mod blocklist;
 pub mod characters;
 pub mod data;
 pub mod dev;
 pub mod dlc;
-pub mod files;
+mod files;
 pub mod fmv;
 pub mod gamemodes;
 pub mod hash;
@@ -20,7 +21,7 @@ pub mod particles;
 pub mod presets;
 pub mod recipes;
 pub mod record_hooks;
-pub mod records;
+mod records;
 pub mod resolve;
 pub mod runtime;
 pub mod script_overrides;
@@ -34,6 +35,8 @@ pub mod tuner;
 pub mod vaults;
 pub mod view;
 
+pub use files::flow_files;
+pub use records::{add_dlc, record_ids, track_source};
 pub use store::GameContent;
 
 use std::collections::BTreeMap;

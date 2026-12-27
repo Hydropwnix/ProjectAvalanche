@@ -7,8 +7,8 @@ use std::time::Duration;
 use bevy::log::{info, warn};
 use ssx_content::texture::{Limits, TextureSettings, decode_file};
 use ssx_content::user::{FileKind, Listing, UserFile, UserFolder};
+use ssx_gfx::image::ImageData;
 use ssx_script::host::game::view::UserImageReport;
-use ssx_ui::image::ImageData;
 
 // PORT(choice): a package's user image is drawn from its largest level within 2 048 a side (the side of the images the
 // scripts draw, `script::draw`'s MAX_SIDE; a picked picture may be 4 096, a movie's picture at most 1 920 × 1 080),

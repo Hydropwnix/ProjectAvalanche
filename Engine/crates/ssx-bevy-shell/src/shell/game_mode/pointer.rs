@@ -5,15 +5,15 @@ use bevy::input::ButtonState;
 use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::{CursorIcon, CursorMoved, CursorOptions, PrimaryWindow, SystemCursorIcon};
-use ssx_ui::avm1::pointer::Cursor;
+use ssx_gfx::avm1::pointer::Cursor;
+use ssx_gfx::geom::RectF;
+use ssx_gfx::render::{ScaleMode, stage_transform};
 use ssx_ui::game::pointer::MouseButton as UiButton;
-use ssx_ui::geom::RectF;
-use ssx_ui::render::{ScaleMode, stage_transform};
 
 pub use places::{PlaceInput, PlaceInputKind, PlaceRegion, PlacementPointer};
 
 use super::GameUiRes;
-use crate::ui::{UiCamera, UiScene};
+use ssx_bevy_ui::{UiCamera, UiScene};
 
 // PORT(choice): a pixel-unit scroll of 40 logical pixels is a wheel notch (a line-unit scroll is one per line); the
 // console has no wheel.

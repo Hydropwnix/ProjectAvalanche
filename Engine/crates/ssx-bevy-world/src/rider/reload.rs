@@ -11,9 +11,9 @@ use ssx_assets::content::characters::dress::dress;
 use ssx_assets::content::characters::ride::package_items;
 use ssx_content::Kind;
 
-use super::material::{CharacterMaterial, RiderShading};
 use super::skin::{GearLight, PartAssets, Redress, RiderRig, SkinnedPart, load_parts, spawn_parts};
 use ssx_bevy_render::lighting::game::GameLightAssets;
+use ssx_bevy_render::materials::character::{CharacterMaterial, RiderShading};
 use ssx_bevy_render::objects::foreground::ForegroundMaterial;
 use ssx_bevy_render::objects::material::ObjectMaterial;
 use ssx_bevy_render::reload::ContentReload;

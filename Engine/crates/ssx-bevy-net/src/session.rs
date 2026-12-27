@@ -9,15 +9,15 @@ use ssx_net_join::browse::{JoinRequest, JoinTask, ServerAddress, Zeroizing};
 use ssx_net_proto::{GhostStyle, Rewinds};
 use ssx_ui::game::fe::ava::browser::NetProgress;
 
-use ssx_bevy::ride::live::{LiveRewinds, LiveRules};
-use ssx_bevy::shell::game_mode::{GameUiRes, NetConnect};
-use ssx_bevy::shell::live::SessionLevel;
-use ssx_bevy::shell::live::{LiveEnd, LiveLevel, LiveOrigin, LiveSession};
+use ssx_bevy_shell::shell::game_mode::{GameUiRes, NetConnect};
+use ssx_bevy_shell::shell::live::SessionLevel;
+use ssx_bevy_shell::shell::live::{LiveEnd, LiveLevel, LiveOrigin, LiveSession};
+use ssx_bevy_world::ride::live::{LiveRewinds, LiveRules};
 
 const MAX_PASSWORD_FILE: u64 = 1024;
 
-// PORT(choice): 60 s (the boot movies run to their end unless skipped, the sign-in waits for its job); tuning: the
-// launch times of real sessions from a cold start; the original has no real-time multiplayer.
+// PORT(choice): 60 s (the Project Avalanche intro's start, a classic front end's boot movie, the sign-in's job);
+// tuning: the launch times of real sessions from a cold start; the original has no real-time multiplayer.
 pub(super) const LAUNCH_WAIT: Duration = Duration::from_secs(60);
 
 enum State {
@@ -38,7 +38,7 @@ pub struct NetSession {
 }
 
 struct Joining {
-    slot: ssx_bevy::shell::session_content::MountSlot,
+    slot: ssx_bevy_shell::shell::session_content::MountSlot,
     progress: std::sync::Arc<ssx_net_join::resources::Progress>,
     options: ssx_net_join::resources::ResourceOptions,
     shown: Option<(u64, u64, ssx_net_join::resources::Step)>,
@@ -95,8 +95,8 @@ impl NetSession {
     pub fn start(spec: JoinSpec, big_root: &Path) -> Result<Self, String> {
         let server = spec.address.to_string();
         let app_dir = ssx_assets::setup::app_dir();
-        let settings = ssx_bevy::shell::session_content::stored_resource_settings();
-        let (with, slot) = ssx_bevy::shell::session_content::resource_join(big_root, &app_dir, settings);
+        let settings = ssx_bevy_shell::shell::session_content::stored_resource_settings();
+        let (with, slot) = ssx_bevy_shell::shell::session_content::resource_join(big_root, &app_dir, settings);
         let (progress, options) = (with.progress.clone(), with.options.clone());
         let title_update = ssx_ui::game::fe::ava::browser::title_update_source();
         let req =
@@ -296,8 +296,13 @@ pub fn drive(
                     #[cfg(feature = "scripts")]
                     {
                         let app_dir = ssx_assets::setup::app_dir();
-                        let allowed = ssx_bevy::shell::session_content::stored_resource_settings().server_scripts;
-                        match ssx_bevy::shell::session_content::live_content(&fetched, &server_key, &app_dir, allowed) {
+                        let allowed = ssx_bevy_shell::shell::session_content::stored_resource_settings().server_scripts;
+                        match ssx_bevy_shell::shell::session_content::live_content(
+                            &fetched,
+                            &server_key,
+                            &app_dir,
+                            allowed,
+                        ) {
                             Ok(c) => live.content = c,
                             Err(e) => {
                                 let why = format!("could not join {}: the server's scripts: {e}", s.server);
@@ -306,7 +311,7 @@ pub fn drive(
                         }
                     }
                     let server = joined.server;
-                    let content = ssx_bevy::shell::session_content::SessionContent {
+                    let content = ssx_bevy_shell::shell::session_content::SessionContent {
                         slot: j.slot,
                         fetched,
                         server,

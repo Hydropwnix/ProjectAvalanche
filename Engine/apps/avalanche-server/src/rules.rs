@@ -109,6 +109,18 @@ pub fn folder(config: &Config, data_dir: &Path) -> PathBuf {
     if config.data_folder.is_absolute() { config.data_folder.clone() } else { data_dir.join(&config.data_folder) }
 }
 
+pub fn folder_ready(folder: &Path) -> Result<(), String> {
+    match std::fs::metadata(folder) {
+        Ok(m) if m.is_dir() => Ok(()),
+        Ok(_) => Err(at_folder(folder, anyhow::anyhow!("not a folder"))),
+        Err(e) => Err(at_folder(folder, e.into())),
+    }
+}
+
+fn at_folder(folder: &Path, e: anyhow::Error) -> String {
+    format!("[data] folder {}: {e:#} (`avalanche-server setup` writes it from the disc)", folder.display())
+}
+
 pub fn prepare(
     config: &Config,
     data_dir: &Path,
@@ -187,14 +199,8 @@ impl ServerRules {
         if let Some(r) = kept {
             return Ok(r);
         }
-        let at = |e: anyhow::Error| {
-            format!("[data] folder {}: {e:#} (`avalanche-server setup` writes it from the disc)", self.folder.display())
-        };
-        match std::fs::metadata(&self.folder) {
-            Ok(m) if m.is_dir() => {}
-            Ok(_) => return Err(at(anyhow::anyhow!("not a folder"))),
-            Err(e) => return Err(at(e.into())),
-        }
+        let at = |e: anyhow::Error| at_folder(&self.folder, e);
+        folder_ready(&self.folder)?;
         let events = ssx_assets::content::data::events::ui_drop_records(&self.folder).map_err(at)?;
         let mut data = RulesData::with_events(&self.folder, events).map_err(at)?;
         data.scripts = Some(ssx_assets::content::script_overrides::script_source(&self.folder));

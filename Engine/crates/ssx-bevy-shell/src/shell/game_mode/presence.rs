@@ -1,7 +1,14 @@
+//! Discord Rich Presence in the game (port feature, round drp1): with `--discord-presence on` (the launcher's switch)
+//! the presence's thread (`ssx_discord::Client`) starts with the game; once per frame the shell, the front end, the
+//! level and the network session are read into a small `Doing` (`ssx_ui::game::presence`), and only when it changes
+//! are its lines made and handed to the thread, which never blocks the frame. Off, nothing here runs and no socket is
+//! opened. The console had no Discord.
+// Docs/architecture/discord.md §6
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
-use ssx_assets::port_options::DiscordPresence;
+use ssx_config::port_options::DiscordPresence;
 use ssx_discord::{Activity, ActivityType, AssetKey, Button, Client, Config, Text, Timing};
 use ssx_ui::game::GameUi;
 use ssx_ui::game::presence::{self as words, Doing, Lines, Menu, Part, Ride, RideNames, Round, Timer};
@@ -14,24 +21,32 @@ use crate::shell::live::LiveSession;
 // (the project's own logo, `Engine/assets/branding/project-avalanche-logo-1024.png`, uploaded in the Developer
 // Portal) and two buttons, the releases and the community server (the user's decisions, 2026-11-15). The console had
 // no Discord.
+/// The Discord application's id.
 pub const APPLICATION_ID: &str = "1571572936433995906";
+/// The large image's art asset key.
 pub const LARGE_IMAGE: &str = "logo";
+/// The large image's hover text.
 pub fn large_text() -> String {
     format!("Project Avalanche {}", ssx_core::build::shown())
 }
+/// The buttons under the presence: label and link.
 pub const BUTTONS: [(&str, &str); 2] = [
     ("Get Project Avalanche", "https://github.com/MnkyArts/ProjectAvalanche/releases"),
     ("Join the Discord", "https://discord.com/invite/XrFGQEfwdJ"),
 ];
 
+/// The presence's thread and what it was last told.
 #[derive(Resource)]
 struct Presence {
     client: Client,
     doing: Option<Doing>,
+    /// When the game started (Unix seconds; none when the clock is before 1970).
     game_start: Option<u64>,
+    /// The run whose timer shows (its launch and restart count) and its start.
     run: Option<((u32, u32), Option<u64>)>,
 }
 
+/// The presence's client for the player's choice: none when off — no thread, no socket, nothing looked for.
 pub(crate) fn client(choice: DiscordPresence, config: Config) -> Option<std::io::Result<Client>> {
     match choice {
         DiscordPresence::Off => None,
@@ -39,6 +54,7 @@ pub(crate) fn client(choice: DiscordPresence, config: Config) -> Option<std::io:
     }
 }
 
+/// The presence for the game (`GameArgs::discord_presence`): its thread started and its system added, or nothing.
 pub(super) fn register(app: &mut App, choice: DiscordPresence) {
     let config = Config {
         client_id: APPLICATION_ID.into(),
@@ -51,20 +67,27 @@ pub(super) fn register(app: &mut App, choice: DiscordPresence) {
         Some(Ok(client)) => {
             info!("presence: Discord Rich Presence is on (the Discord app on this computer, when it runs)");
             app.insert_resource(Presence { client, doing: None, game_start: unix_now(), run: None });
+            #[cfg(feature = "net")]
+            app.add_systems(Update, update.after(super::frame::shell_step).after(super::NetRoundSync));
+            #[cfg(not(feature = "net"))]
             app.add_systems(Update, update.after(super::frame::shell_step));
         }
     }
 }
 
+/// Unix seconds now (none when the clock is before 1970).
 fn unix_now() -> Option<u64> {
     SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
+/// A network session's round as the presence shows it (none outside a session).
 #[cfg(feature = "net")]
-fn round(live: Option<&LiveSession>, status: Option<&super::NetRoundStatus>) -> Option<Round> {
+fn round(live: Option<&LiveSession>, rounds: Option<&super::NetRoundStatus>) -> Option<Round> {
+    use ssx_net_proto::InstanceState;
     live?;
-    let status = status.copied().unwrap_or_default();
-    Some(Round { mode: status.mode, competing: status.competing })
+    let mode = rounds.and_then(|r| r.mode).map(ssx_net_proto::Mode::name);
+    let state = rounds.and_then(|r| r.state);
+    Some(Round { mode, competing: matches!(state, Some(InstanceState::Countdown | InstanceState::Running)) })
 }
 
 #[cfg(not(feature = "net"))]
@@ -72,6 +95,7 @@ fn round(live: Option<&LiveSession>) -> Option<Round> {
     live.map(|_| Round { mode: None, competing: false })
 }
 
+/// What the player is doing this frame.
 fn observe(shell: &Shell, ui: &GameUi, level: Option<&LevelGame>, online: Option<Round>) -> Doing {
     if shell.stage != Stage::Menus {
         let up = shell.stage == Stage::Level && level.is_some_and(LevelGame::is_up);
@@ -92,6 +116,8 @@ fn observe(shell: &Shell, ui: &GameUi, level: Option<&LevelGame>, online: Option
     }
 }
 
+/// The activity of the lines: Playing (or Competing in a session's round), the timer's start, the logo, the buttons;
+/// every text cleaned and bounded (`ssx_discord::Text`).
 fn activity(lines: &Lines, start: Option<u64>) -> Activity {
     let mut a = Activity::new(if lines.competing { ActivityType::Competing } else { ActivityType::Playing });
     a.details = Text::new(&lines.details);
@@ -99,22 +125,24 @@ fn activity(lines: &Lines, start: Option<u64>) -> Activity {
     a.start = start;
     a.large_image = AssetKey::new(LARGE_IMAGE);
     a.large_text = Text::new(&large_text());
+    // (both are valid buttons: the tests check them)
     for b in BUTTONS.into_iter().filter_map(|(label, url)| Button::new(label, url)) {
         a.push_button(b);
     }
     a
 }
 
+/// Once per frame: the doing read; when it changed, its lines made and handed to the presence's thread.
 fn update(
     shell: Res<Shell>,
     mut ui: ResMut<GameUiRes>,
     level: Option<Res<LevelGame>>,
     live: Option<Res<LiveSession>>,
-    #[cfg(feature = "net")] status: Option<Res<super::NetRoundStatus>>,
+    #[cfg(feature = "net")] rounds: Option<Res<super::NetRoundStatus>>,
     mut presence: ResMut<Presence>,
 ) {
     #[cfg(feature = "net")]
-    let online = round(live.as_deref(), status.as_deref());
+    let online = round(live.as_deref(), rounds.as_deref());
     #[cfg(not(feature = "net"))]
     let online = round(live.as_deref());
     let doing = observe(&shell, &ui.0, level.as_deref(), online);
@@ -123,6 +151,7 @@ fn update(
     }
     presence.doing = Some(doing);
     let ui = &mut ui.0;
+    // the ride's names from the launch the shell rides, its results' line from the level's result
     let (names, outcome) = match (doing, shell.launch.as_ref()) {
         (Doing::Ride(r), Some(launch)) => {
             let names = words::ride_names(ui.fe.as_ref(), &mut ui.loc, launch);

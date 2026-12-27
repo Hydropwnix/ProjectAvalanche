@@ -65,7 +65,7 @@ pub fn follow_changes(
     said: Option<Res<ServerSaid>>,
     held: Option<ResMut<SessionContent>>,
     live: Option<ResMut<LiveSession>>,
-    root: Option<Res<super::session_content::SessionRoot>>,
+    root: Option<Res<ssx_bevy_core::world_bridge::SessionRoot>>,
     mut follow: ResMut<Follow>,
 ) {
     let (Some(said), Some(mut held), Some(mut live), Some(root)) = (said, held, live, root) else {

@@ -182,7 +182,7 @@ pub(super) fn prepare(
     mut pipelines: ResMut<SpecializedRenderPipelines<PackagePipelines>>,
     mut buffers: ResMut<DomeBuffers>,
     gpu: Gpu,
-    views: Query<(Entity, &ExtractedView, &Msaa), ssx_bevy_core::GameViewTargets>,
+    views: Query<(Entity, &ExtractedView, &Msaa), ssx_bevy_core::model_view::GameViewTargets>,
 ) {
     let Gpu { cache, images, device, queue, view_uniforms } = gpu;
     let package = settings.as_ref().and_then(|s| s.package.as_ref());

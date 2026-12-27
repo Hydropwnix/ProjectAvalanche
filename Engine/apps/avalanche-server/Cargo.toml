@@ -15,8 +15,6 @@ name = "avalanche-server"
 path = "src/main.rs"
 
 [dependencies]
-ssx-audio.workspace = true
-ssx-modtool.workspace = true
 ssx-net.workspace = true
 ssx-core = { workspace = true, features = ["log"] }
 ssx-net-proto = { workspace = true, features = ["icon"] }
@@ -67,6 +65,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Stor
 ssx-core = { workspace = true, features = ["dev-master"] }
 ssx-net-join.workspace = true
 ssx-assets.workspace = true
+ssx-modtool.workspace = true
 ureq.workspace = true
 ssx-physics.workspace = true
 avalanche-master.workspace = true

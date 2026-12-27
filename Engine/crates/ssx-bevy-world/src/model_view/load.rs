@@ -78,6 +78,7 @@ pub(super) fn load(big_root: &Path, cache: &CareerCache, spec: &ViewSpec) -> Res
     assemble(parts, clip, light, Transform::default(), notes)
 }
 
+#[cfg(feature = "preview-server")]
 pub(super) fn load_preview(
     big_root: &Path,
     cache: &CareerCache,

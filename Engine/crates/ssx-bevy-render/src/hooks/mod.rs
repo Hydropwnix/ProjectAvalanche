@@ -52,7 +52,9 @@ struct SupportModules {
     _handles: Vec<Handle<Shader>>,
 }
 
-pub struct HooksPlugin;
+pub struct HooksPlugin {
+    pub included_entries: compose::IncludedEntries,
+}
 
 impl Plugin for HooksPlugin {
     fn build(&self, app: &mut App) {
@@ -64,7 +66,8 @@ impl Plugin for HooksPlugin {
         let handles =
             support_modules().into_iter().map(|(path, source)| shaders.add(Shader::from_wesl(source, path))).collect();
         app.insert_resource(SupportModules { _handles: handles });
-        app.init_resource::<runtime::HookQueue>().add_systems(Update, (runtime::start, runtime::finish).chain());
+        app.insert_resource(runtime::HookQueue::new(self.included_entries))
+            .add_systems(Update, (runtime::start, runtime::finish).chain());
     }
 }
 
@@ -86,7 +89,7 @@ mod tests {
         assert_eq!(largest_7e3, 31.875);
         assert_eq!(constant("HDR_TARGET_MAX"), largest_7e3 * largest_7e3);
         assert_eq!(constant("HALF_MAX"), (2.0 - 2f32.powi(-10)) * 2f32.powi(15), "f16's largest finite value");
-        assert_eq!(constant("OFFSET_REACH"), ssx_bevy_core::GAME_FAR);
+        assert_eq!(constant("OFFSET_REACH"), ssx_bevy_core::camera::GAME_FAR);
         use ssx_content::shader::look;
         assert_eq!(constant("ECCENTRICITY_MAX"), look::MAX_ECCENTRICITY);
         assert_eq!(constant("SPECULAR_INTENSITY_MAX"), look::MAX_SPECULAR);

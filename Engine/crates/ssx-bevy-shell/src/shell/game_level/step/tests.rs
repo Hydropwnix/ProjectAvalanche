@@ -2,15 +2,15 @@ use bevy::camera::CameraProjection;
 use bevy::prelude::*;
 
 use super::hud_projection;
-use ssx_ui::geom::RectF;
-use ssx_ui::render::{ScaleMode, stage_transform};
+use ssx_gfx::geom::RectF;
+use ssx_gfx::render::{ScaleMode, stage_transform};
 
 #[test]
 fn a_tag_sits_on_its_point_at_every_ratio() {
     let stage = RectF { x0: 0.0, y0: 0.0, x1: 1280.0 * 20.0, y1: 720.0 * 20.0 };
     let world_from_view = Mat4::from_rotation_translation(Quat::from_rotation_y(0.4), Vec3::new(3.0, 12.0, -40.0));
     for (w, h) in [(1024, 768), (1280, 800), (1920, 1080), (2560, 1080), (3440, 1440), (5120, 1440)] {
-        let projection = crate::camera::GameProjection { aspect: w as f32 / h as f32, ..Default::default() };
+        let projection = ssx_bevy_core::camera::GameProjection { aspect: w as f32 / h as f32, ..Default::default() };
         let clip_from_view = projection.get_clip_from_view();
         let cam = hud_projection(clip_from_view, world_from_view, Some(Vec2::new(w as f32, h as f32)));
         let place = stage_transform(stage, (w, h), ScaleMode::NoBorder);

@@ -6,11 +6,11 @@ mod post;
 use std::path::Path;
 
 use anyhow::Result;
+use ssx_assets::career::random::{GameRandom, Source};
 
 use super::SfxEngine;
 pub use super::frontend_tables::{CSIS_EVENTS, UI_SOUNDS};
 use super::settings::{AudioSettings, FE_MUSIC_PICKS};
-use crate::career::random::{GameRandom, Source};
 use crate::music::PathfinderMusic;
 pub use fe_music::*;
 pub use hud_gear::*;
@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn picks_avoid_the_last_piece_and_rotate() {
-        let mut m = FeMusicModule::new(Source::Own(crate::career::random::Mt19937::seeded(1)), [12, 12, 11]);
+        let mut m = FeMusicModule::new(Source::Own(ssx_assets::career::random::Mt19937::seeded(1)), [12, 12, 11]);
         m.refill(70);
         assert_eq!(m.picks[0].last(), Some(&7));
         assert_eq!(m.picks[2].len(), 11);

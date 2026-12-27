@@ -61,11 +61,11 @@ fn the_host_comes_up_only_for_a_session_with_scripts() {
     app.cleanup();
     app.world_mut().run_schedule(PreUpdate);
     assert!(!app.world().contains_resource::<ScriptBridge>(), "single player: no host");
-    let mut live = ssx_bevy::shell::live::LiveSession::default();
-    app.world_mut().insert_resource(ssx_bevy::shell::live::LiveSession::default());
+    let mut live = ssx_bevy_shell::shell::live::LiveSession::default();
+    app.world_mut().insert_resource(ssx_bevy_shell::shell::live::LiveSession::default());
     app.world_mut().run_schedule(PreUpdate);
     assert!(!app.world().contains_resource::<ScriptBridge>(), "a session without scripts: no host");
-    live.content.scripts.push(ssx_bevy::shell::live::ServerScripts {
+    live.content.scripts.push(ssx_bevy_shell::shell::live::ServerScripts {
         name: "hud".into(),
         folder: dir.join("hud"),
         version: ssx_content::ContentHash::of(b"hud"),
@@ -73,7 +73,7 @@ fn the_host_comes_up_only_for_a_session_with_scripts() {
     app.world_mut().insert_resource(live);
     app.world_mut().run_schedule(PreUpdate);
     assert!(!app.world().contains_resource::<ScriptBridge>(), "the player keeps servers' scripts off: no host");
-    app.world_mut().resource_mut::<ssx_bevy::shell::live::LiveSession>().content.scripts_allowed = true;
+    app.world_mut().resource_mut::<ssx_bevy_shell::shell::live::LiveSession>().content.scripts_allowed = true;
     app.world_mut().run_schedule(PreUpdate);
     assert!(app.world().contains_resource::<ScriptBridge>(), "the host is up for the session");
     assert!(app.world().contains_resource::<draw::DrawPool>() && !app.world().contains_resource::<ScriptStarter>());
@@ -86,7 +86,7 @@ fn the_host_comes_up_only_for_a_session_with_scripts() {
 fn nothing_of_a_session_reaches_the_host_before_its_word() {
     use bevy::ecs::system::RunSystemOnce;
     use snapshot::Seen;
-    use ssx_bevy::shell::live::LiveSession;
+    use ssx_bevy_shell::shell::live::LiveSession;
     use ssx_content::policy::ClientScripts;
     use ssx_net::client::ScriptReceived;
     use ssx_script::host::outbox::Body;
@@ -158,7 +158,7 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
     let mut values = ssx_ui::game::values::UiValues::default();
     let mut level2 = super::level2::Level2::default();
     let content = ssx_assets::content::GameContent::of(std::path::Path::new("no-disc"));
-    let audio = ssx_bevy::audio::music::GameAudio::silent();
+    let audio = ssx_bevy_audio::music::GameAudio::silent();
     let menu_music_off = || audio.player.menu_music_off.load(std::sync::atomic::Ordering::Relaxed);
     let mut fx = Effects {
         state: &mut state,
@@ -191,7 +191,7 @@ fn a_suspension_takes_down_everything_the_scripts_left_up() {
     assert_eq!(fx.markers.pending(), Some(1));
     assert_eq!(fx.sounds.waiting(), 1);
     assert!(!fx.state.idle());
-    let title = ssx_ui::text::isolate::wrap("T");
+    let title = ssx_gfx::text::isolate::wrap("T");
     assert!(fx.values.bool(id::HUDMESSAGE_IS_ENABLED) && fx.values.str(id::HUDMESSAGE_TITLE) == title);
     assert!(menu_music_off(), "the menus' own music silent (PR #149)");
     fx.clear();
@@ -285,7 +285,7 @@ fn a_play_music_flood_loads_one_song_at_a_time() {
 #[test]
 fn the_exit_stops_the_host_across_frames() {
     use bevy::ecs::system::RunSystemOnce;
-    use ssx_bevy::shell::game_mode::ExitWait;
+    use ssx_bevy_shell::shell::game_mode::ExitWait;
     let (tx, jobs) = std::sync::mpsc::sync_channel(worker::QUEUE);
     let (_outs, rx) = std::sync::mpsc::sync_channel(1);
     let (ended, done) = std::sync::mpsc::sync_channel(1);

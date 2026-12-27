@@ -28,7 +28,7 @@ pub struct SpeechRandom(Arc<Mutex<Lcg>>);
 
 impl SpeechRandom {
     pub fn boot() -> Self {
-        Self(Arc::new(Mutex::new(Lcg(crate::career::random::time_base()))))
+        Self(Arc::new(Mutex::new(Lcg(ssx_assets::career::random::time_base()))))
     }
 
     pub fn seeded(seed: u32) -> Self {

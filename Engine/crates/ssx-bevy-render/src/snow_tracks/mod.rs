@@ -1,3 +1,8 @@
+//! Rider snow tracks: the game's deformable snow (`DisplacementRenderObj`) run on the CPU ([`model`], [`raster`]) and
+//! handed to the terrain shader as its `LookupTableMap` and `DispTilesMap`; the caster the drawn frame's render state
+//! holds, the displacement pass per 60 Hz frame (`Docs/research/terrain-shader.md` §12; the details: §"Moved from the
+//! code").
+
 pub mod model;
 pub mod raster;
 
@@ -24,12 +29,15 @@ use crate::snow_tracks::model::{
     Caster, CasterTransforms, Changes, MAX_TILES, Noise, TEXELS, TILE_WORLD, TileSystem, UNTOUCHED, disp_map,
 };
 use crate::uploads::{LevelImage, LevelUploads};
-use ssx_bevy_core::RiderRoot;
 use ssx_bevy_core::frame_task::FrameTask;
-use ssx_bevy_core::{CasterContact, RideRenderState};
+use ssx_bevy_core::ride_shared::RiderRoot;
+use ssx_bevy_core::ride_shared::{CasterContact, RideRenderState, RideRenderSync};
 
+/// The game's render loop rate (LoopRender, [0x820076D4] = 60).
 const RENDER_HZ: f32 = 60.0;
 
+/// terrain.wesl's snow-track constants (`g_vTileWorldSizeRecip`,
+/// `g_vLookupMapOffset`); `size`: the lookup's dimensions.
 #[derive(Clone, Copy, Debug, Default, Reflect, ShaderType)]
 pub struct SnowTrackParams {
     pub tile: Vec4,
@@ -48,6 +56,7 @@ enum Upload {
     Slice { layer: u32, x: u32, y: u32, w: u32, h: u32, bytes: Vec<u8> },
 }
 
+/// Shared with the render world: the image handles and the pending copies.
 #[derive(Resource, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct SnowTrackGpu {
@@ -59,26 +68,36 @@ pub struct SnowTrackGpu {
 
 #[derive(Resource)]
 pub struct SnowTracks {
+    /// The tiles and the noise, handed to a task of the compute pool for a frame's displacement passes.
     sim: FrameTask<TrackSim, Passes>,
+    /// The lookup table's width (texels).
     lookup_width: u32,
+    /// The ride's run the tiles belong to (`Ride::run`): a restart's new run starts from untouched snow.
     run: u32,
+    /// 60 Hz render ticks of the ride clock already run.
     ticks: u64,
+    /// Smoothed cost of a frame's update, ms (the system's part and the task's); fragments drawn into `VelDispMap`
+    /// last time.
     pub update_ms: f32,
     pub fragments: usize,
     frames: u64,
 }
 
+/// What a frame's displacement passes change: the tiles, with the displacement noise they read.
 struct TrackSim {
     tiles: TileSystem,
     noise: Vec<f32>,
 }
 
+/// A frame's passes as the task ran them: `VelDispMap`'s fragments (with a caster), the system's and the task's ms.
 struct Passes {
     fragments: Option<usize>,
     system_ms: f32,
     task_ms: f32,
 }
 
+/// The world box the lookup table is sized and placed by: the drop's
+/// bounds, the control cage's box (0x823FEB90, 0x829260A8).
 pub fn drop_world_box<'a>(files: impl IntoIterator<Item = &'a SubdFile>) -> (Vec3, Vec3) {
     let (mut min, mut max) = (Vec3::ZERO, Vec3::ZERO);
     for node in files.into_iter().flat_map(|f| &f.nodes).filter(|n| n.children == [0, 0]) {
@@ -90,16 +109,19 @@ pub fn drop_world_box<'a>(files: impl IntoIterator<Item = &'a SubdFile>) -> (Vec
 }
 
 impl SnowTracks {
+    /// The displacement noise loaded again (the hot reload of `snow_noise_displace`).
     pub fn set_noise(&mut self, noise: Noise) {
         if let Some(sim) = self.sim.settle() {
             sim.noise = noise.tile_sum();
         }
     }
 
+    /// The textures and the simulation for the world box `min`…`max`.
     pub fn new(min: Vec3, max: Vec3, noise: Noise, images: &mut Assets<Image>) -> (SnowTracks, SnowTrackTextures) {
         SnowTracks::from_ahead(TracksAhead::build(min, max, &noise), images)
     }
 
+    /// The tracks made ahead ([`TracksAhead::build`]), their textures added now or queued before.
     pub fn from_ahead(ahead: TracksAhead, images: &mut Assets<Image>) -> (SnowTracks, SnowTrackTextures) {
         let TracksAhead { tiles, noise, lookup, array, params, lookup_width } = ahead;
         let textures =
@@ -117,6 +139,8 @@ impl SnowTracks {
     }
 }
 
+/// The snow tracks of one world box made before the level's spawn: the tiles, the noise's sum per tile pixel and the
+/// two textures (`LookupTableMap`, `DispTilesMap`), built or handed to the level's queue ([`TracksAhead::queue`]).
 pub struct TracksAhead {
     tiles: TileSystem,
     noise: Vec<f32>,
@@ -127,6 +151,7 @@ pub struct TracksAhead {
 }
 
 impl TracksAhead {
+    /// The tiles and the textures for the world box `min`…`max`, untouched.
     pub fn build(min: Vec3, max: Vec3, noise: &Noise) -> TracksAhead {
         let tiles = TileSystem::new(min, max);
         let (w, h) = (tiles.size.x as u32, tiles.size.y as u32);
@@ -148,6 +173,7 @@ impl TracksAhead {
         );
         array.texture_view_descriptor =
             Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..default() });
+        // terrain_default.fxo normalAndAccumulatedDispMapSampler: CLAMP, linear, no mips
         array.sampler = crate::fx_states::sampler(
             "terrain_default",
             "prelight_gbuffer_4SnowTypes_2BaseSurfaces",
@@ -169,12 +195,14 @@ impl TracksAhead {
         }
     }
 
+    /// The two textures into the level's queue (`render::uploads`): the lookup's, then the tiles'.
     pub fn queue(&mut self, uploads: &mut LevelUploads, images: &mut Assets<Image>) {
         self.lookup.queue(uploads, images);
         self.array.queue(uploads, images);
     }
 }
 
+/// Registers the update and the GPU copies; `SSX_SNOW_TRACKS=off` (a debug switch) leaves the snow untouched.
 pub struct SnowTracksPlugin;
 
 impl Plugin for SnowTracksPlugin {
@@ -183,7 +211,7 @@ impl Plugin for SnowTracksPlugin {
         if std::env::var("SSX_SNOW_TRACKS").is_ok_and(|v| v == "off") {
             return;
         }
-        app.add_systems(PostUpdate, update.after(bevy::transform::TransformSystems::Propagate))
+        app.add_systems(PostUpdate, update.after(bevy::transform::TransformSystems::Propagate).after(RideRenderSync))
             .add_systems(Last, finish);
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.add_systems(Render, upload.in_set(RenderSystems::PrepareResources));
@@ -200,6 +228,10 @@ pub fn gpu_resource(textures: &SnowTrackTextures, tracks: &SnowTracks) -> SnowTr
     }
 }
 
+/// The caster of a drawn frame: its render state's (`CharacterRenderObj_SubmitDisplacementCaster` 0x829A7EF0 hands
+/// the pass the state's interface +0x80; `DisplacementRenderObj_RenderObject` 0x82FBFF58 reads it through the getters
+/// +0x4…+0x34 and skips it while +0x3C is clear, 0x82FC01C4…0x82FC01D8) — the last two steps' interpolated with the
+/// drawn pose ([`CasterContact::blend`]).
 fn frame_caster(c: &CasterContact) -> Option<Caster> {
     c.active.then_some(Caster {
         orientation: c.orientation,
@@ -229,6 +261,7 @@ fn update(
     if tracks.run != ride.run {
         restart(&mut tracks, &gpu, ride.run);
     }
+    // the displacement pass of every 60 Hz frame of the ride clock; at most 4 per viewer frame
     let target = (ride.render_time.max(0.0) * RENDER_HZ) as u64;
     let n = target.saturating_sub(tracks.ticks).min(4);
     tracks.ticks = target;
@@ -236,6 +269,7 @@ fn update(
         return;
     }
     let caster = frame_caster(&ride.contact);
+    // the rider pose is the same for this frame's passes: its triangles once
     let triangles = caster.map(|_| {
         let (mut positions, mut tris) = (Vec::new(), Vec::new());
         for root in &roots {
@@ -269,6 +303,9 @@ fn update(
     });
 }
 
+/// A restart (`Ride::run` changed): the level's entity was shut down and built again with a new
+/// `DisplacementRenderObj` (0x823FF9F8 at 0x823FFC30, 0x823FEB90 at 0x823FF40C) — the tiles as a new one has them
+/// ([`TileSystem::restart`]); the new character render state's caster is the ride's (`Ride::respawn`).
 fn restart(tracks: &mut SnowTracks, gpu: &SnowTrackGpu, run: u32) {
     tracks.run = run;
     let Some(sim) = tracks.sim.settle() else { return };
@@ -282,6 +319,7 @@ fn restart(tracks: &mut SnowTracks, gpu: &SnowTrackGpu, run: u32) {
     );
 }
 
+/// The frame's displacement passes joined before the frame's extract (their texel copies are queued by then).
 // PORT(choice): it runs on the main thread (`NonSendMarker`): a join that waits there, while a pool thread runs the
 // passes, takes no thread of Bevy's compute pool from the frame's other systems; the console had no task pool.
 fn finish(_main_thread: NonSendMarker, tracks: Option<ResMut<SnowTracks>>) {
@@ -306,6 +344,7 @@ fn finish(_main_thread: NonSendMarker, tracks: Option<ResMut<SnowTracks>>) {
     }
 }
 
+/// World-space vertices and triangles of the rider's visible meshes (skinned on the CPU as Bevy's skinning does).
 #[allow(clippy::too_many_arguments)]
 fn rider_triangles(
     root: Entity,
@@ -392,6 +431,7 @@ fn queue_uploads(tiles: &TileSystem, changes: &Changes, uploads: &Mutex<Vec<Uplo
     }
 }
 
+/// Render world: copies the pending texels once the images are on the GPU.
 fn upload(gpu: Option<Res<SnowTrackGpu>>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>) {
     let Some(gpu) = gpu else { return };
     let (Some(lookup), Some(tiles)) = (images.get(&gpu.lookup), images.get(&gpu.tiles)) else { return };
@@ -440,6 +480,7 @@ mod tests {
 
     #[test]
     fn drop_box_is_the_leaf_union_with_the_origin() {
+        // a root over two leaves at x > 0: the drop's zeroed box keeps the origin (0x82923E98)
         let file = SubdFile {
             nodes: vec![
                 node([50.0, 0.0, 0.0], [99.0, 99.0, 99.0], [1, 2]),
@@ -454,6 +495,8 @@ mod tests {
         assert_eq!(max, Vec3::new(43.0, 10.0, 34.0));
     }
 
+    /// 0x82FBFF58: a frame whose render state's flag is clear casts nothing; otherwise the pass reads the interface's
+    /// values as the frame interpolated them — the spray as kept, −`VEC_SnowSprayCarving`.
     #[test]
     fn the_frame_casts_its_render_states_caster() {
         let c = CasterContact {

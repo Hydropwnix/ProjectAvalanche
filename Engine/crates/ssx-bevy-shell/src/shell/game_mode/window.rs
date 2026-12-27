@@ -3,8 +3,6 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::winit::{UpdateMode, WinitSettings};
 
-use crate::ui;
-
 const HIDDEN_UPDATES: f64 = 20.0;
 
 #[derive(Resource, Default)]
@@ -46,7 +44,7 @@ pub fn hidden_frame(
     mut occluded: MessageReader<bevy::window::WindowOccluded>,
     mut state: ResMut<WindowHidden>,
     mut settings: ResMut<WinitSettings>,
-    mut scene: ResMut<ui::UiScene>,
+    mut scene: ResMut<ssx_bevy_ui::UiScene>,
     time: Res<Time<Real>>,
 ) {
     if let Some(ev) = occluded.read().last() {

@@ -893,8 +893,8 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::display::tests::{empty_lib, movie, po};
     use crate::library::FrameTag;
+    use crate::testkit::{empty_lib, movie, po};
 
     #[test]
     fn a_text_images_pen_snaps_to_a_pixel_column() {

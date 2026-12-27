@@ -5,7 +5,6 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use ssx_assets::content::GameContent;
 use ssx_assets::content::markers::MarkerLook;
-use ssx_audio::AudioContent;
 use ssx_content::marker::Hit;
 use ssx_content::package::Origin;
 use ssx_content::{ContentHash, ContentId, Kind, Layer, PackageSource};
@@ -63,6 +62,7 @@ pub(super) struct Out {
     pub lines: Vec<(bool, String)>,
     pub looks: Option<Arc<BTreeMap<ContentId, Arc<MarkerLook>>>>,
     pub net: Vec<Message>,
+    #[cfg(feature = "net")]
     pub session: Option<u64>,
     pub local: Option<LocalOut>,
     pub api: u32,
@@ -564,6 +564,7 @@ impl Worker {
             lines: std::mem::take(&mut self.lines),
             looks: self.looks.take(),
             net: std::mem::take(&mut self.net_out),
+            #[cfg(feature = "net")]
             session: self.seen_session(),
             local,
             api: self.host.highest_api(),

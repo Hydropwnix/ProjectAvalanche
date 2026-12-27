@@ -75,11 +75,11 @@ pub(super) fn transform_box(lod: &ObjectLod, t: &Transform) -> (Vec3, Vec3) {
 }
 
 pub fn follow_bodies(
+    c: &ssx_physics::controllers::Controllers,
     lods: &mut ObjectLods,
-    controllers: &ssx_physics::controllers::Controllers,
-    mut update: impl FnMut(Entity, Transform),
+    transforms: &mut Query<&mut Transform>,
 ) {
-    for e in controllers.entities.iter().filter(|e| e.body.is_some()) {
+    for e in c.entities.iter().filter(|e| e.body.is_some()) {
         let Some(slots) = lods.by_position.get(&e.placement_position.to_array().map(f32::to_bits)) else { continue };
         for &i in slots {
             let slot = &mut lods.slots[i];
@@ -89,7 +89,9 @@ pub fn follow_bodies(
             slot.current = Transform { translation: e.position, rotation: e.rotation, scale: slot.current.scale };
             (slot.centre, slot.radius) = transform_bounds(&lods.objects[slot.object], &slot.current);
             for &(entity, _) in slot.entities.iter().flatten() {
-                update(entity, slot.current);
+                if let Ok(mut t) = transforms.get_mut(entity) {
+                    *t = slot.current;
+                }
             }
         }
     }
@@ -369,15 +371,18 @@ pub fn select_lod(thresholds: &[f32], metric: f32) -> Option<usize> {
 pub fn metric_view(camera: &Camera, view: &GlobalTransform) -> Option<(Vec3, f32)> {
     let clip = camera.clip_from_view();
     let (tan_x, tan_y) = (1.0 / clip.x_axis.x.abs(), 1.0 / clip.y_axis.y.abs());
-    let narrower = tan_x < tan_y * ssx_bevy_core::GAME_ASPECT * (1.0 - 1e-4);
-    let tan_min =
-        if narrower { tan_x / ssx_bevy_core::GAME_ASPECT } else { 1.0 / clip.x_axis.x.abs().max(clip.y_axis.y.abs()) };
+    let narrower = tan_x < tan_y * ssx_bevy_core::camera::GAME_ASPECT * (1.0 - 1e-4);
+    let tan_min = if narrower {
+        tan_x / ssx_bevy_core::camera::GAME_ASPECT
+    } else {
+        1.0 / clip.x_axis.x.abs().max(clip.y_axis.y.abs())
+    };
     (tan_min.is_finite() && tan_min > 0.0).then(|| (view.translation(), tan_min))
 }
 
 pub fn size_metric(centre: Vec3, radius: f32, (eye, tan_min): (Vec3, f32)) -> f32 {
     let distance = centre.distance(eye);
-    if distance > 0.0 { radius / (distance * tan_min) } else { f32::INFINITY }
+    if distance == 0.0 { radius * f32::INFINITY } else { radius / (distance * tan_min) }
 }
 
 pub fn game_object_bounds(joints: impl IntoIterator<Item = Vec3>, model_centre: Vec3, model_half: Vec3) -> (Vec3, f32) {
@@ -474,7 +479,7 @@ fn show_slot(
 
 pub(super) fn update_object_lods(
     lods: Option<ResMut<ObjectLods>>,
-    cameras: Query<(&Camera, &GlobalTransform), ssx_bevy_core::GameCamera3d>,
+    cameras: Query<(&Camera, &GlobalTransform), ssx_bevy_core::model_view::GameCamera3d>,
     mut visibility: Query<&mut Visibility>,
     mut object_materials: Query<&mut MeshMaterial3d<ObjectMaterial>>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
@@ -646,5 +651,32 @@ mod tests {
         let (c, r) = placement_bounds(&lod, &p);
         assert!(c.abs_diff_eq(Vec3::new(10.0, 4.0, 0.0), 1e-5));
         assert!((r - 6.0).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    #[test]
+    fn a_centre_that_is_not_a_number_has_no_lod() {
+        let (eye, tan) = (Vec3::new(0.0, 12.0, -10.0), 0.6);
+        let t = [0.5, 0.1, 0.02];
+        for p in [Vec3::NAN, Vec3::new(f32::NAN, f32::NAN, f32::NEG_INFINITY), Vec3::new(3.0, f32::NAN, 0.0)] {
+            let (c, r) = game_object_bounds([p, p + Vec3::Y], Vec3::ZERO, Vec3::ONE);
+            let m = size_metric(c, r, (eye, tan));
+            assert!(m.is_nan(), "{p}: the bounds ({c}, {r}) give the metric {m}");
+            assert_eq!(select_lod(&t, m), None, "{p}");
+            assert_eq!(choose_lod(&t, m, 1.0).0, None, "{p}");
+            assert!(size_metric(Vec3::ZERO, 1.0, (p, tan)).is_nan(), "{p}: the eye");
+        }
+        for p in [Vec3::INFINITY, Vec3::NEG_INFINITY, Vec3::splat(1.1e36), Vec3::splat(-1.1e36)] {
+            let (c, r) = game_object_bounds([p], Vec3::ZERO, Vec3::ONE);
+            let m = size_metric(c, r, (eye, tan));
+            assert!(m.is_nan() || m <= VIEW_SIZE_CULL, "{p}: the bounds ({c}, {r}) give the metric {m}");
+            assert_eq!(choose_lod(&t, m, 1.0).0, None, "{p}");
+        }
+        assert_eq!(size_metric(eye, 1.0, (eye, tan)), f32::INFINITY);
+        assert!(size_metric(eye, 0.0, (eye, tan)).is_nan());
     }
 }

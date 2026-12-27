@@ -26,7 +26,7 @@ fn host_values_reach_a_movie_as_arrays_and_objects() {
         assert!(to_bridge(&bad, 0).is_err(), "{bad:?}");
     }
     let mut deep = n(1.0);
-    for _ in 0..=ssx_ui::avm1::bridge::caps::DEPTH + 1 {
+    for _ in 0..=ssx_gfx::avm1::bridge::caps::DEPTH + 1 {
         deep = NetValue::Table(vec![(n(1.0), deep)]);
     }
     assert!(to_bridge(&deep, 0).unwrap_err().contains("nested"));

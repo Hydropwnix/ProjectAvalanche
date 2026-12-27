@@ -3,7 +3,7 @@ use bevy::render::renderer::RenderDevice;
 use bevy::render::view::{ExtractedWindow, SurfaceData, create_surfaces};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp};
 use bevy::window::{PrimaryWindow, RawHandleWrapper, WindowMode as BevyMode};
-use ssx_assets::display::WindowMode;
+use ssx_config::display::WindowMode;
 
 #[derive(Resource)]
 struct FailIn {

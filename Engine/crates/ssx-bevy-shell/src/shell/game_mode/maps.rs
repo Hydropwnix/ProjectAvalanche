@@ -86,7 +86,7 @@ impl Shell {
         ui: &mut GameUi,
         l: &Launch,
         map: &MapLaunch,
-        live: Option<crate::ride::live::LiveRules>,
+        live: Option<ssx_bevy_world::ride::live::LiveRules>,
         event: Option<MapEvent>,
     ) -> Result<()> {
         let fe = ui.fe.as_ref().context("no front end")?;
@@ -110,7 +110,7 @@ impl Shell {
             subdivide: self.subdivide.unwrap_or(ssx_assets::subdiv::GAME_LEVELS as u32),
             shading: TerrainShading::Game,
             objects: !self.no_objects,
-            drop: crate::render::lighting::DropSelect::Index(0),
+            drop: ssx_bevy_render::lighting::DropSelect::Index(0),
             drop_explicit: false,
             camera: None,
             look_at: None,
@@ -123,6 +123,7 @@ impl Shell {
                 map_mode: event.is_none().then(|| map.mode.clone()),
                 event_key: event.is_some().then_some(l.drop),
                 own_tombstone: event.as_ref().and_then(|_| ssx_ui::game::ride::own_tombstone_for(ui, l.drop)),
+                friend_ghost: event.as_ref().and_then(|e| e.friend_ghost.clone()),
                 own_ghost: event.and_then(|e| e.own_ghost),
                 intro_visits: Some(visits),
                 live,
@@ -131,7 +132,7 @@ impl Shell {
             }),
             character: l.rider.clone(),
             screenshot: false,
-            colour_cubes: crate::render::post::ColourCubes::Game,
+            colour_cubes: ssx_bevy_render::post::ColourCubes::Game,
             map: Some(id.clone()),
         };
         let shots = self.ride_shots.iter().map(|&t| (t, ride_shot_path(&self.shot_dir, n, t))).collect();
@@ -152,7 +153,7 @@ impl Shell {
         let big_root = self.big_root.clone();
         let speech_lang = self.speech_lang;
         let song_flags = fe.music.switches();
-        let openers = Some(crate::audio::music::opener::marks(&fe.profile.mod_state));
+        let openers = Some(ssx_bevy_audio::music::opener::marks(&fe.profile.mod_state));
         let event_type = l.event_type;
         let map_id = id.clone();
         std::thread::Builder::new()
@@ -162,19 +163,19 @@ impl Shell {
                     let data = LevelData::load(&spec)?;
                     let root = Some(big_root.as_path());
                     let m = &data.map_music;
-                    let map_music = crate::audio::music::map::MapMusic {
+                    let map_music = ssx_bevy_audio::music::map::MapMusic {
                         map: Some(&map_id),
                         music: m.music.as_ref(),
                         play: m.play,
                         draw: m.draw,
                         event_type,
                     };
-                    let music = crate::audio::music::map::load_map_level(root, &map_music, &song_flags, openers);
-                    let sfx = crate::audio::sfx::load_level_event(
+                    let music = ssx_bevy_audio::music::map::load_map_level(root, &map_music, &song_flags, openers);
+                    let sfx = ssx_bevy_audio::sfx::load_level_event(
                         root,
                         &data.name,
                         &spec.character,
-                        crate::audio::sfx::SfxLaunch::default(),
+                        ssx_bevy_audio::sfx::SfxLaunch::default(),
                         speech_lang,
                         false,
                     );
@@ -200,6 +201,7 @@ impl Shell {
 
 pub(super) struct MapEvent {
     pub own_ghost: Option<(usize, Option<ssx_assets::ghosts::GhostReplay>)>,
+    pub friend_ghost: Option<ssx_bevy_world::ride::FriendGhost>,
 }
 
 impl Shell {

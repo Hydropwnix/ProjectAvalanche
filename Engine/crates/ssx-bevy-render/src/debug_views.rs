@@ -37,7 +37,7 @@ pub fn colour_cubes() -> crate::post::ColourCubes {
 pub fn render_plugin() -> bevy::render::RenderPlugin {
     use bevy::render::render_resource::WgpuFeatures;
     use bevy::render::settings::RenderCreation;
-    let mut plugin = ssx_bevy_core::render_plugin();
+    let mut plugin = ssx_bevy_core::render_setup::render_plugin();
     if let RenderCreation::Automatic(settings) = &mut plugin.render_creation {
         settings.features |= WgpuFeatures::POLYGON_MODE_LINE;
     }
@@ -64,7 +64,7 @@ mod tests {
 
     #[test]
     fn only_the_viewer_asks_for_line_polygons() {
-        assert_eq!(features(ssx_bevy_core::render_plugin()), WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER);
+        assert_eq!(features(ssx_bevy_core::render_setup::render_plugin()), WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER);
         assert_eq!(
             features(super::render_plugin()),
             WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER | WgpuFeatures::POLYGON_MODE_LINE

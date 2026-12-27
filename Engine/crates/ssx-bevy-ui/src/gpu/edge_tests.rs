@@ -1,5 +1,5 @@
 use bevy::tasks::block_on;
-use ssx_assets::port_options::{UiAntiAliasing, UiLevels};
+use ssx_config::port_options::{UiAntiAliasing, UiLevels};
 
 use super::*;
 use bevy::render::renderer::RenderAdapter;

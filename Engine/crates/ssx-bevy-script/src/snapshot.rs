@@ -12,9 +12,9 @@ use ssx_script::host::game::{
 };
 use ssx_ui::game::hud::billboards::Ghost;
 
-use ssx_bevy::ride::Ride;
-use ssx_bevy::shell::game_level::LevelGame;
-use ssx_bevy::shell::game_mode::GameUiRes;
+use ssx_bevy_shell::shell::game_level::LevelGame;
+use ssx_bevy_ui::GameUiRes;
+use ssx_bevy_world::ride::Ride;
 
 mod heard;
 #[cfg(test)]
@@ -180,7 +180,7 @@ pub(super) fn keys(
     pads: Query<(Entity, &Gamepad)>,
     level: Option<Res<LevelGame>>,
     mut inbox: ResMut<Inbox>,
-    (ui, capture): (Res<GameUiRes>, Option<Res<ssx_bevy::shell::game_mode::MenuCapture>>),
+    (ui, capture): (Res<GameUiRes>, Option<Res<ssx_bevy_shell::shell::game_mode::MenuCapture>>),
 ) {
     use heard::KeyState;
     let (held_back, released) = capture.map_or((false, 0), |c| (c.held(), c.released()));
@@ -263,8 +263,8 @@ pub(super) struct FrameView<'w> {
     time: Res<'w, Time<Real>>,
     ride: Option<Res<'w, Ride>>,
     level: Option<Res<'w, LevelGame>>,
-    live: Option<Res<'w, ssx_bevy::shell::live::LiveSession>>,
-    bots: Option<Res<'w, ssx_bevy::ride::bots::Bots>>,
+    live: Option<Res<'w, ssx_bevy_shell::shell::live::LiveSession>>,
+    bots: Option<Res<'w, ssx_bevy_world::ride::bots::Bots>>,
     #[cfg(feature = "net")]
     poses: Option<Res<'w, ssx_net::client::RemotePoses>>,
     #[cfg(feature = "net")]
@@ -276,7 +276,7 @@ impl FrameView<'_> {
         self.ride.as_deref()
     }
 
-    pub(super) fn live(&self) -> Option<&ssx_bevy::shell::live::LiveSession> {
+    pub(super) fn live(&self) -> Option<&ssx_bevy_shell::shell::live::LiveSession> {
         self.live.as_deref()
     }
 
@@ -353,7 +353,12 @@ impl FrameView<'_> {
         if let Some(race) = &ride.session.bots {
             let bots = self.bots.as_deref();
             let titles = feed.map(|f| &f.rider_titles);
-            let name = |b: &Bot| leaderboard_key(b, titles).map(|key| loc.text(key));
+            let name = |b: &Bot| {
+                leaderboard_key(b, titles).map(|name| match name {
+                    LeaderboardName::Text(key) => loc.text(key),
+                    LeaderboardName::Player(name) => name.to_string(),
+                })
+            };
             f.riders.extend(racer_riders(race, name, |k| bots.is_some_and(|v| v.drawn_racer(race, k))));
         }
         #[cfg(feature = "net")]
@@ -405,11 +410,21 @@ impl FrameView<'_> {
     }
 }
 
-fn leaderboard_key<'a>(b: &Bot, titles: Option<&'a std::collections::BTreeMap<u32, String>>) -> Option<&'a str> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeaderboardName<'a> {
+    Text(&'a str),
+    Player(&'a str),
+}
+
+fn leaderboard_key<'a>(
+    b: &'a Bot,
+    titles: Option<&'a std::collections::BTreeMap<u32, String>>,
+) -> Option<LeaderboardName<'a>> {
     let titles = titles?;
-    match b.request.name {
-        RacerName::Text(key) if b.request.identity_kind() != 1 => Some(key),
-        _ => titles.get(&b.request.character).map(String::as_str),
+    match &b.request.name {
+        RacerName::Text(key) if b.request.identity_kind() != 1 => Some(LeaderboardName::Text(key)),
+        RacerName::Player(name) if b.request.identity_kind() != 1 => Some(LeaderboardName::Player(name)),
+        _ => titles.get(&b.request.character).map(|key| LeaderboardName::Text(key)),
     }
 }
 
@@ -443,7 +458,7 @@ fn hud_ghost_riders(racers: bool, ghosts: Option<&[Ghost]>) -> Vec<RiderView> {
     out
 }
 
-fn level_marker(m: &ssx_bevy::ride::MapMarker) -> ssx_script::host::game::LevelMarker {
+fn level_marker(m: &ssx_bevy_world::ride::MapMarker) -> ssx_script::host::game::LevelMarker {
     let d = &m.look.def;
     ssx_script::host::game::LevelMarker {
         node: m.node.clone(),

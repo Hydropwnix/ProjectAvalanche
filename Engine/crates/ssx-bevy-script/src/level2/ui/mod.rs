@@ -21,7 +21,7 @@ use ssx_ui::game::GameUi;
 pub(crate) use draw::draw;
 
 use super::{Level2, ModSettings};
-use ssx_bevy::shell::game_mode::GameUiRes;
+use ssx_bevy_ui::GameUiRes;
 
 type CanvasKey = (String, String, String);
 
@@ -273,10 +273,10 @@ pub(crate) struct Inputs<'w, 's> {
     mouse: Res<'w, ButtonInput<MouseButton>>,
     pads: Query<'w, 's, (Entity, &'static Gamepad)>,
     time: Res<'w, Time<Real>>,
-    level: Option<Res<'w, ssx_bevy::shell::game_level::LevelGame>>,
-    ride: Option<Res<'w, ssx_bevy::ride::Ride>>,
-    live: Option<Res<'w, ssx_bevy::shell::live::LiveSession>>,
-    capture: Option<Res<'w, ssx_bevy::shell::game_mode::MenuCapture>>,
+    level: Option<Res<'w, ssx_bevy_shell::shell::game_level::LevelGame>>,
+    ride: Option<Res<'w, ssx_bevy_world::ride::Ride>>,
+    live: Option<Res<'w, ssx_bevy_shell::shell::live::LiveSession>>,
+    capture: Option<Res<'w, ssx_bevy_shell::shell::game_mode::MenuCapture>>,
 }
 
 pub(crate) fn run(mut l2: ResMut<Level2>, mut ui: ResMut<GameUiRes>, mut settings: ResMut<ModSettings>, i: Inputs) {

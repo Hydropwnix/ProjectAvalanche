@@ -38,7 +38,7 @@ pub(super) fn shadow_cascades(
 // toward the sun would cast there by the game's rule; it casts nothing here. The console had the one shadow level.
 pub(super) fn cascade_objects(
     lods: Option<Res<ObjectLods>>,
-    cameras: Query<&GlobalTransform, ssx_bevy_core::GameCamera3d>,
+    cameras: Query<&GlobalTransform, ssx_bevy_core::model_view::GameCamera3d>,
     mut suns: Query<(&CascadeFit, &mut CascadesVisibleEntities), With<GameSun>>,
     mut out: Local<[Vec<Entity>; CASCADES]>,
 ) {

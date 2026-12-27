@@ -9,8 +9,8 @@ use ssx_assets::texture_slots;
 use ssx_content::ContentId;
 use ssx_content::shader::look::{EffectGlow, Look, MAX_MASK_SIDE};
 
-use crate::rider::material::{CharacterLook, CharacterMaterial, CharacterShading, NO_PART_MASK};
 use ssx_bevy_render::hooks::runtime::{self, HookRequest};
+use ssx_bevy_render::materials::character::{CharacterLook, CharacterMaterial, CharacterShading, NO_PART_MASK};
 
 // PORT(choice): a look that needs a hook and names none is drawn by the family's template hook
 // (`ssx_content::shader::CHARACTER_TEMPLATE`): entry 0 over the whole material, then the part a mask texel's red
@@ -213,7 +213,7 @@ pub(crate) fn warm_looks(
     hooks: Option<Res<LookHooks>>,
     ride: Option<Res<crate::ride::Ride>>,
     parts: Query<RiderPart, With<crate::rider::skin::PartSlot>>,
-    roots: Query<(), With<crate::rider::visual::RiderRoot>>,
+    roots: Query<(), With<ssx_bevy_core::ride_shared::RiderRoot>>,
     meshes: Res<Assets<Mesh>>,
     mut materials: ResMut<Assets<CharacterMaterial>>,
 ) {
@@ -262,5 +262,5 @@ pub(crate) fn warm_looks(
     info!("look keys: {} hooks, {variants} variants of the rider's parts, {draws} warm-up draws", hooks.len());
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod tests;
+#[cfg(test)]
+pub(crate) mod tests;

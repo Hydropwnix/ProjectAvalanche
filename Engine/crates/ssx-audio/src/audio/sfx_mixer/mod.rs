@@ -30,7 +30,7 @@ const POOL_USER: u32 = 0x8E89_819A;
 const POOL_NAME: u32 = 0x7C56_BE4A;
 
 pub fn voice_patches(big_root: &std::path::Path) -> Result<VoicePatches> {
-    use crate::vault_db::fnv1;
+    use ssx_assets::vault_db::fnv1;
     use ssx_formats::attrib::{FieldData, Schema, Value, Vault, collection};
     let dir = big_root.join("bootcache/data/xenon/attribdb");
     let read = |stem: &str| -> Result<(Vec<u8>, Vec<u8>)> {

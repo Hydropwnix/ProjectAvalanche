@@ -79,7 +79,7 @@ pub(super) fn update(
     keys: Res<ButtonInput<KeyCode>>,
     mut overlay: ResMut<Overlay>,
     bridge: Res<ScriptBridge>,
-    layer: Res<ssx_bevy::ui::UiOverlay>,
+    layer: Res<ssx_bevy_ui::UiOverlay>,
     mut q: Query<(&mut Text, &mut Visibility), With<OverlayText>>,
     mut last: Local<String>,
 ) {

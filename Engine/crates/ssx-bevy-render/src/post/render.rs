@@ -20,7 +20,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ExtractedView, RetainedViewEntity, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
-use ssx_assets::port_options::AntiAliasing;
+use ssx_config::port_options::AntiAliasing;
 
 use super::adapt::{AdaptMode, HdrAdaptation};
 use super::fsr::ScaledScene;
@@ -42,6 +42,23 @@ const BLOOM_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const HDR_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub(super) const FRAME_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 const EXPOSURE_BYTES: u64 = 16;
+
+pub type ParticleDraw = for<'a> fn(
+    &World,
+    &mut RenderContext,
+    &ViewDepthStencilTexture,
+    &TextureView,
+    Option<&TextureView>,
+    BindingResource<'a>,
+    &Buffer,
+    &mut BindGroupCache,
+);
+
+static PARTICLE_DRAW: std::sync::OnceLock<ParticleDraw> = std::sync::OnceLock::new();
+
+pub fn set_particle_draw(draw: ParticleDraw) {
+    let _ = PARTICLE_DRAW.set(draw);
+}
 
 pub(super) fn build(app: &mut App) {
     app.add_plugins((
@@ -702,23 +719,6 @@ fn post_chain(
     }));
 }
 
-pub type ParticleDraw = for<'a> fn(
-    &World,
-    &mut RenderContext,
-    &ViewDepthStencilTexture,
-    &TextureView,
-    Option<&TextureView>,
-    BindingResource<'a>,
-    &Buffer,
-    &mut BindGroupCache,
-);
-
-static PARTICLE_DRAW: std::sync::OnceLock<ParticleDraw> = std::sync::OnceLock::new();
-
-pub fn set_particle_draw(draw: ParticleDraw) {
-    let _ = PARTICLE_DRAW.set(draw);
-}
-
 struct PostRest {
     view: Entity,
     bloom: bool,
@@ -981,7 +981,7 @@ mod tests {
 
     #[test]
     fn a_supersampled_view_keeps_the_quarter_chain_at_the_screens_quarter() {
-        use ssx_assets::port_options::ResolutionScale;
+        use ssx_config::port_options::ResolutionScale;
         for screen in [UVec2::new(1920, 1080), UVec2::new(2560, 1440), UVec2::new(1366, 768)] {
             assert_eq!(chain_quarter(screen, None), quarter_size(screen));
             for r in ResolutionScale::ALL {

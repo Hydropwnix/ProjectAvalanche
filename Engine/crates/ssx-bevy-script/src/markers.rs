@@ -54,7 +54,7 @@ impl MarkerScene {
         self.pending.get_or_insert(all);
     }
 
-    pub(super) fn set_level(&mut self, package: &str, markers: &[ssx_bevy::ride::MapMarker]) {
+    pub(super) fn set_level(&mut self, package: &str, markers: &[ssx_bevy_world::ride::MapMarker]) {
         self.level_looks = markers.iter().map(|m| (m.look.id.clone(), Arc::clone(&m.look))).collect();
         self.level = markers
             .iter()
@@ -138,7 +138,7 @@ pub(super) fn warm(
             Name::new("warm-up: a script's marker"),
             Mesh3d(mesh.clone()),
             MeshMaterial3d(material),
-            ssx_bevy::render::warm_up::draw(),
+            ssx_bevy_render::warm_up::draw(),
         ));
     }
 }
@@ -217,7 +217,7 @@ pub(super) fn sync(
     }
 }
 
-pub(super) fn level(mut scene: ResMut<MarkerScene>, ride: Option<Res<ssx_bevy::ride::Ride>>) {
+pub(super) fn level(mut scene: ResMut<MarkerScene>, ride: Option<Res<ssx_bevy_world::ride::Ride>>) {
     match ride {
         Some(r) if r.is_added() => match &r.map {
             Some(m) => {
@@ -233,7 +233,7 @@ pub(super) fn level(mut scene: ResMut<MarkerScene>, ride: Option<Res<ssx_bevy::r
 
 const GATE_LOOK: &str = "ava:marker/gate";
 
-pub(super) fn gates(mut scene: ResMut<MarkerScene>, ride: Option<Res<ssx_bevy::ride::Ride>>) {
+pub(super) fn gates(mut scene: ResMut<MarkerScene>, ride: Option<Res<ssx_bevy_world::ride::Ride>>) {
     let at = ride.as_deref().and_then(next_gate);
     if at == scene.gate.as_ref().map(|(a, _)| *a) {
         return;
@@ -249,7 +249,7 @@ pub(super) fn gates(mut scene: ResMut<MarkerScene>, ride: Option<Res<ssx_bevy::r
     scene.level_changed = true;
 }
 
-fn next_gate(ride: &ssx_bevy::ride::Ride) -> Option<GateAt> {
+fn next_gate(ride: &ssx_bevy_world::ride::Ride) -> Option<GateAt> {
     let m = ride.map.as_ref()?;
     if m.gates.checkpoints.is_empty() || ride.session.event.result.is_some() {
         return None;
@@ -264,7 +264,7 @@ fn next_gate(ride: &ssx_bevy::ride::Ride) -> Option<GateAt> {
 // sphere's diameter; the look scales uniformly, so as tall), facing a box's +Z or, for a sphere, the way from the gate
 // before it (else to the one after it, else +Z); tuning: how map authors want their gates shown (a marker look per map
 // or gamemode would be the user's call); the game has no checkpoint.
-fn gate_view(ride: &ssx_bevy::ride::Ride, at: GateAt) -> Option<MarkerView> {
+fn gate_view(ride: &ssx_bevy_world::ride::Ride, at: GateAt) -> Option<MarkerView> {
     use ssx_physics::triggers::VolumeShape;
     let m = ride.map.as_ref()?;
     let world = ride.world();
@@ -301,7 +301,7 @@ fn gate_view(ride: &ssx_bevy::ride::Ride, at: GateAt) -> Option<MarkerView> {
 pub(super) fn animate(
     scene: Res<MarkerScene>,
     time: Res<Time<Real>>,
-    cameras: Query<&GlobalTransform, ssx_bevy::model_view::GameCamera3d>,
+    cameras: Query<&GlobalTransform, ssx_bevy_core::model_view::GameCamera3d>,
     mut q: Query<(&MarkerVisual, &mut Transform, &mut Visibility)>,
 ) {
     let t = time.elapsed_secs();
@@ -335,7 +335,7 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
 
     use super::*;
-    use ssx_bevy::ride::MapMarker;
+    use ssx_bevy_world::ride::MapMarker;
 
     fn look(name: &str) -> Arc<MarkerLook> {
         let id: ContentId = format!("pack:marker/{name}").parse().unwrap();

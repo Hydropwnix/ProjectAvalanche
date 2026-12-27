@@ -2,10 +2,10 @@ use bevy::prelude::*;
 
 use super::pause::pause_now;
 use super::{CameraTypeLink, LevelGame};
-use crate::audio::music::frontend::FrontEndAudio;
-use crate::camera::FlyCam;
-use crate::ride::Ride;
 use crate::shell::game_mode::GameUiRes;
+use ssx_bevy_audio::music::frontend::FrontEndAudio;
+use ssx_bevy_world::camera::FlyCam;
+use ssx_bevy_world::ride::Ride;
 use ssx_ui::game::GameUi;
 use ssx_ui::game::sim_hold::SimHold;
 
@@ -30,7 +30,7 @@ fn hud_projection(
     }
     rows[3][2] = (rows[3][3] - NEAR) * s;
     if let Some(v) = viewport {
-        let (k, _) = ssx_ui::render::stage_scale((1280.0, 720.0), (v.x, v.y), ssx_ui::render::ScaleMode::NoBorder);
+        let (k, _) = ssx_gfx::render::stage_scale((1280.0, 720.0), (v.x, v.y), ssx_gfx::render::ScaleMode::NoBorder);
         let (kx, ky) = (v.x / k / 1280.0, v.y / k / 720.0);
         for row in &mut rows {
             row[0] *= kx;
@@ -43,7 +43,7 @@ fn hud_projection(
 pub(super) fn prompt_step(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     pads: Query<(Entity, &Gamepad)>,
-    mode: Option<Res<crate::camera::CameraMode>>,
+    mode: Option<Res<ssx_bevy_world::camera::CameraMode>>,
     mut level: ResMut<LevelGame>,
     ride: Option<ResMut<Ride>>,
     ui: Res<GameUiRes>,
@@ -51,7 +51,7 @@ pub(super) fn prompt_step(
     let (Some(mut ride), l) = (ride, &mut *level) else { return };
     let Some(p) = l.prompts.as_mut().filter(|_| l.up && !l.results_posted && !ride.hold) else { return };
     p.step(f64::from(ride.seconds()), l.clock, &ui.0, &ride, keys.bypass_change_detection());
-    let chase = mode.is_none_or(|m| *m == crate::camera::CameraMode::Chase);
+    let chase = mode.is_none_or(|m| *m == ssx_bevy_world::camera::CameraMode::Chase);
     ride.read_by_test_player(&keys, &pads, chase);
 }
 
@@ -61,11 +61,11 @@ pub(super) fn feed_step(
     mut ui: ResMut<GameUiRes>,
     cams: Query<(&Camera, &GlobalTransform), With<FlyCam>>,
     mut audio: Option<ResMut<FrontEndAudio>>,
-    mut ghost_models: Option<ResMut<crate::rider::ghosts::Ghosts>>,
+    mut ghost_models: Option<ResMut<ssx_bevy_world::rider::ghosts::Ghosts>>,
     (link, bots, paused_frames): (
         Option<ResMut<CameraTypeLink>>,
-        Option<Res<crate::ride::bots::Bots>>,
-        Res<crate::ride::PausedFrames>,
+        Option<Res<ssx_bevy_world::ride::bots::Bots>>,
+        Res<ssx_bevy_world::ride::PausedFrames>,
     ),
 ) {
     let l = &mut *level;
@@ -100,7 +100,15 @@ pub(super) fn feed_step(
         }
     }
     let clock = &ride.session.event.clock;
-    let (ghosts, racers) = l.ghosts.step(clock.seconds, clock.ms(), &ride.world().triggers, &mut ui.loc);
+    let feed = ride.session.recorder.now();
+    let rival = ssx_ui::game::ride::RivalStep {
+        feed,
+        seconds: clock.seconds,
+        ms: clock.ms(),
+        dt_ticks: e.dt,
+        race_start: e.race_start,
+    };
+    let (ghosts, racers) = l.ghosts.step(rival, &ride.world().triggers, &mut ui.loc);
     let explore = ssx_physics::event::shows_explore_ghosts(ride.session.event.setup.event_type);
     l.feed.ghost_racers = if explore { racers } else { Vec::new() };
     let ui_loc = &mut ui.loc;
@@ -124,6 +132,7 @@ pub(super) fn feed_step(
                 })
                 .collect();
             list.extend(b.live.billboards());
+            list.extend(b.streamed.billboards());
             list
         }),
         _ => listed.then(|| match ghost_models.as_mut().filter(|_| explore) {
@@ -167,10 +176,24 @@ pub(super) fn feed_step(
                     });
                 info!(
                     "level: geotag {id} picked up ({value} credits): paid {paid:?}, USER_bank {}, GEOCACHE_ResultList {:?}",
-                    ui.values.int(0x228),
+                    ssx_ui::game::bank::balance(&ui.values),
                     ui.values.ints(ssx_ui::game::values::id::GEOCACHE_RESULT_LIST)
                 );
             }
+        }
+    }
+    if let Some(g) = ride.session.geotags.as_mut().filter(|g| g.placing.is_some()) {
+        let paused = l.paused;
+        match l.sim_hold.as_mut() {
+            Some(hold) => hold.run(ui, |ui| ui.geotag_ride_step(g, paused)),
+            None => ui.geotag_ride_step(g, paused),
+        }
+    }
+    let course = ride.session.event.setup.course;
+    if let Some(t) = ride.session.tombstones.as_mut().filter(|t| t.online.is_some()) {
+        match l.sim_hold.as_mut() {
+            Some(hold) => hold.run(ui, |ui| ui.geotag_tombstone_step(t, course)),
+            None => ui.geotag_tombstone_step(t, course),
         }
     }
     if l.result.is_none()

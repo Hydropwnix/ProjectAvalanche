@@ -55,7 +55,7 @@ pub struct PadRumbleOut {
     step: u64,
 }
 
-pub type RealPad = (With<Gamepad>, Without<ssx_bevy_core::ScriptPad>);
+pub type RealPad = (With<Gamepad>, Without<ssx_bevy_core::world_bridge::ScriptPad>);
 
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub enum RumbleTarget {

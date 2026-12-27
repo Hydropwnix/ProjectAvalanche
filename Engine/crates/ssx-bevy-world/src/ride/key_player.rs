@@ -175,7 +175,13 @@ pub(super) fn test_pad(
         return;
     }
     let Some(mut pad) = pad else {
-        let id = commands.spawn((Name::new("test pad"), ssx_bevy_core::ScriptPad, ssx_bevy_core::LevelEntity)).id();
+        let id = commands
+            .spawn((
+                Name::new("test pad"),
+                ssx_bevy_core::world_bridge::ScriptPad,
+                ssx_bevy_core::level_scope::LevelEntity,
+            ))
+            .id();
         let connection = GamepadConnection::Connected { name: "test pad".into(), vendor_id: None, product_id: None };
         connect.write(GamepadConnectionEvent::new(id, connection));
         commands.insert_resource(TestPad { id, travel: 0.0 });

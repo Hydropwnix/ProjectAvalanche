@@ -25,13 +25,21 @@ impl Folder for DirFolder<'_> {
         PathBuf::from(".")
     }
 
+    #[cfg(unix)]
     fn create_new(&self, name: &OsStr, mode: u32) -> io::Result<File> {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true).follow(FollowSymlinks::No);
-        #[cfg(unix)]
         cap_std::fs::OpenOptionsExt::mode(&mut options, mode);
-        #[cfg(not(unix))]
-        let _ = mode;
+        Ok(self.0.open_with(name, &options)?.into_std())
+    }
+
+    #[cfg(windows)]
+    fn create_new(&self, name: &OsStr, mode: u32) -> io::Result<File> {
+        if sys::owner::wanted(mode) {
+            return sys::owner::create_in(self.0, name);
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true).follow(FollowSymlinks::No);
         Ok(self.0.open_with(name, &options)?.into_std())
     }
 
@@ -84,8 +92,16 @@ impl Folder for DirFolder<'_> {
     }
 
     #[cfg(windows)]
-    fn mode_of(&self, _name: &OsStr) -> Option<u32> {
-        None
+    fn mode_of(&self, name: &OsStr) -> Option<u32> {
+        use cap_std::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, READ_CONTROL};
+        let mut options = OpenOptions::new();
+        options.follow(FollowSymlinks::No);
+        options
+            .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+            .share_mode(sys::SHARE_ALL)
+            .custom_flags(sys::NO_FOLLOW);
+        sys::mode_of_file(&self.0.open_with(name, &options).ok()?.into_std())
     }
 
     #[cfg(unix)]

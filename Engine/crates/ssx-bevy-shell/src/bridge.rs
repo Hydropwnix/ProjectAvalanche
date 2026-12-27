@@ -1,83 +1,39 @@
+//! The renderer's frame systems that read the ride (pull request #185): the renderer's crate is below the world's,
+//! which owns the ride, so these systems hand the renderer the ride's parts each frame — the placed objects' rigid
+//! bodies, the local lights' controllers, the geotags' run — in the schedule and the order the renderer registered
+//! them in before.
+
 use bevy::asset::AssetEventSystems;
 use bevy::prelude::*;
-use bevy::render::storage::ShaderBuffer;
 use bevy::transform::TransformSystems;
-use ssx_bevy_core::GameCamera3d;
+use ssx_bevy_render::geotags::GeotagUpdate;
+use ssx_bevy_render::lighting::local::{ControllerLights, DynamicLightsUpload};
+use ssx_bevy_render::objects::{ObjectBodiesSet, ObjectLods};
+use ssx_bevy_world::ride::Ride;
 
-use crate::render::geotags::{GeotagBursts, Geotags};
-use crate::render::lighting::local::{DynamicLightsUpload, LiveLights, LocalLightBytes, LocalLightPatches};
-use crate::render::objects::{ObjectBodiesSet, ObjectLods};
-use crate::ride::Ride;
-
+/// Each frame: placements whose rigid body moved take its position and orientation (`collision.md` §7.6).
 fn follow_bodies(ride: Option<Res<Ride>>, lods: Option<ResMut<ObjectLods>>, mut transforms: Query<&mut Transform>) {
     let (Some(ride), Some(mut lods)) = (ride, lods) else { return };
-    let Some(controllers) = ride.session.controllers.as_ref() else { return };
-    crate::render::objects::follow_bodies(&mut lods, controllers, |entity, transform| {
-        if let Ok(mut current) = transforms.get_mut(entity) {
-            *current = transform;
-        }
-    });
+    let Some(c) = ride.session.controllers.as_ref() else { return };
+    ssx_bevy_render::objects::follow_bodies(c, &mut lods, &mut transforms);
 }
 
-fn follow_local_light_controllers(
-    ride: Option<Res<Ride>>,
-    time: Res<Time>,
-    mut live: ResMut<LiveLights>,
-    bytes: Option<ResMut<LocalLightBytes>>,
-    mut buffers: ResMut<Assets<ShaderBuffer>>,
-    mut patches: ResMut<LocalLightPatches>,
-) {
-    let Some(mut bytes) = bytes else { return };
-    let controllers = ride.as_deref().and_then(|r| r.session.controllers.as_ref());
-    crate::render::lighting::local::follow_controllers(
-        controllers,
-        &time,
-        &mut live,
-        &mut bytes,
-        &mut buffers,
-        &mut patches,
-    );
+/// Each frame before the upload: the entities' light switches into the controlled records and the light-track clock
+/// (the ride's controllers while it runs, else the level's offline ones).
+fn follow_light_controllers(ride: Option<Res<Ride>>, lights: ControllerLights) {
+    let controllers = ride.as_deref().map(|r| r.session.controllers.as_ref());
+    ssx_bevy_render::lighting::local::follow_controllers(controllers, lights);
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update_geotags(
-    mut commands: Commands,
-    geotags: Option<ResMut<Geotags>>,
-    ride: Option<Res<Ride>>,
-    cameras: Query<(&Camera, &GlobalTransform), GameCamera3d>,
-    mut placed: Query<(&mut Transform, &mut Visibility)>,
-    mut bursts: ResMut<GeotagBursts>,
-    time: Res<Time>,
-) {
-    let Some(mut geotags) = geotags else { return };
-    let eye = cameras.iter().find(|(c, _)| c.is_active).map(|(_, t)| t.translation());
-    let ride_run = ride.as_ref().and_then(|r| r.session.geotags.as_ref());
-    let ride_steps = ride.as_ref().map(|r| r.steps);
-    geotags.update_ride(
-        ride_run,
-        ride_steps,
-        eye,
-        time.elapsed_secs(),
-        time.delta_secs(),
-        &mut commands,
-        &mut placed,
-        &mut bursts,
-    );
+/// Places the geotags from the ride's run (else the fly run's), scales them, handles each pickup once.
+fn update_geotags(ride: Option<Res<Ride>>, update: GeotagUpdate) {
+    let run = ride.as_ref().and_then(|r| r.session.geotags.as_ref());
+    ssx_bevy_render::geotags::update(run, ride.as_ref().map(|r| r.steps), update);
 }
 
-fn sync_ui_editor_draws(
-    ui: Option<Res<crate::shell::game_mode::GameUiRes>>,
-    mut editor: ResMut<ssx_bevy_ui::UiEditorDraws>,
-) {
-    let draws = ui.as_deref().map(|g| g.hud_editor_draws()).unwrap_or_default();
-    if editor.0 != draws {
-        editor.0 = draws;
-    }
-}
-
+/// Registers the systems (once, with the level's plugins).
 pub fn register(app: &mut App) {
     app.add_systems(PostUpdate, follow_bodies.in_set(ObjectBodiesSet).before(TransformSystems::Propagate))
-        .add_systems(PostUpdate, follow_local_light_controllers.before(DynamicLightsUpload).before(AssetEventSystems))
-        .add_systems(PostUpdate, update_geotags.before(TransformSystems::Propagate))
-        .add_systems(PostUpdate, sync_ui_editor_draws.before(ssx_bevy_ui::build_frame));
+        .add_systems(PostUpdate, follow_light_controllers.before(DynamicLightsUpload).before(AssetEventSystems))
+        .add_systems(PostUpdate, update_geotags.before(TransformSystems::Propagate));
 }

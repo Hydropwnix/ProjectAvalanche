@@ -6,8 +6,8 @@ use ssx_content::ContentId;
 use ssx_net_proto::props::PropsView;
 use ssx_physics::collision::{PlacedLayer, PlacedProp, PropObject};
 
-use crate::render::objects::{PropModelReserve, ScriptModel, ScriptObjects};
-use crate::ride::Ride;
+use ssx_bevy_render::objects::{PropModelReserve, ScriptModel, ScriptObjects};
+use ssx_bevy_world::ride::Ride;
 
 pub const MAX_LAYER_TRIANGLES: usize = 32_768;
 pub const PROP_SLOTS: usize = ssx_net_proto::props::MAX_PROPS;
@@ -72,7 +72,7 @@ pub struct PropsSet;
 
 pub fn register(app: &mut App) {
     app.init_resource::<PropsTarget>().init_resource::<PropsApplied>().init_resource::<PropObjects>();
-    app.add_systems(FixedUpdate, apply.in_set(PropsSet).before(crate::ride::RideStepSet));
+    app.add_systems(FixedUpdate, apply.in_set(PropsSet).before(ssx_bevy_core::ride_shared::RideStepSet));
     app.add_systems(Update, reserve);
 }
 

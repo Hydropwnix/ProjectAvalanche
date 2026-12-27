@@ -1,6 +1,11 @@
+//! The Scaleform player in Bevy (`Docs/research/ui.md` §5.5): `ssx_ui` runs in the main world and each frame's
+//! render list is flattened into a [`UiFrame`]; [`gpu`] draws it after the tone map, [`globe`] the front end's globe
+//! under the UI, [`fade`] the screen fade over it.
+
 pub mod fade;
 pub mod globe;
 pub mod gpu;
+pub mod intro;
 pub mod movie;
 
 use std::collections::HashMap;
@@ -11,44 +16,60 @@ use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
-use ssx_assets::port_options::UiAntiAliasing;
-use ssx_ui::display::{BlendMode, Player};
-use ssx_ui::geom::Mat2d;
-use ssx_ui::glyph::GlyphAtlas;
-use ssx_ui::image::ImageData;
-use ssx_ui::library::{ImageId, Library};
-use ssx_ui::render::{Command, DrawItem, RenderList, Renderer, ScaleMode};
-use ssx_ui::shape::{GradientKind, GradientPaint, Paint};
+use ssx_config::port_options::UiAntiAliasing;
+use ssx_gfx::display::{BlendMode, Player};
+use ssx_gfx::geom::Mat2d;
+use ssx_gfx::glyph::GlyphAtlas;
+use ssx_gfx::image::ImageData;
+use ssx_gfx::library::{ImageId, Library};
+use ssx_gfx::render::{Command, DrawItem, RenderList, Renderer, ScaleMode};
+use ssx_gfx::shape::{GradientKind, GradientPaint, Paint};
 
 use ssx_bevy_core::frame_task::FrameTask;
 
+/// Rows of the per-frame gradient ramp atlas (256 texels each).
 pub const GRADIENT_ROWS: usize = 256;
+/// Floats per draw record (eight vec4, `Draw` in ui_fill.wgsl).
 pub const DRAW_FLOATS: usize = 32;
 
+/// The UI's pass in the [`UiCamera`]'s `Core2d` schedule (after the tone map; the globe orders itself before it) or
+/// `Core3d` schedule (after the post-processing and Bevy's UI; the screen fade orders itself after it).
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct UiPassSystems;
 
+/// Marks the camera the UI is drawn over: the front end's and a scaled level's 2-D camera, a level's 3-D camera at
+/// its screen's resolution (`shell::game_mode::display::scene_scale`).
 #[derive(Component, Clone, Copy, Default, ExtractComponent)]
 #[extract_app(RenderApp)]
 pub struct UiCamera;
 
+/// The anti-aliasing of the UI's shapes: the level the player asks for, drawn as the card has it ([`gpu::offered`]).
+/// Set before [`UiPlugin`] for the start, then at any time.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct UiEdges(pub UiAntiAliasing);
 
+/// The player: library, display tree, the ActionScript VM and the render-list builder.
 pub struct UiSceneState {
     pub lib: Library,
     pub player: Player,
-    pub vm: Option<ssx_ui::avm1::Vm>,
+    /// Runs the scripts: the timelines then advance through the VM.
+    pub vm: Option<ssx_gfx::avm1::Vm>,
     pub renderer: Renderer,
     pub playing: bool,
     pub scale_mode: ScaleMode,
+    /// Clear to this straight RGB (gamma) instead of drawing over the scene.
     pub clear: Option<[f32; 3]>,
+    /// The UI is not drawn while the movie manager holds a movie (0x8237E650, 0x823F93F8); its timelines still advance.
     pub hidden: bool,
+    /// The window is hidden (`game_mode::hidden_frame`): no render list is built; the timelines still advance.
     pub window_hidden: bool,
+    /// CPU time of the last tick + render list + flattening.
     pub last_cpu: std::time::Duration,
     glyph_atlas: Option<Arc<GlyphAtlas>>,
-    opaque: ssx_ui::render::cover::OpaqueBitmaps,
+    /// Which bitmaps are opaque (the stage cover test, `RenderList::covers_stage`).
+    opaque: ssx_gfx::render::cover::OpaqueBitmaps,
+    /// The UI's stacks made anew ([`UiSceneState::new_stack`]); the frame carries it to the GPU's images.
     stack: u64,
 }
 
@@ -71,6 +92,11 @@ impl UiSceneState {
         }
     }
 
+    /// The UI's stack made anew over `lib` (a framework movie of a package stopped: `ssx_ui::game::GameUi::reboot`,
+    /// which then makes the VM anew and empties the player): the library replaced, and with it what is kept by its
+    /// ids — the renderer's meshes, glyphs and overlay texts, the opaque bitmaps, the frame's glyph texture, the GPU's
+    /// images ([`UiFrame::stack`]). The new glyph texture's generation goes on from the old one's, so the GPU takes
+    /// it; the renderer's switch `no_filters` is kept.
     pub fn new_stack(&mut self, lib: Library) {
         self.lib = lib;
         let generation = self.renderer.glyphs.atlas.generation + 1;
@@ -84,6 +110,9 @@ impl UiSceneState {
     }
 }
 
+/// The player ([`UiSceneState`]) as the world's resource. A frame's build ([`build_frame`]) runs on the compute pool
+/// beside the frame's later systems and is joined in `Last` ([`finish_frame`]); [`UiScene::state`] joins one in flight
+/// first, so every system sees the player as the build left it (`Docs/architecture/performance.md` §26).
 #[derive(Resource)]
 pub struct UiScene(FrameTask<UiSceneState, Built>);
 
@@ -92,18 +121,22 @@ impl UiScene {
         UiScene(FrameTask::new(state))
     }
 
+    /// The player, a frame's build in flight joined first. `None` only after a panic in that build (the panic went on
+    /// in the system that joined it).
     pub fn state(&mut self) -> Option<&mut UiSceneState> {
         self.0.settle()
     }
 }
 
+/// A frame's build: its frame (none while the window is hidden) and the overlay's CPU time (when it drew).
 struct Built {
     frame: Option<UiFrame>,
     overlay_cpu: Option<std::time::Duration>,
 }
 
+/// What the overlay draws this frame ([`UiOverlay`]'s draws, font and images), handed to the build.
 struct OverlayInput {
-    draws: Vec<ssx_ui::render::overlay::OverlayDraw>,
+    draws: Vec<ssx_gfx::render::overlay::OverlayDraw>,
     font: String,
     images: Vec<Arc<ImageData>>,
 }
@@ -122,6 +155,7 @@ impl UiBlend {
     pub const ALL: [UiBlend; 6] =
         [UiBlend::Normal, UiBlend::Add, UiBlend::Multiply, UiBlend::Subtract, UiBlend::Lighten, UiBlend::Darken];
 
+    /// The HAL's blend table (`applyBlendMode` 0x827322B0, table 0x83813AC8; `ui.md` §5.5); `None` draws nothing.
     fn from_mode(b: BlendMode) -> Option<UiBlend> {
         Some(match b {
             BlendMode::Add => UiBlend::Add,
@@ -138,15 +172,27 @@ impl UiBlend {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UiTexture {
     None,
-    Image { image: ImageId, smooth: bool },
+    Image {
+        image: ImageId,
+        smooth: bool,
+    },
     Gradients,
+    /// The glyph cache's texture ([`UiFrame::glyphs`], 8-bit coverage, sampled linearly).
     Glyphs,
-    View { slot: u32, smooth: bool },
+    /// A model view's image ([`UiViewImages`]; the world's `model_view`).
+    View {
+        slot: u32,
+        smooth: bool,
+    },
 }
 
+/// An overlay image index from here on names a model view: `VIEW_IMAGE_BASE + slot` (the world's `model_view`), drawn
+/// from the view's image at its logical size (the draw's texels; paint kind 6).
 pub const VIEW_IMAGE_BASE: usize = 1 << 20;
+/// The most view slots an overlay draw may name.
 pub const MAX_VIEW_SLOTS: u32 = 64;
 
+/// Each view slot's image while it shows (`None`: it draws nothing), set by the world's `model_view`.
 #[derive(Resource, Clone, Default, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct UiViewImages(pub Vec<Option<AssetId<Image>>>);
@@ -160,22 +206,31 @@ pub enum UiOp {
     MaskPopEnd,
 }
 
+/// One frame of the UI, ready for upload.
 #[derive(Resource, Clone, Default, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct UiFrame {
     pub viewport: UVec2,
+    /// Every draw's own copy of its mesh's vertices with absolute indices; consecutive draws of one pipeline and
+    /// texture are drawn as one (`gpu::replay`).
     pub vertices: Arc<Vec<[f32; 2]>>,
+    /// Per vertex: where the paint is evaluated (equal to the vertex except for 9-slice meshes).
     pub paint_coords: Arc<Vec<[f32; 2]>>,
+    /// Per vertex: its draw's record in `draws`.
     pub draw_ids: Arc<Vec<u32>>,
     pub indices: Arc<Vec<u32>>,
     pub draws: Arc<Vec<[f32; DRAW_FLOATS]>>,
     pub ops: Arc<Vec<UiOp>>,
+    /// `GRADIENT_ROWS` × 256 straight RGBA8 texels (only the used rows filled).
     pub gradients: Arc<Vec<[u8; 4]>>,
     pub gradient_rows_used: u32,
     pub images: Arc<Vec<Arc<ImageData>>>,
     pub glyphs: Option<Arc<GlyphAtlas>>,
     pub clear: Option<[f32; 3]>,
+    /// The model views the frame draws, each with the largest size it is drawn at (pixels of the viewport).
     pub views: Arc<Vec<(u32, UVec2)>>,
+    /// The UI's stack the frame is of ([`UiSceneState::new_stack`]): the GPU uploads a new stack's images anew (its
+    /// library numbers them from 0 again, and an image's allocation may be at a freed one's address).
     pub stack: u64,
 }
 
@@ -193,16 +248,21 @@ impl UiFrame {
     }
 }
 
+/// What is drawn over the UI scene's movies (the client mods' scripts', `script::draw`): in the overlay's stage
+/// (`ssx_gfx::render::overlay`), its images numbered from 0, its texts in the font library's `font`.
 #[derive(Resource, Default)]
 pub struct UiOverlay {
-    pub draws: Vec<ssx_ui::render::overlay::OverlayDraw>,
+    pub draws: Vec<ssx_gfx::render::overlay::OverlayDraw>,
     pub images: Vec<Arc<ImageData>>,
     pub font: String,
+    /// The CPU time its commands took in the last frame (the scripts' monitor).
     pub cpu: std::time::Duration,
 }
 
+/// Turns a render list into [`UiFrame`] arrays.
 struct FrameBuilder<'a> {
     lib: &'a Library,
+    /// Images after the library's (the overlay's), numbered from the library's count.
     extra: &'a [Arc<ImageData>],
     vertices: Vec<[f32; 2]>,
     paint_coords: Vec<[f32; 2]>,
@@ -216,6 +276,7 @@ struct FrameBuilder<'a> {
 }
 
 impl FrameBuilder<'_> {
+    /// A per-draw copy of the mesh's vertices with absolute indices; returns (first index, count).
     fn mesh(&mut self, vertices: &[[f32; 2]], paint: &[[f32; 2]], indices: &[u32], draw: u32) -> (u32, u32) {
         let base = self.vertices.len() as u32;
         let r = (self.indices.len() as u32, indices.len() as u32);
@@ -239,6 +300,7 @@ impl FrameBuilder<'_> {
         row
     }
 
+    /// A draw record for a target of `target` pixels (the viewport).
     fn draw(&mut self, d: &DrawItem, target: Vec2) -> (u32, UiTexture) {
         let xf = d.transform;
         let (inv, kind, rect, tex, texture) = match &d.paint {
@@ -282,9 +344,11 @@ impl FrameBuilder<'_> {
                         let tex = [img.width as f32, img.height as f32];
                         (inv, kind, r, tex, UiTexture::Image { image: bitmap.image, smooth: *smooth })
                     }
+                    // an overlay image no longer in the frame's list: nothing of it is drawn (a clear solid)
                     None => (Mat2d::IDENTITY, 0.0, [0.0; 4], [1.0, 1.0], UiTexture::None),
                 }
             }
+            // paint kind 7: the glyph coverage scales the colour's alpha (ui_fill.wgsl)
             Paint::Glyph { raster, rect, .. } => {
                 let inv = Mat2d::translate(-(raster.x0 as f32), -(raster.y0 as f32));
                 let (w, h) = self.glyph_size;
@@ -306,15 +370,15 @@ impl FrameBuilder<'_> {
             xf.tx,
             xf.ty,
             target.x,
-            target.y,
+            target.y, //
             c.mult[0] * colour[0],
             c.mult[1] * colour[1],
             c.mult[2] * colour[2],
-            c.mult[3] * colour[3],
+            c.mult[3] * colour[3], //
             c.add[0],
             c.add[1],
             c.add[2],
-            c.add[3],
+            c.add[3], //
             inv.a,
             inv.b,
             inv.c,
@@ -322,7 +386,7 @@ impl FrameBuilder<'_> {
             inv.tx,
             inv.ty,
             kind,
-            multiply,
+            multiply, //
             rect[0],
             rect[1],
             rect[2],
@@ -336,6 +400,7 @@ impl FrameBuilder<'_> {
         (self.draws.len() as u32 - 1, texture)
     }
 
+    /// Records the pixel size a view is drawn at: the box of its mesh's vertices under the item's transform.
     fn view_drawn(&mut self, slot: u32, d: &DrawItem) {
         let xf = d.transform;
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
@@ -354,6 +419,7 @@ impl FrameBuilder<'_> {
         }
     }
 
+    /// The draw op of an item; `None` for the modes that draw nothing (alpha, erase).
     fn op(&mut self, d: &DrawItem, target: Vec2) -> Option<UiOp> {
         let blend = UiBlend::from_mode(d.blend)?;
         let (draw, texture) = self.draw(d, target);
@@ -362,6 +428,7 @@ impl FrameBuilder<'_> {
     }
 }
 
+/// The frame of `list`: its images the library's, then `extra` (the overlay's).
 pub fn flatten(lib: &Library, list: &RenderList, glyphs: Option<Arc<GlyphAtlas>>, extra: &[Arc<ImageData>]) -> UiFrame {
     let mut b = FrameBuilder {
         lib,
@@ -405,6 +472,22 @@ pub fn flatten(lib: &Library, list: &RenderList, glyphs: Option<Arc<GlyphAtlas>>
     }
 }
 
+/// The game's UI (one per app): the front end and a level's HUD and pause menu.
+#[derive(Resource, Deref, DerefMut)]
+pub struct GameUiRes(pub ssx_ui::game::GameUi);
+
+/// The entry modules the UI adds to `Assets<Shader>` from their text (the fill: it draws from its first frame; the
+/// globe's): a hook's variant of them is composed from that text (the shell hands this to the renderer's
+/// `hooks::HooksPlugin`).
+pub fn included_entry(entry: &str) -> Option<&'static str> {
+    match entry {
+        gpu::HOOK_ENTRY => Some(gpu::FILL_SOURCE),
+        globe::render::HOOK_ENTRY => Some(globe::render::GLOBE_SOURCE),
+        _ => None,
+    }
+}
+
+/// Runs the UI: the player in the main world, [`gpu`] in the render world.
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
@@ -419,15 +502,18 @@ impl Plugin for UiPlugin {
         .init_resource::<UiFrame>()
         .init_resource::<UiViewImages>()
         .init_resource::<UiHookDrawn>()
-        .init_resource::<UiEditorDraws>()
         .add_systems(Update, follow_ui_hook)
         .add_systems(PostUpdate, build_frame)
         .add_systems(Last, finish_frame);
         gpu::build(app);
         fade::build(app);
+        intro::build(app);
     }
 }
 
+/// The content whose client mods may name the UI family's shader hook (`[shaders] ui`, `content.md` §15.6): the game
+/// inserts it once its packages are mounted; the hook is requested again when the content's generation moves (a
+/// `--mod-dev` package swapped).
 #[derive(Resource)]
 pub struct UiHookSource {
     pub content: Arc<ssx_assets::content::GameContent>,
@@ -440,10 +526,13 @@ impl UiHookSource {
     }
 }
 
+/// The UI hook the fills draw through once composed: its hash and the name it is kept under.
 #[derive(Resource, Clone, Default, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct UiHookDrawn(pub Option<(u64, String)>);
 
+/// Requests the strongest client mod's UI hook at the first frame and after each content change; a hook not used is
+/// reported and the UI's own fill draws.
 fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHookDrawn>) {
     use ssx_bevy_render::hooks::runtime::{self, HookRequest};
     let Some(mut source) = source else { return };
@@ -468,22 +557,23 @@ fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHook
     let hash = runtime::request(HookRequest::own(ssx_content::shader::HookFamily::Ui, &h.file, text, sets));
     match runtime::refusal(hash) {
         None => info!("ui: the fills draw through the shader hook {} ({})", h.file, h.package),
+        // the last good hook stays drawn (an edit's refusal under `--mod-dev`), else the UI's own fill
         Some(why) => warn!("ui: {}'s shader hook {} is not used (refused: {why})", h.package, h.file),
     }
     drawn.0 = Some((hash, "ui".to_string()));
 }
 
+/// The font of the HUD layout screen's labels: the port's own views' text font (the client scripts' too), in every
+/// region's font library.
 const HUD_LAYOUT_FONT: &str = "DIN Mittelschrift Std";
 
-#[derive(Resource, Default)]
-pub struct UiEditorDraws(pub Vec<ssx_ui::render::overlay::OverlayDraw>);
-
+/// Starts this frame's build ([`build`]) for the UI camera's viewport.
 pub fn build_frame(
     time: Res<Time>,
     scene: Option<ResMut<UiScene>>,
     cameras: Query<&Camera, With<UiCamera>>,
     overlay: Option<Res<UiOverlay>>,
-    editor: Option<Res<UiEditorDraws>>,
+    game: Option<Res<GameUiRes>>,
 ) {
     let Some(mut scene) = scene else { return };
     let Some(size) = cameras.iter().find_map(|c| c.physical_viewport_size()) else { return };
@@ -492,9 +582,11 @@ pub fn build_frame(
         font: o.font.clone(),
         images: o.images.clone(),
     });
-    let editor = editor.as_deref().map(|e| e.0.clone()).unwrap_or_default();
+    // (hudlayout1, from PR #166) the HUD layout screen's grid and boxes, after the scripts' draws and outside any clip
+    // they left open
+    let editor = game.as_deref().map(|g| g.hud_editor_draws()).unwrap_or_default();
     if !editor.is_empty() {
-        use ssx_ui::render::overlay::OverlayDraw;
+        use ssx_gfx::render::overlay::OverlayDraw;
         let o = overlay.get_or_insert_with(|| OverlayInput {
             draws: Vec::new(),
             font: HUD_LAYOUT_FONT.to_string(),
@@ -518,6 +610,7 @@ pub fn build_frame(
     scene.0.spawn(move |s| build(s, size, dt, overlay));
 }
 
+/// Advances the timelines (when playing) and flattens this frame's render list for a viewport of `size` pixels.
 fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInput>) -> Built {
     let t0 = std::time::Instant::now();
     if s.playing {
@@ -539,6 +632,7 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
         }
         list
     };
+    // Docs/research/ui.md §33
     // PORT(choice): beside a stage that a screen covers opaquely (the title's backdrop) a wider window shows black, not
     // the 3-D layer under the screen (the globe), which the game's 16:9 picture never showed under such a screen; black
     // is what the title's backdrop ends in at both edges (at 1920 x 1080: (0, 0, 0) to (0, 1, 2)); the game drew
@@ -550,12 +644,13 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
     if beside {
         list.extend_backdrops();
     }
+    // the overlay after the movies (not while the movie manager holds a movie)
     let mut overlay_cpu = None;
     let extra = match overlay {
         Some(o) if !s.hidden => {
             let t = std::time::Instant::now();
             let viewport = (size.x, size.y);
-            let stage = ssx_ui::render::overlay::stage_transform(viewport, s.scale_mode);
+            let stage = ssx_gfx::render::overlay::stage_transform(viewport, s.scale_mode);
             let base = s.lib.images().len();
             let more = s.renderer.overlay(&s.lib, &o.font, &o.draws, stage, viewport, base);
             list.commands.extend(more);
@@ -575,6 +670,8 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
     Built { frame: Some(frame), overlay_cpu }
 }
 
+/// The frame's build joined before the frame's extract: its frame into [`UiFrame`], the overlay's time into
+/// [`UiOverlay`].
 // PORT(choice): it runs on the main thread (`NonSendMarker`), as the particles' and the snow tracks' joins in `Last`
 // do: a join that waits there, while a pool thread runs the build, takes no thread of Bevy's compute pool from the
 // frame's other systems; the console had no task pool.
@@ -601,12 +698,13 @@ fn finish_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ssx_ui::geom::Cxform;
-    use ssx_ui::tess::Mesh;
+    use ssx_gfx::geom::Cxform;
+    use ssx_gfx::tess::Mesh;
 
+    /// A library without files: the frames below draw solid fills only.
     struct NoFiles;
 
-    impl ssx_ui::fs::FileSource for NoFiles {
+    impl ssx_gfx::fs::FileSource for NoFiles {
         fn read(&self, _: &str) -> Option<Vec<u8>> {
             None
         }
@@ -619,7 +717,7 @@ mod tests {
             Vec::new()
         }
 
-        fn image(&self, path: &str) -> anyhow::Result<ssx_ui::image::ImageData> {
+        fn image(&self, path: &str) -> anyhow::Result<ssx_gfx::image::ImageData> {
             anyhow::bail!("{path}: no files")
         }
     }
@@ -642,6 +740,7 @@ mod tests {
             indices: vec![0, 1, 2, 0, 2, 3],
             paint: Vec::new(),
         });
+        // the same mesh twice, a mask around a third draw, a draw with another blend mode
         let list = RenderList {
             commands: vec![
                 draw(&quad, BlendMode::Normal),
@@ -671,6 +770,7 @@ mod tests {
                 _ => None,
             })
             .collect();
+        // contiguous index ranges in the draws' order (`gpu::replay` joins them into one call per pipeline and texture)
         assert_eq!(draws, [(0, 0, 6, 0), (1, 6, 6, 0), (2, 12, 6, 0), (3, 18, 6, 0)]);
         assert!(matches!(f.ops[2], UiOp::MaskBegin) && matches!(f.ops[4], UiOp::MaskEnd));
     }

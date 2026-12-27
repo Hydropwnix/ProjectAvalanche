@@ -124,7 +124,7 @@ pub struct Inputs {
     pub back_press: bool,
     pub tutorial: TutorialInputs,
     pub presets: CameraPresets,
-    pub qol: ssx_assets::port_options::Qol,
+    pub qol: ssx_config::port_options::Qol,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

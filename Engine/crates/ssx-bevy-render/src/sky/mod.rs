@@ -87,7 +87,7 @@ impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         embed_shaders(app);
         render::build(app);
-        ssx_bevy_core::scoped::<SkySettings>(app);
+        ssx_bevy_core::level_scope::scoped::<SkySettings>(app);
         use crate::lighting::fade::{LightingFadeSet, faded};
         app.add_systems(Update, follow_lighting.after(LightingFadeSet).run_if(faded));
         app.add_systems(

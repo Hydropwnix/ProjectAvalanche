@@ -244,7 +244,7 @@ fn hostile_texts_never_panic() {
 }
 
 fn library() -> Library {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = crate::testkit::empty_lib();
     let movie = |lib: &mut Library, path: &str, exports: &[(&str, u16)], chars: Vec<(u16, Character)>| {
         let id = lib.movies().len();
         let mut map = HashMap::new();

@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use ssx_formats::attrib::Value;
 
-use crate::vault_db::{Db, single};
+use ssx_assets::vault_db::{Db, single};
 
 pub const CLASS: u32 = 0x72C1_7EBF;
 
@@ -169,7 +169,7 @@ impl AudioTuning {
     }
 
     pub fn load(big_root: &Path) -> Result<Self> {
-        crate::vault_db::with_all_db(big_root, Self::read)
+        ssx_assets::vault_db::with_all_db(big_root, Self::read)
     }
 
     #[cfg(test)]

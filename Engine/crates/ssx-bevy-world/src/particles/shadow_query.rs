@@ -13,6 +13,7 @@ use bevy::render::{Extract, ExtractSchedule, GpuResourceAppExt, MainWorld, Rende
 use wgpu::SubmissionIndex;
 
 use crate::ride::Ride;
+use ssx_bevy_render::materials::shadow_query::ShadowQueryMaterial;
 use ssx_bevy_render::post::GamePostCamera;
 
 const QUAD_DISTANCE: f32 = 0.6;
@@ -33,15 +34,12 @@ impl Default for PlayerShadowQuery {
     }
 }
 
-use ssx_bevy_render::materials::shadow_query::ShadowQueryMaterial;
-pub use ssx_bevy_render::materials::shadow_query::embed_shaders;
-
 pub fn plugin(app: &mut App) {
     ssx_bevy_render::materials::shadow_query::register(app);
     app.init_resource::<PlayerShadowQuery>()
         .init_resource::<AdvancedFrames>()
         .add_systems(Update, (spawn_query, set_point, count_frame));
-    ssx_bevy_core::scoped::<QueryMaterial>(app);
+    ssx_bevy_core::level_scope::scoped::<QueryMaterial>(app);
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     render
         .insert_resource(QueryLog(ssx_bevy_render::post::env_is("SSX_SHADOW_QUERY_LOG", "on")))

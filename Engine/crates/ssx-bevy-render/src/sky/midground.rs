@@ -301,7 +301,7 @@ pub(crate) mod gpu {
     use super::{EFFECT, MeshData, MidgroundPartUniform, MidgroundViewUniform, TECHNIQUE};
     use crate::anisotropy::SurfaceSampler;
     use crate::buffers::{QueuedUniform, filled_buffer};
-    use ssx_bevy_core::GameTime;
+    use ssx_bevy_core::ride_shared::GameTime;
 
     const SHADER: &str = "embedded://ssx_bevy/render/sky/midground/midground.wesl";
     const SCENE_DEPTH_SHADER: &str = "embedded://ssx_bevy/render/sky/midground/scene_depth.wesl";
@@ -511,7 +511,7 @@ pub(crate) mod gpu {
         queue: Res<RenderQueue>,
         views: Query<
             (Entity, &ExtractedView, &ViewTarget, &ViewDepthStencilTexture, &Msaa),
-            Without<ssx_bevy_core::ModelViewCamera>,
+            Without<ssx_bevy_core::model_view::ModelViewCamera>,
         >,
         (time, game_time, depth_passes): (Res<Time>, Option<Res<GameTime>>, Option<Res<SceneDepthPipelines>>),
         mut waves: super::waves::gpu::WaveParams,

@@ -5,11 +5,11 @@ use bevy::log::{info, warn};
 use bevy::prelude::{Commands, Local, Res, ResMut};
 
 use super::{ContentReload, ReloadState};
-use crate::particles::ParticleWorld;
-use crate::render::objects::{LoadedObjects, ObjectLods, ReloadedObjects};
-use crate::render::snow_tracks::SnowTracks;
-use crate::ui::UiScene;
-use crate::ui::globe::{GlobeAssets, GlobeView};
+use ssx_bevy_render::objects::{LoadedObjects, ObjectLods, ReloadedObjects};
+use ssx_bevy_render::snow_tracks::SnowTracks;
+use ssx_bevy_ui::UiScene;
+use ssx_bevy_ui::globe::{GlobeAssets, GlobeView};
+use ssx_bevy_world::particles::ParticleWorld;
 
 pub(super) fn particles(
     reload: Res<ContentReload>,
@@ -21,7 +21,7 @@ pub(super) fn particles(
         return;
     }
     let Some(mut w) = world else { return };
-    let n = crate::particles::reload_textures(&mut w, &state.big_root, |id| reload.touches(id));
+    let n = ssx_bevy_world::particles::reload_textures(&mut w, &state.big_root, |id| reload.touches(id));
     if n > 0 {
         info!("mod-dev: {n} particle textures reloaded");
     }
@@ -81,7 +81,7 @@ pub(super) fn ui_images(reload: Res<ContentReload>, mut seen: Local<u64>, mut sc
     }
     let Some(scene) = scene.as_deref_mut().and_then(UiScene::state) else { return };
     let n = scene.lib.reload_images(|source| {
-        let path = ssx_ui::fs::normalise(source);
+        let path = ssx_gfx::fs::normalise(source);
         ssx_assets::content::textures::common_texture_id(&path).is_some_and(|id| reload.touches(&id))
     });
     if n > 0 {
@@ -103,7 +103,7 @@ pub(super) fn snow_noise(
     if !reload.touches(&id) {
         return;
     }
-    match crate::render::terrain::load_snow_noise(&state.big_root) {
+    match ssx_bevy_render::terrain::load_snow_noise(&state.big_root) {
         Ok(noise) => {
             tracks.set_noise(noise);
             info!("mod-dev: the snow tracks' noise reloaded");
@@ -146,7 +146,7 @@ pub(super) fn objects(
     let (root, source) = lods.source().clone();
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let _ = tx.send(crate::render::objects::load_from(&root, &source));
+        let _ = tx.send(ssx_bevy_render::objects::load_from(&root, &source));
     });
     *pending = Some(Mutex::new(rx));
 }

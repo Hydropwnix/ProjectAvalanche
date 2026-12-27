@@ -1,3 +1,10 @@
+//! A package's movie (WebM: AV1 + Vorbis, modding M6b) on screen and on the mixer, as the disc's movies play: the
+//! pictures into the same image, the sound into the movie's voice (`Cinematic_BUS`), the clock the voice's (run smooth
+//! on the frames' time and in step with them, `clock.rs`) — a picture is shown when the clock reaches its time, the pictures a slow decoder delivers late are passed over (counted), the
+//! shown one is held until the next is due; the picture worker never makes the frame wait (`ssx_movie::play`). A
+//! damaged stream ends the movie with its reason, as a disc movie's end (`Docs/architecture/content.md` §20.6). A port
+//! slot's movie loops without its sound, on the stopwatch (§20.14).
+
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -11,6 +18,9 @@ use ssx_content::movie::Limits;
 use ssx_movie::Threads;
 use ssx_movie::play::{AudioSink, Playback};
 
+/// A worker that sends no picture for this long (s) while the player waits on it has stopped: the movie ends with that
+/// reason (a slow decoder still sends pictures, late; one stuck in a stream sends none; a picture waiting for its time
+/// is not a wait).
 const STALL_S: f64 = 10.0;
 
 pub struct WebmMovie {
@@ -20,33 +30,49 @@ pub struct WebmMovie {
     audio: Option<Arc<MovieAudio>>,
     preroll: bool,
     stopwatch: f64,
+    /// The clock while the voice runs, and on from it once the voice ran out.
     voice_clock: super::clock::VoiceClock,
+    /// The voice ran out: the clock goes on by the frames' time.
     voice_over: bool,
+    /// The clock this frame was the voice's ([`Self::voice_clock`]): the picture is chosen in step with the frames.
     voice_clocked: bool,
     cadence: super::clock::Cadence,
+    /// The shown picture's time (s) and that time against the voice's.
     shown_at: Option<f64>,
     picture_sync: super::clock::Sync,
+    /// The pictures' spacing (s, the video track's default duration).
     picture_period: Option<f64>,
+    /// The pictures passed over (for the log): after a frame at which the decoder had the one due not ready
+    /// ([`Self::starved`]), at a frame of the game off its steady period (the clock took it in full), moving the
+    /// pictures on to the voice.
     passed_starved: u64,
     passed_unsteady: u64,
     passed_moved_on: u64,
+    /// At the last frame the decoder had no picture ahead, and a later one than the shown one was due.
     starved: bool,
     since_picture: f64,
+    /// The game's frames the movie was on screen.
     frames_seen: u64,
     pub failure: Option<String>,
-    pub id: Option<ssx_content::ContentId>,
+    /// The package movie: its id and package.
+    pub id: ssx_content::ContentId,
     pub source: String,
 }
 
+/// The AV1 decoder's threads in the game: the machine's, one left for the game's frame, at most eight (each picture
+/// worker's rav1d context; `content.md` §20.9 gives the measured speeds).
 pub fn decoder_threads() -> Threads {
     let n = std::thread::available_parallelism().map_or(2, |n| n.get());
     Threads { threads: (n.saturating_sub(1)).clamp(1, 8) as u16, frame_delay: 0 }
 }
 
+/// A package movie's playback started — its file opened, its headers read, its decoder's process running — before
+/// its image is made.
 pub struct Started {
     play: Playback,
-    id: Option<ssx_content::ContentId>,
+    id: ssx_content::ContentId,
     source: String,
+    /// The voice's packets (a movie with its sound).
     audio: Option<Arc<MovieAudio>>,
 }
 
@@ -55,25 +81,31 @@ impl WebmMovie {
         let Fmv::Package { id, source, info, .. } = fmv else { anyhow::bail!("not a package movie") };
         let (file, len) = content.open_fmv(fmv).map_err(anyhow::Error::msg)?;
         let audio = info.audio.as_ref().map(|a| MovieAudio::new(usize::from(a.channels), a.rate));
-        let sink = sink(&audio);
-        let play =
-            Playback::start(file, len, &Limits::default(), decoder_threads(), sink).map_err(anyhow::Error::msg)?;
-        let started = Started { play, id: Some(id.clone()), source: source.clone(), audio };
+        let play = Playback::start(file, len, &Limits::default(), decoder_threads(), sink(&audio))
+            .map_err(anyhow::Error::msg)?;
+        let started = Started { play, id: id.clone(), source: source.clone(), audio };
         Ok(Self::shown(started, TextureFormat::Rgba8UnormSrgb, images))
     }
 
+    /// A package movie started to loop without its sound (`Playback::start_looping`): the blocking part (the file, the
+    /// headers, the decoder's process), for a worker thread.
     pub fn start_looping(fmv: &Fmv, content: &GameContent) -> Result<Started> {
         let Fmv::Package { id, source, .. } = fmv else { anyhow::bail!("not a package movie") };
         let (file, len) = content.open_fmv(fmv).map_err(anyhow::Error::msg)?;
         let play =
             Playback::start_looping(file, len, &Limits::default(), decoder_threads()).map_err(anyhow::Error::msg)?;
-        Ok(Started { play, id: Some(id.clone()), source: source.clone(), audio: None })
+        Ok(Started { play, id: id.clone(), source: source.clone(), audio: None })
     }
 
+    /// The looping movie on screen, its clock the stopwatch (no sound), its pictures' texels raw (`Rgba8Unorm`: the
+    /// globe's backdrop pass samples them as it samples `fe_background`'s, which its shader squares).
     pub fn looping(started: Started, images: &mut Assets<Image>) -> Self {
         Self::shown(started, TextureFormat::Rgba8Unorm, images)
     }
 
+    // API level 2 (modorders1)
+    /// A package movie started without its sound (its sound track left undecoded: the sink is silent), once or
+    /// looping from its one open file: the blocking part, for a worker thread.
     pub fn start_silent(fmv: &Fmv, content: &GameContent, looping: bool) -> Result<Started> {
         let Fmv::Package { id, source, .. } = fmv else { anyhow::bail!("not a package movie") };
         let (file, len) = content.open_fmv(fmv).map_err(anyhow::Error::msg)?;
@@ -84,29 +116,15 @@ impl WebmMovie {
             Playback::start(file, len, &limits, threads, Arc::new(Silent))
         }
         .map_err(anyhow::Error::msg)?;
-        Ok(Started { play, id: Some(id.clone()), source: source.clone(), audio: None })
+        Ok(Started { play, id: id.clone(), source: source.clone(), audio: None })
     }
 
+    /// A silent movie on the UI (its pictures sRGB, as the front end's movies), its clock the stopwatch.
     pub fn silent(started: Started, images: &mut Assets<Image>) -> Self {
         Self::shown(started, TextureFormat::Rgba8UnormSrgb, images)
     }
 
-    pub fn start_embedded(name: &str, bytes: &'static [u8]) -> Result<Started> {
-        let len = bytes.len() as u64;
-        let limits = Limits::default();
-        let demux = ssx_content::movie::Demuxer::open(std::io::Cursor::new(bytes), len, &limits)
-            .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
-        let audio = demux.info().audio.as_ref().map(|a| MovieAudio::new(usize::from(a.channels), a.rate));
-        let sink = sink(&audio);
-        let play = Playback::start(std::io::Cursor::new(bytes), len, &limits, decoder_threads(), sink)
-            .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
-        Ok(Started { play, id: None, source: name.to_string(), audio })
-    }
-
-    pub fn embedded(started: Started, images: &mut Assets<Image>) -> Self {
-        Self::shown(started, TextureFormat::Rgba8UnormSrgb, images)
-    }
-
+    /// The movie's image (black until its first picture), its clock at 0.
     fn shown(started: Started, format: TextureFormat, images: &mut Assets<Image>) -> Self {
         let Started { play, id, source, audio } = started;
         let v = &play.info.video;
@@ -150,6 +168,9 @@ impl WebmMovie {
         self.audio.clone()
     }
 
+    /// The movie's clock: the voice's (bounded by the stopwatch, as the disc movies'), run smooth on the frames' time
+    /// ([`super::clock::VoiceClock`]), once the voice runs; the stopwatch without a voice; after the voice ran out, on
+    /// by the frames' time.
     // PORT(choice): the clock moves by the frames' steady period (the mean of the last 31 frames' times within 10 % of
     // their median; a frame more than a quarter off it counts in full) and closes its distance to the voice's time
     // averaged over 0.2 s at 2 per second, at most 5 % faster or slower; it takes the voice's time when farther than
@@ -174,8 +195,13 @@ impl WebmMovie {
             return self.voice_clock.run(dt);
         }
         match a.audible_seconds() {
-            Some(t) if t <= 0.0 && !a.is_over() => 0.0,
+            Some(t) if t <= 0.0 && !a.is_over() => {
+                // its sound not heard yet (the mixer's lead and the device's delay ahead of it): the clock waits at the
+                // start, as the console's timer read 0 until its renderer had played frames
+                0.0
+            }
             Some(t) if a.is_over() => {
+                // its last time taken up once, then on by the frames' time
                 self.voice_over = true;
                 self.voice_clocked = true;
                 self.voice_clock.step(dt, t.min(self.stopwatch))
@@ -186,12 +212,15 @@ impl WebmMovie {
             }
             None if self.stopwatch < super::VOICE_WAIT => 0.0,
             None => {
+                // no voice took the sound: the stopwatch is the clock, and the sound is skipped (not held)
                 self.play.mute();
                 self.stopwatch - super::VOICE_WAIT
             }
         }
     }
 
+    /// Advances the clock and shows the picture due; `true` once the movie is over (its last picture taken and its
+    /// sound played, or a failure).
     pub fn advance(&mut self, dt: f64, images: &mut Assets<Image>) -> bool {
         let t = if self.preroll { 0.0 } else { self.clock(dt) };
         self.time = t;
@@ -201,6 +230,7 @@ impl WebmMovie {
         }
         let (received, dropped, waits, moved_on) =
             (self.play.received, self.play.dropped, self.play.waits, self.cadence.on);
+        // with the voice's clock the picture is chosen in step with the frames (`clock::Cadence`)
         // PORT(choice): when the frames keep step with the pictures (their spacing within 1 % of a whole number of
         // frames: 60 pictures on 60 or 59.94 Hz, 30 on 60), the frame's place on the pictures' times moves on by exactly
         // the frame's share of the spacing at each frame, begun at the place next to the clock, and toward the clock by
@@ -218,6 +248,7 @@ impl WebmMovie {
                 img.data = Some(f.rgba);
             }
         }
+        // the decoder ran out of pictures with a later one than the shown one due
         let starved = self.play.waits != waits
             && match (self.shown_at, self.picture_period) {
                 (Some(at), Some(p)) => at + p <= pick,
@@ -267,20 +298,27 @@ impl WebmMovie {
         }
     }
 
+    /// The shown picture's index (`None` before the first).
     pub fn frame(&self) -> Option<u64> {
         self.play.frame
     }
 
+    /// What plays, for the log: the picture's size, the duration, the sound.
     pub fn describe(&self) -> String {
         let i = &self.play.info;
         let sound = i.audio.as_ref().map_or("no sound".into(), |a| format!("Vorbis {} ch {} Hz", a.channels, a.rate));
-        let what = match &self.id {
-            Some(id) => format!("{id} of {}", self.source),
-            None => self.source.clone(),
-        };
-        format!("{what}: AV1 {} × {}, {:.3} s, {sound}", i.video.width, i.video.height, i.duration_seconds())
+        format!(
+            "{} of {}: AV1 {} × {}, {:.3} s, {sound}",
+            self.id,
+            self.source,
+            i.video.width,
+            i.video.height,
+            i.duration_seconds()
+        )
     }
 
+    /// What the movie's pictures did, for the log: shown, passed over (a later one due at the same frame of the game),
+    /// over how many frames of the game, and at how many of them the decoder had no picture ahead of the clock.
     pub fn picture_counts(&self) -> String {
         let p = &self.play;
         let rate = self.frames_seen as f64 / self.time.max(1e-3);
@@ -322,6 +360,7 @@ impl WebmMovie {
 }
 
 impl Drop for WebmMovie {
+    /// The player is gone (finished, skipped or failed): the voice ends at its next block, the workers stop.
     fn drop(&mut self) {
         if let Some(a) = &self.audio {
             a.stop();
@@ -329,6 +368,9 @@ impl Drop for WebmMovie {
     }
 }
 
+/// A mod movie's sound goes into the disc movies' voice (`ssx_movie::play`: its reader's worker decodes the Vorbis
+/// audio a second ahead into it; `Docs/architecture/content.md` §20.6). The player's own type: `ssx-assets` builds
+/// without the movie crate (pull request #183).
 struct MovieSink(Arc<MovieAudio>);
 
 impl AudioSink for MovieSink {
@@ -349,6 +391,7 @@ impl AudioSink for MovieSink {
     }
 }
 
+/// The sink of a movie's sound: its voice, or [`Silent`] for a movie without sound.
 fn sink(audio: &Option<Arc<MovieAudio>>) -> Arc<dyn AudioSink> {
     match audio {
         Some(a) => Arc::new(MovieSink(a.clone())),
@@ -356,6 +399,7 @@ fn sink(audio: &Option<Arc<MovieAudio>>) -> Arc<dyn AudioSink> {
     }
 }
 
+/// A movie without sound: its sink takes nothing.
 struct Silent;
 
 impl AudioSink for Silent {

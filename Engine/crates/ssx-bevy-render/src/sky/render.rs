@@ -190,7 +190,7 @@ fn prepare_pipelines(
     mut pipelines: ResMut<SpecializedRenderPipelines<SkyPipeline>>,
     pipeline: Option<Res<SkyPipeline>>,
     settings: Option<Res<SkySettings>>,
-    views: Query<(Entity, &ExtractedView, &Msaa), ssx_bevy_core::GameViewTargets>,
+    views: Query<(Entity, &ExtractedView, &Msaa), ssx_bevy_core::model_view::GameViewTargets>,
 ) {
     let Some(pipeline) = pipeline else {
         return;

@@ -129,7 +129,7 @@ impl SceneRun {
     pub fn new(id: &str, part: PathBuf) -> anyhow::Result<SceneRun> {
         let scene =
             scene(id).ok_or_else(|| anyhow::anyhow!("no benchmark scene {id:?} (scenes: {})", scene_names()))?;
-        let gpu_marks = !crate::render::post::env_is("SSX_BENCH_GPU_MARKS", "off");
+        let gpu_marks = !ssx_bevy_render::post::env_is("SSX_BENCH_GPU_MARKS", "off");
         Ok(SceneRun { scene, part, gpu_marks })
     }
 }

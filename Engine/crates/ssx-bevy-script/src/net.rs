@@ -8,7 +8,7 @@ use super::{ScriptBridge, worker};
 pub(super) fn inbound(
     mut bridge: ResMut<ScriptBridge>,
     mut got: ResMut<ScriptReceived>,
-    live: Option<Res<ssx_bevy::shell::live::LiveSession>>,
+    live: Option<Res<ssx_bevy_shell::shell::live::LiveSession>>,
 ) {
     if got.items.is_empty() || bridge.gone.is_some() {
         return;

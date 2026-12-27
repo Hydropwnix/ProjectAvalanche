@@ -7,10 +7,10 @@ use bevy::render::renderer::{RenderAdapterInfo, RenderDevice, RenderGraph, Rende
 use bevy::render::view::prepare_windows;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
-use crate::render::swap_chain::NextFrameImages;
-use crate::render::terrain::TrackStats;
-use crate::ride::Ride;
 use crate::shell::game_level::LevelGame;
+use ssx_bevy_render::swap_chain::NextFrameImages;
+use ssx_bevy_render::terrain::TrackStats;
+use ssx_bevy_world::ride::Ride;
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct RenderStopped {
@@ -80,7 +80,7 @@ pub fn plugin(app: &mut App) {
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     render.insert_resource(LoseAt { at, point, due: None, done: false }).add_systems(ExtractSchedule, extract_lose_at);
     match point {
-        LosePoint::Acquire if crate::render::swap_chain::installed(render) => {
+        LosePoint::Acquire if ssx_bevy_render::swap_chain::installed(render) => {
             render.add_systems(NextFrameImages, lose_device.before(prepare_windows));
         }
         LosePoint::Acquire => {
@@ -131,12 +131,12 @@ fn on_render_error(error: &RenderError, main: &mut World, render: &mut World) ->
     // nothing flashes). Elsewhere (the viewer), and once the shell has no mode left, it stops as any other error. A
     // player's DX12 log: `CreateSwapChainForHwnd` 0x887A0001 in exclusive fullscreen ended the game. The console had
     // one display and no window.
-    if let Some(failure) = crate::render::surface_guard::surface_failure(error)
-        && main.get_resource::<crate::render::surface_guard::SurfaceRecovery>().is_some_and(|r| r.open())
-        && crate::render::surface_guard::note_failure(render)
+    if let Some(failure) = ssx_bevy_render::surface_guard::surface_failure(error)
+        && main.get_resource::<ssx_bevy_render::surface_guard::SurfaceRecovery>().is_some_and(|r| r.open())
+        && ssx_bevy_render::surface_guard::note_failure(render)
     {
         warn!("renderer: the window's surface failed ({failure:?}, {:?}): the display tries again", error.description);
-        main.resource_mut::<crate::render::surface_guard::SurfaceRecovery>().note();
+        main.resource_mut::<ssx_bevy_render::surface_guard::SurfaceRecovery>().note();
         return RenderErrorPolicy::Ignore;
     }
     let device_lost = error.ty == ErrorType::DeviceLost;
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_surface_failure_goes_to_the_display_while_it_has_a_mode_to_try() {
-        use crate::render::surface_guard::{SurfaceGuard, SurfaceRecovery};
+        use ssx_bevy_render::surface_guard::{SurfaceGuard, SurfaceRecovery};
         let (mut main, mut render) = (World::new(), World::new());
         main.init_resource::<Messages<AppExit>>();
         main.insert_resource(ShellEndsOnRenderStop::default());
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_surface_failure_stops_the_renderer_without_the_display_or_the_guard() {
-        use crate::render::surface_guard::{SurfaceGuard, SurfaceRecovery};
+        use ssx_bevy_render::surface_guard::{SurfaceGuard, SurfaceRecovery};
         let (mut main, mut render) = (World::new(), World::new());
         main.init_resource::<Messages<AppExit>>();
         render.init_resource::<SurfaceGuard>();

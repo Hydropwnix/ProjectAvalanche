@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use ssx_content::menu::Picture;
+use ssx_gfx::image::ImageData;
+use ssx_gfx::render::overlay::OverlayDraw;
 use ssx_script::host::game::Draw;
 use ssx_ui::game::fe::ava::mods::colour::hsv_rgb;
 use ssx_ui::game::fe::ava::mods::overlay::{Item, MenuOverlay, Rect};
-use ssx_ui::image::ImageData;
-use ssx_ui::render::overlay::OverlayDraw;
 
 use super::Menus;
 
@@ -162,9 +162,9 @@ impl Menus {
 
 pub(crate) fn draw(
     mut l2: ResMut<super::super::Level2>,
-    ui: Res<ssx_bevy::shell::game_mode::GameUiRes>,
+    ui: Res<ssx_bevy_ui::GameUiRes>,
     mut pool: ResMut<crate::draw::DrawPool>,
-    mut out: ResMut<ssx_bevy::ui::UiOverlay>,
+    mut out: ResMut<ssx_bevy_ui::UiOverlay>,
 ) {
     let Some(o) = ui.0.mod_menu_overlay() else { return };
     let p = &mut *pool;

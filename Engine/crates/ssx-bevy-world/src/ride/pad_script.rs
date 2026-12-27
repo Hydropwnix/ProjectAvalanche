@@ -138,7 +138,13 @@ pub(super) fn send(
 ) {
     let Some(script) = test.as_ref().map(|t| &t.pad_script) else { return };
     let Some(mut run) = run else {
-        let pad = commands.spawn((Name::new("test pad"), ssx_bevy_core::ScriptPad, ssx_bevy_core::LevelEntity)).id();
+        let pad = commands
+            .spawn((
+                Name::new("test pad"),
+                ssx_bevy_core::world_bridge::ScriptPad,
+                ssx_bevy_core::level_scope::LevelEntity,
+            ))
+            .id();
         let connection = GamepadConnection::Connected { name: "test pad".into(), vendor_id: None, product_id: None };
         connect.write(GamepadConnectionEvent::new(pad, connection));
         let sent = script.controls().into_iter().map(|c| (c, 0.0)).collect();

@@ -188,7 +188,7 @@ impl HeardKeys {
 
     pub(super) fn wheel(&mut self, lines: f32, pixels: f32, out: &mut Sink) {
         let mut notches = 0i64;
-        let pixel = ssx_bevy::shell::game_mode::PIXELS_PER_NOTCH;
+        let pixel = ssx_bevy_shell::shell::game_mode::PIXELS_PER_NOTCH;
         for (acc, v, per) in [(&mut self.lines, lines, 1.0), (&mut self.pixels, pixels, pixel)] {
             if !v.is_finite() || v == 0.0 {
                 continue;

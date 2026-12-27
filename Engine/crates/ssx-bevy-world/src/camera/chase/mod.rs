@@ -3,10 +3,13 @@ use bevy::prelude::*;
 use crate::camera::graph::{
     self as graph, CamTag, CameraNodeTags, CameraPresets, Channels, Flow, Inputs, Lowpass, Shared, TutorialInputs,
 };
-use crate::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
 use crate::ride::Ride;
 use crate::rider::anim::player_speed;
 use crate::rider::skin::RiderRig;
+use ssx_bevy_core::camera::{GAME_NEAR, GAME_REST_HFOV_DEG};
+pub(crate) use ssx_bevy_core::world_bridge::{
+    CAMERA_TYPE_15P, CAMERA_TYPE_FAR, CAMERA_TYPE_NORMAL, CAMERA_TYPE_REVERSE, CAMERA_TYPE_TUTORIAL,
+};
 use ssx_physics::session::camera::TutorialValues;
 
 mod collision;
@@ -21,8 +24,7 @@ mod update;
 
 use collision::{Queries, TICKS_SINCE_COLLISION};
 use follow::step;
-pub use follow::{follow, toggle};
-pub use follow::{fov_near, set_projection};
+pub use follow::{follow, fov_near, set_projection, toggle};
 use meta::TutorialMetaFilters;
 use nis::{ActorState, NisStart};
 use noise::CarvingNoise;
@@ -44,14 +46,14 @@ pub fn load_presets(big_root: &std::path::Path) -> anyhow::Result<CameraPresets>
 }
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct CameraQol(pub ssx_assets::port_options::Qol);
+pub struct CameraQol(pub ssx_config::port_options::Qol);
 
 pub fn register(app: &mut App) {
     app.init_resource::<ChaseCamera>()
         .init_resource::<CameraQol>()
         .add_systems(FixedPostUpdate, step.run_if(resource_exists::<crate::ride::Ride>));
-    ssx_bevy_core::scoped::<SpectateTarget>(app);
-    ssx_bevy_core::scoped::<CameraNoise>(app);
+    ssx_bevy_core::level_scope::scoped::<SpectateTarget>(app);
+    ssx_bevy_core::level_scope::scoped::<CameraNoise>(app);
 }
 
 pub fn reset_level(world: &mut World) {
@@ -66,7 +68,6 @@ struct Snapshot {
     near: f32,
 }
 
-pub use ssx_bevy_core::{CAMERA_TYPE_15P, CAMERA_TYPE_REVERSE, CAMERA_TYPE_TUTORIAL};
 const MAX_TICKS_IN_INTRO_CAM: f32 = 5.0;
 
 const TYPE_TRANSITION_SPEED_SET: f32 = 0.015;
@@ -253,8 +254,6 @@ enum CamNode {
     Tutorial,
 }
 
-pub use ssx_bevy_core::{CAMERA_TYPE_FAR, CAMERA_TYPE_NORMAL};
-
 #[derive(Clone, Copy, Debug)]
 struct StartState {
     iterations: f32,
@@ -408,7 +407,7 @@ impl ChaseCamera {
     }
 }
 
-fn inputs(ride: &Ride, rig: Option<&mut RiderRig>, qol: ssx_assets::port_options::Qol) -> Inputs {
+fn inputs(ride: &Ride, rig: Option<&mut RiderRig>, qol: ssx_config::port_options::Qol) -> Inputs {
     let (s, actor) = (&ride.state, &ride.session.camera);
     let (pose, _) = ride.step();
     let target_pos = pose.traj;
@@ -453,7 +452,7 @@ fn inputs(ride: &Ride, rig: Option<&mut RiderRig>, qol: ssx_assets::port_options
     }
 }
 
-fn camera_presets(ride: &Ride, qol: ssx_assets::port_options::Qol) -> CameraPresets {
+fn camera_presets(ride: &Ride, qol: ssx_config::port_options::Qol) -> CameraPresets {
     let p = &ride.camera_presets;
     let p = CameraPresets { avalanche_intensity_preset: ride.session.camera.avalanche_intensity(p), ..*p };
     if qol.smooth_close_camera { close_follow(p) } else { p }

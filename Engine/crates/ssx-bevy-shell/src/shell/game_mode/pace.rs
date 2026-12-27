@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use bevy::window::PresentMode;
 use bevy::winit::{UpdateMode, WinitSettings};
-use ssx_assets::port_options::{FrameLimit, refresh_period};
+use ssx_config::port_options::{FrameLimit, refresh_period};
 
 use super::WindowHidden;
 
@@ -34,7 +34,7 @@ impl FramePace {
             (FrameLimit::Off, _) => "off".into(),
             (FrameLimit::RefreshRate, None) => "the refresh rate (none reported: no cap)".into(),
             (FrameLimit::RefreshRate, Some(p)) => {
-                let hz = self.refresh_mhz.map_or_else(String::new, ssx_assets::display::hz_text);
+                let hz = self.refresh_mhz.map_or_else(String::new, ssx_config::display::hz_text);
                 format!("the refresh rate, {hz} Hz ({} ns a frame)", p.as_nanos())
             }
             (FrameLimit::Fps(f), _) => format!("{} a second", f.get()),
@@ -217,7 +217,7 @@ pub fn lock_phase(
         lock.held = held;
         let hz = pace
             .refresh_mhz
-            .map_or_else(|| "no rate reported".to_string(), |r| format!("{} Hz", ssx_assets::display::hz_text(r)));
+            .map_or_else(|| "no rate reported".to_string(), |r| format!("{} Hz", ssx_config::display::hz_text(r)));
         if held {
             info!(
                 "shell: the frame grid's phase lock is off: VSync shows each frame at the display's refresh ({hz}), \

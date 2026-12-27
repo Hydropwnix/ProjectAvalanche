@@ -8,7 +8,7 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::shader::{Shader, ShaderCacheError, ShaderDefVal};
-use ssx_assets::port_options::AntiAliasing;
+use ssx_config::port_options::AntiAliasing;
 
 use super::PostLevels;
 use crate::bind_cache::BindGroupCache;
@@ -470,7 +470,7 @@ mod tests {
         assert_eq!(PRESETS.map(|p| preset_index(p).unwrap()), [0, 1, 2, 3]);
     }
 
-    fn bevys_shader() -> Shader {
+    fn bevys_app() -> App {
         use bevy::render::RenderPlugin;
         use bevy::render::settings::{RenderCreation, WgpuSettings};
         let mut app = App::new();
@@ -491,6 +491,11 @@ mod tests {
         );
         app.finish();
         app.cleanup();
+        app
+    }
+
+    fn bevys_shader() -> Shader {
+        let mut app = bevys_app();
         let handle: Handle<Shader> = app.world().resource::<AssetServer>().load(SHADER);
         for _ in 0..10_000 {
             app.update();
@@ -501,6 +506,31 @@ mod tests {
             }
         }
         app.world().resource::<Assets<Shader>>().get(&handle).cloned().expect("Bevy's SMAA shader loaded")
+    }
+
+    #[test]
+    fn bevys_tables_load_as_the_game_asks_for_them() {
+        let mut app = bevys_app();
+        let server = app.world().resource::<AssetServer>().clone();
+        let load = |path: &'static str| {
+            server.load_builder().with_settings(|s: &mut ImageLoaderSettings| s.is_srgb = false).load::<Image>(path)
+        };
+        let tables = [
+            (AREA_LUT, load(AREA_LUT), UVec2::new(160, 560), TextureFormat::Rg8Unorm),
+            (SEARCH_LUT, load(SEARCH_LUT), UVec2::new(64, 16), TextureFormat::R8Unorm),
+        ];
+        for (path, handle, size, format) in tables {
+            for _ in 0..10_000 {
+                match server.load_state(&handle) {
+                    LoadState::Loaded => break,
+                    LoadState::Failed(e) => panic!("{path}: {e}"),
+                    _ => app.update(),
+                }
+            }
+            let images = app.world().resource::<Assets<Image>>();
+            let image = images.get(&handle).unwrap_or_else(|| panic!("{path}: not loaded"));
+            assert_eq!((image.size(), image.texture_descriptor.format), (size, format), "{path}");
+        }
     }
 
     fn card() -> (RenderDevice, RenderQueue) {

@@ -1,9 +1,9 @@
 use ssx_content::shader::look::{Finish, Glow, Look, Part};
 
 use super::*;
-use ssx_bevy::rider::look::LOOK_HOOK;
-use ssx_bevy::rider::look::tests::material;
-use ssx_bevy::rider::material::CharacterShading;
+use ssx_bevy_render::materials::character::CharacterShading;
+use ssx_bevy_render::materials::character::testkit::material;
+use ssx_bevy_world::rider::look::LOOK_HOOK;
 
 fn slot_look(look: Look) -> SlotLook {
     SlotLook { package: "suits".into(), look: look.checked("suits").expect("a valid look"), hook: None }
@@ -60,7 +60,7 @@ fn a_colour_asks_for_the_familys_look_hook() {
     let mut original = Original::of(&m, None);
     let applied = apply(&mut m, &look.look, None, None, snowboard);
     original.alpha = applied.switched;
-    let hash = ssx_bevy::rider::look::template();
+    let hash = ssx_bevy_world::rider::look::template();
     assert_eq!((applied.wanted, applied.needs_hook), (Some((hash, LOOK_HOOK.to_string())), true));
     assert_eq!(m.extension.hook_wanted, Some((hash, format!("look/{hash:016x}"))));
     assert_eq!(m.extension.params.board.x, 3.0);

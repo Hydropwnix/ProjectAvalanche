@@ -23,7 +23,7 @@ impl Places {
     }
 
     fn script_data(&self, side: &str) -> PathBuf {
-        self.app_dir.join(ssx_bevy::shell::session_content::SCRIPT_DATA).join(side)
+        self.app_dir.join(ssx_bevy_shell::game_mode::SCRIPT_DATA).join(side)
     }
 
     fn profile(&self) -> PathBuf {

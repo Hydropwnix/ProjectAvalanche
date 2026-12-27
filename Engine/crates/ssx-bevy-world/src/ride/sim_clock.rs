@@ -1,16 +1,19 @@
+//! The ride's steps on the game simulation's clock and the frame's `gameTime` they give ([`GameTime`], with the
+//! clock's own description: `ssx_bevy_core::ride_shared`, `Docs/research/post-fog-sky.md` §6.4).
+
 use bevy::prelude::*;
 use ssx_physics::SIM_HZ;
 
+use ssx_bevy_core::ride_shared::GameTime;
+
 use super::Ride;
 
-pub use ssx_bevy_core::GameTime;
-#[cfg(test)]
-use ssx_bevy_core::{WRAP_NS, interpolate, step_ns, view_seconds};
-
+/// Registers the clock ([`GameTime`]: `ssx_bevy_core::ride_shared::register_time`).
 pub(super) fn register(app: &mut App) {
-    ssx_bevy_core::register_time(app);
+    ssx_bevy_core::ride_shared::register_time(app);
 }
 
+/// The asset viewer's: the clock without a ride (its fly camera).
 pub fn register_viewer(app: &mut App) {
     app.add_systems(FixedUpdate, step_without_ride.run_if(not(resource_exists::<Ride>)))
         .add_systems(Update, draw_without_ride.run_if(not(resource_exists::<Ride>)));
@@ -27,48 +30,7 @@ fn draw_without_ride(mut clock: ResMut<GameTime>, fixed: Res<Time<Fixed>>) {
     clock.draw_at(fixed.overstep_fraction());
 }
 
+/// The frame's `gameTime` at the ride's render fraction (after `place_rider`, which sets it).
 pub(super) fn draw_with_ride(mut clock: ResMut<GameTime>, ride: Res<Ride>) {
     clock.draw_at(ride.render_frac());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_step_is_the_delta_in_nanoseconds_toward_zero() {
-        assert_eq!(step_ns(1.0 / 30.0), 33_333_336);
-        assert_eq!(step_ns(0.0), 0);
-        assert_eq!(step_ns(1.0 / 60.0), 16_666_668);
-    }
-
-    #[test]
-    fn the_view_seconds_wrap_at_8388_s() {
-        assert_eq!(view_seconds(0), 0.0);
-        assert_eq!(view_seconds(WRAP_NS), 0.0);
-        assert_eq!(view_seconds(WRAP_NS + 1_500_000_000), 1.5);
-        assert_eq!(WRAP_NS, 8_388_000_000_000);
-        assert_eq!(view_seconds(WRAP_NS - 1), 8388.0);
-    }
-
-    #[test]
-    fn the_frame_blends_the_last_two_steps() {
-        let mut c = GameTime::default();
-        c.step(1.0);
-        c.step(1.0);
-        c.draw_at(0.25);
-        assert_eq!(c.seconds(), 1.25);
-        c.step(0.0);
-        c.draw_at(0.5);
-        assert_eq!(c.seconds(), 2.0);
-        assert_eq!(interpolate(1.0, 3.0, 0.5), 2.0);
-    }
-
-    #[test]
-    fn a_held_time_is_drawn_as_is() {
-        let mut c = GameTime { held: Some(42.5), ..default() };
-        c.step(1.0 / 30.0);
-        c.draw_at(0.3);
-        assert_eq!(c.seconds(), 42.5);
-    }
 }

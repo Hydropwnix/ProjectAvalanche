@@ -1,3 +1,11 @@
+//! The shader hooks a level's materials name, from request to pipeline: each hook module checked on naga's IR, its
+//! variant registered (the family's entry modules again below `ssx_bevy/hooks/h<hash>/` beside the module), composed
+//! and validated on a worker for the sets the family's pipelines request for the material's meshes on this device;
+//! then ready (the materials switch to it) or refused (the family's own shader draws; the reason is logged and kept for
+//! the `--mod-dev` overlay). A pipeline takes the variant only for a def set a check composed, validated and analysed
+//! ([`admit`]); any other set draws the family's own shader, is checked on a worker, and the pipeline is specialized
+//! again when it is admitted. Port feature, not in the original (`Docs/architecture/content.md` §15.6).
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -13,19 +21,25 @@ use bevy::shader::ShaderDefVal;
 
 use super::closure;
 use super::compose::{
-    self, CheckFailure, Composer, DeviceCaps, Scope, def_key, entries, variant_modules, variant_path,
+    self, CheckFailure, Composer, DeviceCaps, IncludedEntries, Scope, def_key, entries, variant_modules, variant_path,
 };
 use super::sets::CRATE;
 
+/// A hook's state.
 #[derive(Clone, Debug)]
 pub enum HookState {
+    /// Checked on its IR; its variant composing.
     Composing,
+    /// Composed and validated: the variant's entry shaders by entry path, and what it defines.
     Ready { shaders: BTreeMap<&'static str, Handle<Shader>>, accepted: Accepted },
+    /// Refused: why (the family's own shader draws).
     Refused(String),
 }
 
+/// Every hook by its hash, read by the materials' `specialize` (render world; no world access there).
 static HOOKS: RwLock<BTreeMap<u64, HookState>> = RwLock::new(BTreeMap::new());
 
+/// A hook's state, when it was requested.
 pub fn state(hash: u64) -> Option<HookState> {
     HOOKS.read().unwrap_or_else(std::sync::PoisonError::into_inner).get(&hash).cloned()
 }
@@ -34,14 +48,19 @@ fn set_state(hash: u64, s: HookState) {
     HOOKS.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(hash, s);
 }
 
+/// Counts the hooks that became ready or were refused (the materials look again when it moves).
 static SETTLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Each material's last hook drawn (by the material's name): kept while an edit of its hook composes, and when the
+/// edit is refused (`--mod-dev`).
 static LAST_GOOD: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
 
 pub fn settled() -> u64 {
     SETTLED.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// The hook a material named `key` draws for the requested `hash`: it when ready (remembered as the material's good
+/// one), else the material's last good hook, else none (the family's own shader).
 pub fn drawn(hash: u64, key: &str) -> Option<u64> {
     let mut last = LAST_GOOD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     match state(hash) {
@@ -53,12 +72,17 @@ pub fn drawn(hash: u64, key: &str) -> Option<u64> {
     }
 }
 
+/// A def set of an entry: `(entry path, def key)`.
 type SetKey = (String, String);
 
+/// Per hook: the sets a check composed, validated and analysed (a pipeline may take the variant with them), those it
+/// refused, the sets pipelines asked for that wait for their check (with their defs), and how many rounds of sets
+/// were admitted (the materials' pipeline key carries it, so they are specialized again).
 struct Sets {
     admitted: BTreeMap<u64, BTreeSet<SetKey>>,
     denied: BTreeMap<u64, BTreeSet<SetKey>>,
     wanted: Vec<(u64, String, Vec<ShaderDefVal>)>,
+    /// The sets being checked (asked for again meanwhile, they are not queued twice).
     in_flight: BTreeSet<(u64, SetKey)>,
     checking: usize,
     epochs: BTreeMap<u64, u64>,
@@ -77,6 +101,10 @@ fn sets() -> std::sync::MutexGuard<'static, Sets> {
     SETS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Whether a pipeline may draw hook `hash`'s variant of `entry` with `defs` (the def set as the pipeline has it, the
+/// hook flags included): only a set a check composed, validated and analysed. Any other set is asked for (checked on
+/// a worker; the pipeline is specialized again when it is admitted) and the family's own shader draws meanwhile; a
+/// set a check refused keeps the family's own shader. Never a set unchecked: a wgpu validation error ends the game.
 pub fn admit(hash: u64, entry: &str, defs: &[ShaderDefVal]) -> bool {
     let key = (entry.to_string(), def_key(defs));
     let mut s = sets();
@@ -92,10 +120,12 @@ pub fn admit(hash: u64, entry: &str, defs: &[ShaderDefVal]) -> bool {
     false
 }
 
+/// How many rounds of def sets hook `hash` has had admitted (a material's pipeline key carries it).
 pub fn epoch(hash: u64) -> u64 {
     sets().epochs.get(&hash).copied().unwrap_or(0)
 }
 
+/// The defs a ready hook's pipelines add: one flag per hook it defines.
 pub fn hook_defs(hash: u64) -> Option<Vec<ShaderDefVal>> {
     match state(hash)? {
         HookState::Ready { accepted, .. } => Some(compose::hook_flags(&accepted)),
@@ -103,6 +133,8 @@ pub fn hook_defs(hash: u64) -> Option<Vec<ShaderDefVal>> {
     }
 }
 
+/// Whether a hook still composes, or a def set a pipeline asked for waits for its check (the family's own shader
+/// draws until it settles): a picture of the level waits for it as for a compiling pipeline.
 pub fn composing() -> bool {
     let s = sets();
     if !s.wanted.is_empty() || s.checking > 0 {
@@ -112,6 +144,7 @@ pub fn composing() -> bool {
     HOOKS.read().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|s| matches!(s, HookState::Composing))
 }
 
+/// One line for the `--mod-dev` overlay: the hooks composing, ready and refused, and the last refusal's reason.
 pub fn summary() -> String {
     let hooks = HOOKS.read().unwrap_or_else(std::sync::PoisonError::into_inner);
     if hooks.is_empty() {
@@ -135,6 +168,7 @@ pub fn summary() -> String {
     line
 }
 
+/// The variant shader of `entry` of a ready hook, and whether it defines (surface, vertex).
 pub fn variant_shader(hash: u64, entry: &str) -> Option<(Handle<Shader>, bool, bool)> {
     match state(hash)? {
         HookState::Ready { shaders, accepted } => {
@@ -144,12 +178,15 @@ pub fn variant_shader(hash: u64, entry: &str) -> Option<(Handle<Shader>, bool, b
     }
 }
 
+/// The hash a hook module is known by (its family and text).
 pub fn hook_hash(family: HookFamily, text: &str) -> u64 {
     let h = ssx_content::ContentHash::of(format!("{}\n{text}", family.as_str()).as_bytes());
     let bytes = h.to_string();
     u64::from_str_radix(&bytes[..16], 16).unwrap_or(0)
 }
 
+/// A hook a material asks for: its family, the package file (for messages), the text, the mesh attributes its meshes
+/// always and sometimes carry (`VERTEX_*`: the sets checked are those of such meshes in the game's views).
 #[derive(Clone, Debug)]
 pub struct HookRequest {
     pub family: HookFamily,
@@ -157,10 +194,14 @@ pub struct HookRequest {
     pub text: Arc<str>,
     pub always: BTreeSet<&'static str>,
     pub optional: BTreeSet<&'static str>,
+    /// An own pipeline's def sets, all known at the request (`(entry, defs)` without the hook flags): its first check
+    /// composes exactly these instead of every combination of the module's flags.
     pub sets: Option<Vec<(&'static str, Vec<ShaderDefVal>)>>,
 }
 
 impl HookRequest {
+    /// A material of the object family: a package's glTF meshes carry positions and normals, and UV 0, UV 1 (the
+    /// vertex colour's lanes) and tangents where the file gives them (`render::objects::load::to_bevy_mesh`).
     pub fn object(file: &str, text: Arc<str>) -> Self {
         HookRequest {
             family: HookFamily::Object,
@@ -172,6 +213,8 @@ impl HookRequest {
         }
     }
 
+    /// A terrain material: the terrain's meshes carry positions, normals, the vertex colour (the snow weights) and
+    /// UV 0, UV 1 (the vertex colour's other lanes; `render::terrain::terrain_mesh`).
     pub fn terrain(file: &str, text: Arc<str>) -> Self {
         HookRequest {
             family: HookFamily::Terrain,
@@ -183,6 +226,8 @@ impl HookRequest {
         }
     }
 
+    /// A hook of a family that draws with pipelines of its own (the mid-ground, the particles, the post chain, the
+    /// UI): no mesh defs; `sets`, the pipelines' def sets.
     pub fn own(family: HookFamily, file: &str, text: Arc<str>, sets: Vec<(&'static str, Vec<ShaderDefVal>)>) -> Self {
         HookRequest {
             family,
@@ -194,6 +239,9 @@ impl HookRequest {
         }
     }
 
+    /// A material of the character family (a part's material, or a worn item's look): the riders' meshes carry
+    /// positions and normals, and UV 0, UV 1 (`player_hair`'s AO), tangents and the skin where they have them
+    /// (`render::objects::part`, `rider::skin`).
     pub fn character(file: &str, text: Arc<str>) -> Self {
         HookRequest {
             family: HookFamily::Character,
@@ -205,6 +253,7 @@ impl HookRequest {
         }
     }
 
+    /// A dome's material (the dome's own pipeline: no mesh defs).
     pub fn sky(file: &str, text: Arc<str>) -> Self {
         HookRequest {
             family: HookFamily::Sky,
@@ -216,6 +265,8 @@ impl HookRequest {
         }
     }
 
+    /// The rival ghosts' material (round modhooks3): the hologram's parts carry positions, normals and the skin, and
+    /// UV 0 and tangents where the model gives them (`rider::ghosts::part_mesh`).
     pub fn ghost(file: &str, text: Arc<str>) -> Self {
         HookRequest {
             family: HookFamily::Ghost,
@@ -227,6 +278,8 @@ impl HookRequest {
         }
     }
 
+    /// A geotag tier's material (round modhooks3): its mesh carries positions and normals, and UV 0 and the vertex
+    /// colour where the `.geom` gives them (`render::geotags::to_mesh`).
     pub fn geotag(file: &str, text: Arc<str>) -> Self {
         HookRequest {
             family: HookFamily::Geotag,
@@ -238,6 +291,8 @@ impl HookRequest {
         }
     }
 
+    /// The trails' hook (round modhooks3): the tube's mesh holds only each vertex's number; its pipelines set the
+    /// vertex colour and, drawing a hook, UV 0 (the place along the trail; `render::ribbons::RibbonMaterial`).
     pub fn ribbon(file: &str, text: Arc<str>) -> Self {
         HookRequest {
             family: HookFamily::Ribbon,
@@ -250,6 +305,8 @@ impl HookRequest {
     }
 }
 
+/// A package material's shader hook for a family drawn by `drawn_by`: requested (`request_of` makes the request of the
+/// hook's file and text), else why it is not used (the family's own shader draws; the caller reports it).
 pub fn material_hook(
     m: &ssx_content::material::MaterialDef,
     family: ssx_content::material::Family,
@@ -273,6 +330,9 @@ pub fn material_hook(
     Err(format!("{}: its shader hook is not used ({why}); the family's own shader draws", m.name))
 }
 
+/// The variant of `entry` an own pipeline draws for the hook it names (`hook`: the hash requested and the name it is
+/// kept under): its shader and its def set (`base` and the hook's flags) once the hook is ready and a check admitted
+/// that set; else `None`, the family's own shader (a set not checked yet is asked for, [`admit`]).
 pub fn own_variant(
     hook: Option<&(u64, String)>,
     entry: &str,
@@ -286,13 +346,22 @@ pub fn own_variant(
     admit(h, entry, &defs).then_some((shader, defs))
 }
 
+/// The entry modules a family's material pipelines take in a hook variant (paths below `ssx_bevy/`, as
+/// [`compose::entries`] names them).
 pub struct PipelineEntries {
+    /// The main pass's fragment and vertex shaders (no vertex shader: the family has no vertex hook, its own draws).
     pub fragment: &'static str,
     pub vertex: Option<&'static str>,
+    /// A prepass's vertex shader (for a vertex hook) and the level camera's normal prepass fragment (for a surface
+    /// hook; the cascades' fragment stays the family's alpha test).
     pub prepass_vertex: Option<&'static str>,
     pub prepass_fragment: &'static str,
 }
 
+/// A material with a package's shader hook: the family's entry shaders of the hook's variant, with the hook's flags,
+/// for a def set a check composed, validated and analysed ([`admit`]); a prepass takes the variant's vertex shader for
+/// a vertex hook and, in the level camera's normal prepass, its gbuffer fragment for a surface hook. A hook not ready,
+/// or a set not admitted (yet), leaves the family's own shaders: never a set unchecked.
 pub fn specialize(
     descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
     hash: u64,
@@ -336,6 +405,7 @@ pub fn specialize(
     };
     let fragment_defs = with_flags(&f.shader_defs);
     let Some(vertex_entry) = e.vertex else {
+        // a family without a vertex hook: the fragment alone (its own vertex shader stays, defs and all)
         if admit(hash, e.fragment, &fragment_defs) {
             f.shader = fragment;
             f.shader_defs = fragment_defs;
@@ -344,6 +414,7 @@ pub fn specialize(
     };
     let Some((vertex, ..)) = variant_shader(hash, vertex_entry) else { return };
     let vertex_defs = with_flags(&descriptor.vertex.shader_defs);
+    // both stages ask (each set waits for its own check); the variant draws only when both are admitted
     let (fragment_ok, vertex_ok) = (admit(hash, e.fragment, &fragment_defs), admit(hash, vertex_entry, &vertex_defs));
     if !(fragment_ok && vertex_ok) {
         return;
@@ -354,12 +425,18 @@ pub fn specialize(
     descriptor.vertex.shader_defs = vertex_defs;
 }
 
+/// A material that may draw a package's hook ([`follow_hooks`]).
 pub trait HookedMaterial: Asset {
+    /// The hook the material names and the key it is kept under (`None`: none).
     fn hook_wanted(&self) -> Option<&(u64, String)>;
+    /// The hook drawn and its round of admitted def sets.
     fn hook_drawn(&self) -> (Option<u64>, u64);
     fn set_hook_drawn(&mut self, hook: Option<u64>, epoch: u64);
 }
 
+/// A hook settled (composed and validated, or refused), or a round of its def sets admitted: the materials that name
+/// it draw it, or their last good one, or the family's own shader (only the materials whose hook or round changes are
+/// touched: their pipelines are specialized again).
 pub fn follow_hooks<M: HookedMaterial>(mut seen: Local<u64>, mut materials: ResMut<Assets<M>>) {
     let now = settled();
     if now == *seen {
@@ -390,33 +467,42 @@ pub fn follow_hooks<M: HookedMaterial>(mut seen: Local<u64>, mut materials: ResM
 // console had no package code to compose.
 const COMPOSE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// A composition running on a worker.
 struct Running {
     hash: u64,
+    /// When the hook (or the def sets) was asked for.
     since: std::time::Instant,
     file: String,
     accepted: Accepted,
+    /// The variant's entry shaders by entry path.
     shaders: BTreeMap<&'static str, Handle<Shader>>,
+    /// The exact sets pipelines asked for (`None`: the hook's first check).
     exact: Option<Vec<SetKey>>,
+    /// The modules its family's shaders name that will not load (a set that imports one does not compose).
     never: Arc<[String]>,
     task: Task<Result<compose::CheckStats, CheckFailure>>,
 }
 
+/// A request whose composition has not started: its family's shaders are not all loaded yet.
 struct Pending {
     hash: u64,
     request: HookRequest,
     accepted: Accepted,
     since: std::time::Instant,
+    /// What it waited for when last looked at (the bound's refusal names it), and whether its wait for the modules its
+    /// family's shaders name was logged.
     waiting: Vec<String>,
     logged: bool,
 }
 
-pub struct Variant {
+/// A variant's modules (asset path, WESL source), each with its module path and the module paths it names.
+struct Variant {
     modules: Vec<(String, String)>,
-    pub named: Vec<(ModulePath, Arc<HashSet<ModulePath>>)>,
+    named: Vec<(ModulePath, Arc<HashSet<ModulePath>>)>,
 }
 
 impl Variant {
-    pub fn of(modules: Vec<(String, String)>) -> Variant {
+    fn of(modules: Vec<(String, String)>) -> Variant {
         let named = modules
             .iter()
             .map(|(path, source)| {
@@ -429,32 +515,36 @@ impl Variant {
     }
 }
 
+/// Requests not started yet, the running checks, and the variants' modules (kept so the assets stay).
 #[derive(Resource, Default)]
 pub struct HookQueue {
     pending: Vec<Pending>,
     running: Vec<Running>,
     modules: HashMap<u64, Vec<Handle<Shader>>>,
+    /// The families' entry shaders, loaded once and held: a handle dropped the frame it was made would let the asset
+    /// server drop the load, and the hook would wait for its sources for good.
     entries: BTreeMap<String, Handle<Shader>>,
+    /// What each shader names (`closure::named_modules`), by its id: read once, forgotten when the shader changes.
     named: HashMap<AssetId<Shader>, Arc<HashSet<ModulePath>>>,
+    /// Per hook: the modules its family's shaders name that will not load, as its first check found them.
     never: HashMap<u64, Arc<[String]>>,
+    /// The entry modules added from their text, by their path ([`IncludedEntries`]; none without the UI).
+    included: Option<IncludedEntries>,
 }
 
 impl HookQueue {
-    pub fn is_running(&self) -> bool {
-        !self.running.is_empty()
-    }
-
-    pub fn pending_waits(&self) -> Vec<String> {
-        self.pending.iter().flat_map(|p| p.waiting.clone()).collect()
+    /// The queue of a program whose entry modules `included` adds from their text ([`super::HooksPlugin`]).
+    pub fn new(included: IncludedEntries) -> HookQueue {
+        HookQueue { included: Some(included), ..default() }
     }
 }
 
+/// Every request so far not taken by the queue (a level loads on a worker, before the world sees it).
 static REQUESTS: Mutex<Vec<Pending>> = Mutex::new(Vec::new());
 
-pub fn clear_requests() {
-    REQUESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
-}
-
+/// Asks for a hook (any thread): checked on its IR at once — refused there, or queued for its composition. Returns its
+/// hash (the materials key their variant by it). A refusal here is the caller's to report ([`refusal`]): a level loads
+/// on a worker, where nothing may be logging yet.
 pub fn request(r: HookRequest) -> u64 {
     let hash = hook_hash(r.family, &r.text);
     if state(hash).is_some() {
@@ -484,6 +574,7 @@ pub fn request(r: HookRequest) -> u64 {
     hash
 }
 
+/// Why the hook `hash` was refused, if it was (at its request or by its composition).
 pub fn refusal(hash: u64) -> Option<String> {
     match state(hash)? {
         HookState::Refused(why) => Some(why),
@@ -491,22 +582,29 @@ pub fn refusal(hash: u64) -> Option<String> {
     }
 }
 
+/// A family's entry sources, as far as the asset server has loaded them.
 enum Sources {
     Loaded(BTreeMap<String, String>),
+    /// The entry modules still loading.
     Loading(Vec<String>),
+    /// An entry module whose load failed: why.
     Failed(String),
 }
 
+/// The entry sources of a family as the asset server loaded them, or as `included` adds them from their text; the
+/// handles are kept in `held`.
 fn entry_sources(
     family: HookFamily,
     shaders: &Assets<Shader>,
     server: &AssetServer,
+    included: Option<IncludedEntries>,
     held: &mut BTreeMap<String, Handle<Shader>>,
 ) -> Sources {
     let mut out = BTreeMap::new();
     let mut loading = BTreeSet::new();
     for (entry, _) in entries(family) {
-        if let Some(source) = compose::included_entry(entry) {
+        // an entry the program adds from its text (no asset server load to wait for)
+        if let Some(source) = included.and_then(|of| of(entry)) {
             out.insert(entry.to_string(), source.to_string());
             continue;
         }
@@ -529,15 +627,24 @@ fn entry_sources(
     if loading.is_empty() { Sources::Loaded(out) } else { Sources::Loading(loading.into_iter().collect()) }
 }
 
+/// A module the family's shaders name that is not among the shaders: still loading (the check waits for it), or not to
+/// be, and why.
 enum Absent {
     Loading,
     Never(String),
 }
 
+/// What the asset server knows of `module`'s shader, which is not among the shaders. Every shader library is asked for
+/// at its plugin's build (`load_shader_library!`, `bevy_shader` 0.20 `lib.rs` 27–39: an embedded asset, loaded for good;
+/// every crate module another imports is one, `tests/wesl_compose.rs` `every_imported_module_is_loaded_at_build`), and
+/// a load in flight is `LoadState::Loading` until its asset is in the world (`bevy_asset` 0.20 `server/mod.rs`
+/// 2114–2127; `server/info.rs` 474 inserts the asset before the state becomes `Loaded`): a module no load is asked for,
+/// or whose load failed, will not be among the shaders.
 fn absent(server: &AssetServer, module: &ModulePath) -> Absent {
     let Some(path) = closure::asset_path(module) else {
         return Absent::Never("a path relative to no module".into());
     };
+    // parsed without a panic (`From<String>` unwraps the parse, `bevy_asset` 0.20 `path.rs` 610–614)
     let Ok(asset) = AssetPath::try_parse(&path) else {
         return Absent::Never(format!("{path} is not an asset path"));
     };
@@ -552,6 +659,7 @@ fn absent(server: &AssetServer, module: &ModulePath) -> Absent {
     }
 }
 
+/// Modules named in the log and in a refusal, at most [`ASKED_NAMED`] (the rest counted).
 fn listed(names: &[String]) -> String {
     let mut parts: Vec<String> = names.iter().take(ASKED_NAMED).cloned().collect();
     if names.len() > ASKED_NAMED {
@@ -560,6 +668,7 @@ fn listed(names: &[String]) -> String {
     parts.join(", ")
 }
 
+/// Starts the queued requests' compositions (main world: the shaders, the device's capabilities).
 pub(super) fn start(
     mut queue: ResMut<HookQueue>,
     mut shaders: ResMut<Assets<Shader>>,
@@ -579,11 +688,13 @@ pub(super) fn start(
 }
 
 impl HookQueue {
+    /// Takes the requests made since (any thread) into the queue.
     fn take_requests(&mut self) {
         let taken = std::mem::take(&mut *REQUESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         self.pending.extend(taken);
     }
 
+    /// Forgets what the shaders that changed or went name (read again when a walk reaches them).
     fn forget<'a>(&mut self, changed: impl Iterator<Item = &'a AssetEvent<Shader>>) {
         for event in changed {
             if let AssetEvent::Modified { id } | AssetEvent::Removed { id } = event {
@@ -593,10 +704,13 @@ impl HookQueue {
     }
 }
 
+/// Every WESL shader by the module path the shader cache registers it under (`closure::registered_module`).
 fn registered_modules(shaders: &Assets<Shader>) -> HashMap<ModulePath, AssetId<Shader>> {
     shaders.iter().filter_map(|(id, shader)| Some((closure::registered_module(shader)?, id))).collect()
 }
 
+/// What the WESL shader `id` (the module `module`) names, read once into `cache`; `None` when it is not among the
+/// shaders.
 fn named_of(
     cache: &mut HashMap<AssetId<Shader>, Arc<HashSet<ModulePath>>>,
     shaders: &Assets<Shader>,
@@ -612,7 +726,12 @@ fn named_of(
     Some(names)
 }
 
-pub fn start_with(queue: &mut HookQueue, shaders: &mut Assets<Shader>, server: &AssetServer, caps: &DeviceCaps) {
+/// [`start`] on a device with the capabilities `caps`. A request's check starts once every module its variant's
+/// composition can name is among the shaders, or will not be: its family's entry modules, then every module those and
+/// the hook module name, followed through each module reached (`closure`). A module still loading holds the request (the
+/// check composes with the shaders as they are when it starts, and Bevy's composer fails a module path it does not
+/// find); a module that will not load does not hold it, and a def set whose composition imports one fails, named.
+fn start_with(queue: &mut HookQueue, shaders: &mut Assets<Shader>, server: &AssetServer, caps: &DeviceCaps) {
     queue.take_requests();
     let mut registered: Option<HashMap<ModulePath, AssetId<Shader>>> = None;
     let mut waiting = Vec::new();
@@ -627,7 +746,8 @@ pub fn start_with(queue: &mut HookQueue, shaders: &mut Assets<Shader>, server: &
             );
             continue;
         }
-        let variant = match entry_sources(p.request.family, shaders, server, &mut queue.entries) {
+        // made again each frame it waits: the entry modules as they are when its check starts
+        let variant = match entry_sources(p.request.family, shaders, server, queue.included, &mut queue.entries) {
             Sources::Loaded(sources) => {
                 let source_of = |e: &str| sources.get(e).cloned();
                 match variant_modules(p.request.family, p.hash, &p.request.text, &source_of) {
@@ -695,6 +815,7 @@ pub fn start_with(queue: &mut HookQueue, shaders: &mut Assets<Shader>, server: &
         }
         queue.modules.insert(hash, handles);
         let scope = match &r.sets {
+            // an own pipeline's sets as its pipelines will have them: the hook's flags added
             Some(sets) => Scope::Listed(
                 sets.iter()
                     .map(|(e, d)| {
@@ -723,6 +844,7 @@ pub fn start_with(queue: &mut HookQueue, shaders: &mut Assets<Shader>, server: &
         queue.running.push(Running { hash, since, file, accepted, shaders: entry_shaders, exact: None, never, task });
     }
     queue.pending.extend(waiting);
+    // the def sets pipelines asked for, of the hooks that are ready: checked exactly
     let wanted = std::mem::take(&mut sets().wanted);
     let mut by_hook: BTreeMap<u64, Vec<(String, Vec<ShaderDefVal>)>> = BTreeMap::new();
     for (hash, entry, defs) in wanted {
@@ -730,6 +852,7 @@ pub fn start_with(queue: &mut HookQueue, shaders: &mut Assets<Shader>, server: &
     }
     for (hash, list) in by_hook {
         let Some(HookState::Ready { shaders: entry_shaders, accepted }) = state(hash) else {
+            // a hook refused or replaced meanwhile: its pipelines keep the family's own shader
             continue;
         };
         let keys: Vec<SetKey> = list.iter().map(|(e, d)| (e.clone(), def_key(d))).collect();
@@ -749,8 +872,10 @@ pub fn start_with(queue: &mut HookQueue, shaders: &mut Assets<Shader>, server: &
     }
 }
 
+/// Def sets a pipeline asked for named in the log, at most [`ASKED_NAMED`] (the rest counted).
 const ASKED_NAMED: usize = 4;
 
+/// `keys` as the log names them: each set's entry and its defs.
 fn asked_text(keys: &[SetKey]) -> String {
     let mut parts: Vec<String> = keys.iter().take(ASKED_NAMED).map(|(e, d)| format!("{e}: {d}")).collect();
     if keys.len() > ASKED_NAMED {
@@ -759,6 +884,8 @@ fn asked_text(keys: &[SetKey]) -> String {
     parts.join("; ")
 }
 
+/// A check of hook `hash`'s variant for `scope` on a worker, with every shader as the render world's cache holds it, on
+/// a device with the capabilities `caps`.
 fn spawn_check(
     shaders: &Assets<Shader>,
     caps: &DeviceCaps,
@@ -766,6 +893,7 @@ fn spawn_check(
     accepted: &Accepted,
     scope: Scope,
 ) -> Task<Result<compose::CheckStats, CheckFailure>> {
+    // every shader as the render world's cache holds it, and every crate module's text (the sets' flags)
     let snapshot: Vec<(String, AssetId<Shader>, Shader)> = shaders
         .iter()
         .map(|(id, s)| (s.path.strip_prefix("embedded://").unwrap_or(&s.path).to_string(), id, s.clone()))
@@ -784,11 +912,13 @@ fn spawn_check(
     })
 }
 
-pub fn finish(mut queue: ResMut<HookQueue>) {
+/// Collects finished compositions: ready (the variant's entry shaders) or refused.
+pub(super) fn finish(mut queue: ResMut<HookQueue>) {
     let mut still = Vec::new();
     for mut run in std::mem::take(&mut queue.running) {
         let result = match block_on(poll_once(&mut run.task)) {
             Some(result) => result,
+            // over the bound: refused (the worker's result, when it comes, is dropped with the task)
             None if run.since.elapsed() > COMPOSE_LIMIT => Err(CheckFailure {
                 messages: vec![format!("not composed and validated within {} s", COMPOSE_LIMIT.as_secs())],
                 import_not_loaded: false,
@@ -828,12 +958,15 @@ pub fn finish(mut queue: ResMut<HookQueue>) {
     queue.running = still;
 }
 
+/// Refuses hook `hash` for `why` (logged; the family's own shader draws, the materials follow).
 fn refuse(hash: u64, why: String) {
     warn!("shader hook refused: {why}; the family's own shader draws");
     set_state(hash, HookState::Refused(why));
     SETTLED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
+/// What a failure adds when a def set's composition imports a module not among the shaders: the modules its family's
+/// shaders name that will not load (none known: every module they name was among the shaders when the check started).
 fn unloaded(failure: &CheckFailure, never: &[String]) -> String {
     match (failure.import_not_loaded, never.is_empty()) {
         (false, _) => String::new(),
@@ -842,6 +975,8 @@ fn unloaded(failure: &CheckFailure, never: &[String]) -> String {
     }
 }
 
+/// The exact sets a check composed: admitted (the hook's pipelines are specialized again) or refused (they keep the
+/// family's own shader), each named in the log.
 fn finish_exact(
     hash: u64,
     file: &str,
@@ -878,15 +1013,58 @@ fn finish_exact(
     SETTLED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
+/// The runtime's insides for the tests that need the program's shaders, which only the shell gathers (its
+/// `hooks::runtime_tests`; pull request #185 moved them there): never in a program's build.
+#[cfg(feature = "testkit")]
+pub mod testkit {
+    use super::*;
+
+    /// How long a hook may wait for its family's shaders before it is refused.
+    pub const COMPOSE_LIMIT: std::time::Duration = super::COMPOSE_LIMIT;
+
+    /// Forgets the requests the queue has not taken (those of earlier tests of the process).
+    pub fn clear_requests() {
+        REQUESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    }
+
+    /// The runtime's start on the device class `caps`.
+    pub fn start_with(queue: &mut HookQueue, shaders: &mut Assets<Shader>, server: &AssetServer, caps: &DeviceCaps) {
+        super::start_with(queue, shaders, server, caps);
+    }
+
+    /// The runtime's finish (a system).
+    pub fn finish(queue: ResMut<HookQueue>) {
+        super::finish(queue);
+    }
+
+    /// A check is running.
+    pub fn is_running(queue: &HookQueue) -> bool {
+        !queue.running.is_empty()
+    }
+
+    /// What the requests not started wait for.
+    pub fn pending_waits(queue: &HookQueue) -> Vec<String> {
+        queue.pending.iter().flat_map(|p| p.waiting.clone()).collect()
+    }
+
+    /// A variant's modules (asset path, WESL source), each with its module path and the module paths it names.
+    pub fn named_modules(modules: Vec<(String, String)>) -> Vec<(ModulePath, Arc<HashSet<ModulePath>>)> {
+        Variant::of(modules).named
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The tests of the hook runtime share its statics (the hooks, the requests): one at a time.
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         static SERIAL: Mutex<()> = Mutex::new(());
         SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// A hook that breaks the rules is refused at its request, before anything composes; one that keeps them waits
+    /// for its composition.
     #[test]
     fn a_request_is_checked_at_once() {
         let _serial = serial();
@@ -903,6 +1081,9 @@ mod tests {
         assert!(composing());
     }
 
+    /// The terrain, mid-ground, particles, post and UI families' requests (round modhooks2) are checked as their
+    /// family's hooks: each template waits for its composition; a `discard`, or a vertex hook where the family has
+    /// none, is refused at once.
     #[test]
     fn the_other_families_requests_are_checked_as_theirs() {
         let _serial = serial();
@@ -933,13 +1114,21 @@ mod tests {
         assert!(matches!(state(refused), Some(HookState::Refused(_))), "{:?}", state(refused));
     }
 
+    /// The globe's, the ghosts', the geotags' and the trails' requests (round modhooks3) are checked as their
+    /// family's: each template waits for its composition; a `discard` or a vertex hook is refused at once.
     #[test]
     fn the_presentation_families_requests_are_checked_as_theirs() {
         let _serial = serial();
         use ssx_content::shader::HookFamily;
+        // a family's request of a hook file and its text
         type Make = fn(&str, Arc<str>) -> HookRequest;
         let globe = |file: &str, text: Arc<str>| {
-            HookRequest::own(HookFamily::Globe, file, text, vec![(crate::hooks::compose::GLOBE_HOOK_ENTRY, Vec::new())])
+            HookRequest::own(
+                HookFamily::Globe,
+                file,
+                text,
+                vec![(compose::entries(HookFamily::Globe)[0].0, Vec::new())],
+            )
         };
         let requests: [(HookFamily, Make); 4] = [
             (HookFamily::Ghost, HookRequest::ghost),

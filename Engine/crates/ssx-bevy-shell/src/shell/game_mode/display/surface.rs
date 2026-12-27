@@ -1,4 +1,4 @@
-use ssx_assets::display::WindowMode;
+use ssx_config::display::WindowMode;
 
 pub const SURFACE_WAIT: u32 = 30;
 

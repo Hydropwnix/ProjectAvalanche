@@ -141,7 +141,7 @@ fn the_display_member_is_written_off_the_main_thread_and_kept_at_the_exit() {
     let held = std::sync::Arc::new(std::sync::Barrier::new(2));
     let (started, launcher_file) = (held.clone(), file.clone());
     let launcher = std::thread::spawn(move || {
-        ssx_assets::settings_file::update_object(&launcher_file, |m| {
+        ssx_config::settings_file::update_object(&launcher_file, |m| {
             started.wait();
             std::thread::sleep(std::time::Duration::from_millis(400));
             m.insert("vsync".into(), serde_json::Value::Bool(false));
@@ -157,7 +157,7 @@ fn the_display_member_is_written_off_the_main_thread_and_kept_at_the_exit() {
     assert!(t.elapsed() < std::time::Duration::from_millis(100), "the requests waited {:?}", t.elapsed());
     launcher.join().unwrap();
     keeper.finish();
-    let (kept, notes) = ssx_assets::display::read_member(&file);
+    let (kept, notes) = ssx_config::display::read_member(&file);
     assert_eq!((kept.window, kept.mode, notes.len()), (Some((1600, 900)), WindowMode::Borderless, 0));
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains(r#""vsync": false"#) || text.contains(r#""vsync":false"#), "the launcher's change: {text}");

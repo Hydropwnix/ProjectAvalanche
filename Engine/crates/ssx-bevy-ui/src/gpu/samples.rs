@@ -1,6 +1,6 @@
 use bevy::render::render_resource::{TextureFormat, TextureFormatFeatureFlags, WgpuFeatures};
 use bevy::render::renderer::{RenderAdapter, RenderDevice};
-use ssx_assets::port_options::UiLevels;
+use ssx_config::port_options::UiLevels;
 
 use super::{STENCIL_FORMAT, UI_FORMAT};
 

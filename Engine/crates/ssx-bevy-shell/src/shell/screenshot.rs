@@ -12,11 +12,11 @@ use bevy::render::render_resource::{CachedPipelineState, PipelineCache, Pipeline
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::{ExtractSchedule, MainWorld, RenderApp, RenderPlugin};
 use bevy::time::TimeUpdateStrategy;
+use ssx_bevy_core::world_bridge::{FIXED_FRAME, FixedShotClock, PipelinesReady};
 
 const MAX_WAIT_FRAMES: u32 = 1200;
 const UP_FRAMES: u32 = 30;
 const SETTLE_FRAMES: u32 = 3;
-pub use ssx_bevy_core::{FIXED_FRAME, FixedShotClock, PipelinesReady};
 
 pub struct AutoScreenshotPlugin {
     pub path: PathBuf,
@@ -43,7 +43,7 @@ impl Plugin for AutoScreenshotPlugin {
         })
         .init_resource::<PipelinesReady>()
         .init_resource::<PipelinesWaiting>()
-        .add_systems(Update, request_screenshot.after(crate::ride::RideStepSet));
+        .add_systems(Update, request_screenshot.after(ssx_bevy_core::ride_shared::RideStepSet));
         app.sub_app_mut(RenderApp).add_systems(ExtractSchedule, report_pipelines);
     }
 }
@@ -59,7 +59,7 @@ struct AutoScreenshot {
 }
 
 pub fn fixed_clock() -> bool {
-    crate::render::post::env_is("SSX_SHOT_CLOCK", "fixed")
+    ssx_bevy_render::post::env_is("SSX_SHOT_CLOCK", "fixed")
 }
 
 // PORT(choice): on a fixed clock Bevy creates a render or compute pipeline in the frame that first needs it
@@ -141,7 +141,7 @@ fn request_screenshot(
     }
     shot.elapsed_frames += 1;
     let before = shot.ready_frames;
-    let drawn = pipelines_ready.0 && !meshes.is_empty() && !crate::render::hooks::runtime::composing();
+    let drawn = pipelines_ready.0 && !meshes.is_empty() && !ssx_bevy_render::hooks::runtime::composing();
     shot.ready_frames = if drawn { shot.ready_frames + 1 } else { 0 };
     let up_frames = UP_FRAMES.min(shot.frames);
     if shot.up_since.is_none() && shot.ready_frames >= up_frames {

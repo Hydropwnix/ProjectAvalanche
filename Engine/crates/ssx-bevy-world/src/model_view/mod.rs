@@ -3,6 +3,7 @@ mod dress;
 pub mod gpu;
 mod light;
 mod load;
+#[cfg(feature = "preview-server")]
 pub mod preview;
 mod recipes;
 mod render;
@@ -20,7 +21,7 @@ use std::time::Instant;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
-use ssx_ui::image::ImageData;
+use ssx_gfx::image::ImageData;
 
 use caps::MAX_VIEWS;
 use spec::{ClipSpec, Orbit, ViewSpec};
@@ -34,8 +35,6 @@ const RENDER_SLOT: usize = MAX_VIEWS;
 // an asker that never takes its renders holds no more than 16 images (at most 1024² RGBA each); the console had no
 // model view.
 const MAX_DONE: usize = 16;
-
-pub use ssx_bevy_core::{GameCamera3d, GameViewTargets, ModelViewCamera};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ViewId {
@@ -56,6 +55,7 @@ pub enum ViewState {
 #[derive(Clone, Debug, PartialEq)]
 enum Job {
     View(ViewSpec),
+    #[cfg(feature = "preview-server")]
     Preview(Arc<preview::PreviewSpec>),
 }
 
@@ -63,6 +63,7 @@ impl Job {
     fn orbit(&self) -> &Orbit {
         match self {
             Job::View(s) => &s.orbit,
+            #[cfg(feature = "preview-server")]
             Job::Preview(p) => &p.orbit,
         }
     }
@@ -70,6 +71,15 @@ impl Job {
     fn clip(&self) -> Option<&ClipSpec> {
         match self {
             Job::View(s) => s.clip.as_ref(),
+            #[cfg(feature = "preview-server")]
+            Job::Preview(_) => None,
+        }
+    }
+
+    fn view(&self) -> Option<&ViewSpec> {
+        match self {
+            Job::View(s) => Some(s),
+            #[cfg(feature = "preview-server")]
             Job::Preview(_) => None,
         }
     }
@@ -79,6 +89,7 @@ impl std::fmt::Display for Job {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Job::View(s) => s.subject.fmt(f),
+            #[cfg(feature = "preview-server")]
             Job::Preview(p) => p.draw.fmt(f),
         }
     }
@@ -113,6 +124,7 @@ pub struct ModelViews {
     waiting: VecDeque<PendingRender>,
     done: VecDeque<(RenderId, Result<Arc<ImageData>, String>)>,
     reads: VecDeque<(RenderId, ssx_content::reads::Reads)>,
+    #[cfg(feature = "preview-server")]
     loads: VecDeque<(RenderId, preview::LoadReport)>,
     serial: u64,
     shared: Option<scene::Shared>,
@@ -175,7 +187,7 @@ impl ModelViews {
         let root = self.root()?;
         let (reload, clip_changed) = {
             let s = self.slot_mut(id)?;
-            let Job::View(old) = &s.job else { return Err("the model view is closed".into()) };
+            let Some(old) = s.job.view() else { return Err("the model view is closed".into()) };
             let reload = old.subject != spec.subject || old.clip != spec.clip || old.lighting != spec.lighting;
             (reload.then(|| Job::View(spec.clone())), old.clip != spec.clip)
         };
@@ -248,6 +260,7 @@ impl ModelViews {
         self.queue(owner, Job::View(spec), size)
     }
 
+    #[cfg(feature = "preview-server")]
     pub fn render_preview(&mut self, owner: &str, spec: preview::PreviewSpec, size: UVec2) -> Result<RenderId, String> {
         let spec = spec.checked()?;
         let size = caps::preview_request(size)?;
@@ -275,11 +288,13 @@ impl ModelViews {
         self.reads.remove(k).map(|(_, r)| r)
     }
 
+    #[cfg(feature = "preview-server")]
     pub fn take_render_load(&mut self, id: RenderId) -> Option<preview::LoadReport> {
         let k = self.loads.iter().position(|(d, _)| *d == id)?;
         self.loads.remove(k).map(|(_, r)| r)
     }
 
+    #[cfg(feature = "preview-server")]
     fn keep_load(&mut self, id: RenderId, report: preview::LoadReport) {
         if self.loads.len() >= MAX_DONE {
             self.loads.pop_front();
@@ -308,6 +323,7 @@ impl ModelViews {
             let (loaded, reads) = ssx_content::reads::record(|| {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &job {
                     Job::View(spec) => load::load(&root, &cache, spec),
+                    #[cfg(feature = "preview-server")]
                     Job::Preview(p) => load::load_preview(&root, &cache, p),
                 }))
                 .unwrap_or_else(|_| Err("the subject's loader failed (a panic, caught)".into()))
@@ -343,7 +359,10 @@ impl Plugin for ModelViewPlugin {
             follow_level_root.run_if(resource_exists_and_changed::<ssx_bevy_render::lighting::BigRoot>),
         );
         #[cfg(feature = "net")]
-        app.add_systems(First, follow_session_root.run_if(resource_exists_and_changed::<ssx_bevy_core::SessionRoot>));
+        app.add_systems(
+            First,
+            follow_session_root.run_if(resource_exists_and_changed::<ssx_bevy_core::world_bridge::SessionRoot>),
+        );
         render::register(app);
         gpu::register(app);
         test_driver::register(app);
@@ -351,7 +370,7 @@ impl Plugin for ModelViewPlugin {
 }
 
 #[cfg(feature = "net")]
-fn follow_session_root(root: Res<ssx_bevy_core::SessionRoot>, mut views: ResMut<ModelViews>) {
+fn follow_session_root(root: Res<ssx_bevy_core::world_bridge::SessionRoot>, mut views: ResMut<ModelViews>) {
     views.set_data_root(&root.0);
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "ssx-script-check"
-description = "The `ssx-script-check` program: checks a mod package's Luau scripts and prints their API definitions."
+description = "The `ssx-script-check` program: `mod check`'s check of a package's Luau scripts and `mod defs`' API definitions."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

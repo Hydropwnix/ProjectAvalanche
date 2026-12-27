@@ -5,15 +5,15 @@ use std::sync::mpsc::{Receiver, channel};
 use bevy::ecs::system::SystemParam;
 use bevy::log::info;
 use bevy::prelude::{Local, Res, ResMut};
-use ssx_audio::content::audio::SoundDecision;
+use ssx_audio::content::AudioContent;
+use ssx_audio::content::SoundDecision;
 use ssx_content::Kind;
 
 use super::{ContentReload, ReloadState};
-use crate::audio::music::frontend::{FrontEndAudio, FrontEndReload};
-use crate::audio::music::{GameAudio, Music, MusicReload};
-use crate::audio::sfx_input::SpeechLanguage;
-use ssx_audio::AudioContent;
 use ssx_bevy_audio::back_log;
+use ssx_bevy_audio::music::frontend::{FrontEndAudio, FrontEndReload};
+use ssx_bevy_audio::music::{GameAudio, Music, MusicReload};
+use ssx_bevy_audio::sfx_input::SpeechLanguage;
 
 pub(super) struct AudioLoaded {
     level: Arc<SoundDecision>,
@@ -34,7 +34,7 @@ fn touches(reload: &ContentReload) -> bool {
 pub(super) struct Engines<'w> {
     music: Option<Res<'w, Music>>,
     fe: Option<ResMut<'w, FrontEndAudio>>,
-    level: Option<Res<'w, crate::audio::sfx::Sfx>>,
+    level: Option<Res<'w, ssx_bevy_audio::sfx::Sfx>>,
     game: Option<Res<'w, GameAudio>>,
     ui: Option<ResMut<'w, crate::shell::game_mode::GameUiRes>>,
     lang: Option<Res<'w, SpeechLanguage>>,

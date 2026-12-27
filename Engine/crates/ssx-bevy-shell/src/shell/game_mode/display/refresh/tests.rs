@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use bevy::prelude::Entity;
 use bevy::window::{MonitorSelection, WindowMode as BevyMode};
-use ssx_assets::display::{VideoMode, WindowMode};
+use ssx_config::display::{VideoMode, WindowMode};
 
 use super::{POLL, Resolved, Source, choose, due, placed_rate};
 

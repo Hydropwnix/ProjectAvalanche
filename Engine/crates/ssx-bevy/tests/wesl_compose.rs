@@ -9,12 +9,12 @@ use bevy::render::renderer::RenderDevice;
 use bevy::shader::{Shader, ShaderCache, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ValidateShader};
 use bevy::tasks::block_on;
 use source_tree::{Registration, shader_files_on_disk, shader_files_registered};
-use ssx_bevy::hooks::compose::{error_key, view_bindings_fit};
-use ssx_bevy::hooks::headless::loaded_shaders;
-use ssx_bevy::hooks::sets::{
+use ssx_bevy_render::hooks::compose::{error_key, view_bindings_fit};
+use ssx_bevy_render::hooks::sets::{
     CRATE, Kind, Module, combination, condition_flags, counterpart, describe, has_entry_point, kinds_of, module_model,
     package_imports, variations, with,
 };
+use ssx_bevy_shell::hooks::headless::loaded_shaders;
 
 fn invariant(path: &str, defs: &[ShaderDefVal]) -> bool {
     match path {
@@ -168,7 +168,7 @@ impl Composer {
 #[test]
 fn the_programs_shaders_are_the_source_trees_files() {
     let crate_prefix = format!("{CRATE}/");
-    let support: BTreeSet<String> = ssx_bevy::hooks::support_modules()
+    let support: BTreeSet<String> = ssx_bevy_render::hooks::support_modules()
         .into_iter()
         .map(|(p, _)| p.trim_start_matches("embedded://").to_string())
         .collect();

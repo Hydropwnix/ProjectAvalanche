@@ -294,6 +294,11 @@ impl Shell {
             fe.profile = profile;
             info!("shell: the career profile is as the network session found it (no progress from multiplayer)");
         }
+        if let Some(watch) = self.live_playtime.take()
+            && let Some(fe) = ui.fe.as_mut()
+        {
+            fe.playtime.watch = watch;
+        }
         if let Some(fe) = ui.fe.as_mut() {
             fe.network_session = false;
         }
@@ -340,7 +345,7 @@ mod tests {
         assert_eq!(left_text(Some("Alps Freeride")), "you left the server Alps Freeride");
         assert_eq!(left_text(None), "you left the server");
         let glyphs: std::collections::BTreeSet<char> = "you left the server <b>Alps&</b>\u{7}é".chars().collect();
-        let wrap = ssx_ui::text::isolate::wrap;
+        let wrap = ssx_gfx::text::isolate::wrap;
         assert_eq!(
             shown_text(&left_text(Some("<b>Alps&</b>\u{7}é")), Some(&glyphs)),
             wrap("you left the server ?b?Alps??/b??é")

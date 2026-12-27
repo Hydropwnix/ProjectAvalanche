@@ -1,23 +1,22 @@
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::pbr::wireframe::WireframeConfig;
 use bevy::prelude::*;
+use ssx_bevy_core::world_bridge::HudText;
 
-use crate::camera::FlyCam;
-use crate::render::lighting::GameLighting;
-use crate::render::lighting::game::{GameLightAssets, LIGHTING_STATUS};
-use crate::render::objects::ObjectStats;
-use crate::render::terrain::material::TerrainFades;
-use crate::render::terrain::{ShadingLabel, TrackStats};
+use ssx_bevy_render::lighting::GameLighting;
+use ssx_bevy_render::lighting::game::{GameLightAssets, LIGHTING_STATUS};
+use ssx_bevy_render::objects::ObjectStats;
+use ssx_bevy_render::terrain::material::TerrainFades;
+use ssx_bevy_render::terrain::{ShadingLabel, TrackStats};
+use ssx_bevy_world::camera::FlyCam;
 
 const CONTROLS: &str = "WASD move | Q/E down/up | hold RMB look | Shift fast | wheel speed";
-
-pub use ssx_bevy_core::HudText;
 
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(crate::shell::level::LevelStartup, spawn_hud)
+        app.add_systems(ssx_bevy_core::level_scope::LevelStartup, spawn_hud)
             .add_systems(Update, update_hud.run_if(resource_exists::<TrackStats>));
     }
 }
@@ -45,10 +44,10 @@ fn update_hud(
     shading: Res<ShadingLabel>,
     fades: Option<Res<TerrainFades>>,
     lighting: Option<Res<GameLighting>>,
-    post: Option<Res<crate::render::post::PostStatus>>,
+    post: Option<Res<ssx_bevy_render::post::PostStatus>>,
     light_assets: Option<Res<GameLightAssets>>,
     objects: Option<Res<ObjectStats>>,
-    (wireframe, viewer): (Option<Res<WireframeConfig>>, Option<Res<crate::shell::viewer_controls::ViewerControls>>),
+    (wireframe, viewer): (Option<Res<WireframeConfig>>, Option<Res<ssx_bevy_core::world_bridge::ViewerControls>>),
     diagnostics: Res<DiagnosticsStore>,
     mut frames: Local<u32>,
     cameras: Query<Ref<FlyCam>>,

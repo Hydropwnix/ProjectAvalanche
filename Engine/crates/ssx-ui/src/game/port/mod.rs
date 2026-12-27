@@ -31,8 +31,10 @@ pub const FILES: &[(&str, &str)] = port_files![
     // PORT(choice): the hub's rows show the item's name only, 60 px high: its cell plays `components.MainMenuCell`'s
     // title-only frames (`Off->Highlight`, `Highlight`, `Unhighlight`: the bottom line at 53 px, 20 px above the
     // `…Info` set's 73, a row of 60 where the `…Info` row is `DEFAULT_HEIGHT` 80) instead of the `…Info` set the class
-    // always plays; six rows make a panel of 6 · 60 − 5 · 10 + 5 − 14 = 301 px (421 with 80-px rows, to y 639 of 720);
-    // the disc has no such menu (its main menu shows a description under each of its items).
+    // always plays; its eight rows (round avamenu1: Global Events and RiderNet added) make a panel of
+    // 8 · 60 − 7 · 10 + 5 − 14 = 401 px, from y 218 to 619 of 720, all rows shown without scrolling (561 with 80-px
+    // rows, past the stage's bottom); the disc has no such menu (its main menu shows a description under each of its
+    // items).
     "views/ava_hub.json",
     // PORT(choice): the maps' list is laid out as the disc's track listing (views/activityfeedtracklisting.gfx): a
     // header band (`components.Panel`, 38 high, at (90, 219), the listing's at (90, 183)) with its column labels in DIN
@@ -102,6 +104,17 @@ pub const FILES: &[(&str, &str)] = port_files![
     // has no camera.
     "viewmodels/datadefinitions/avaphotopause.dd",
     "viewmodels/datadefinitions/avascreenback.dd",
+    // PORT(choice): the prompt is a view of the port's own over the quit's loading screen (`ava_quitback`, no
+    // provider, loaded by the overlay's root region `avaquitback` on `ava_quitback_enable` while the way out listens):
+    // one callout, the disc's back glyph with `TXT_BACK`, at (1080, 544), right of the picture and 11 px above the Pro
+    // Tip band (`equipmentloading.gfx`: the band from y 583 across the stage holds the bottom left where the port's
+    // screens put their callouts, (90, 634); the tips' texts and controls reach y 560 on the left; the busy icon's
+    // "Loading" stands in the band's right end), moved 136 px left on 4:3 as the disc's right-hand clips; on the
+    // layer of the NIS prompt (`LAYER_HUD_NISPROMPT`, below the popups'), which the quit staging's own entry turns off
+    // (`invoke(nisprompt_disable)`) and only a level's HUD uses; a layer holds one view. The loading screen has no
+    // prompt of its own (`equipmentloading.gfx` names no callout bar), and the console no way out there.
+    "views/ava_quitback.json",
+    "viewmodels/avaquitback.vm",
     "popups/ava_mods_confirm.pop",
     "popups/ava_mods_message.pop",
     // PORT(choice): what a newly found package may do is told once on the Project Avalanche menu in a one-button
@@ -133,6 +146,36 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_settings_newer.pop",
     "popups/ava_hud_settings_broken.pop",
     "popups/ava_hud_settings_newer.pop",
+    // PORT(choice): signing in to RiderNet from the game (round rnglue1): the offline gate's prompt (title RiderNet, the
+    // port's words, the disc's `TXT_SIGN_IN` and `TXT_CANCEL`), the wait (the port's words, `TXT_CANCEL`) and the
+    // message of a sign-in that did not finish (the port's words, `TXT_OK`), raised on the main menu's state
+    // (`nav/overlay.json`'s `MainMenu` transitions); in every language the port's English words, as every port popup
+    // has them. The console's gate (`fe_online_user_required_gate.pop`) asked for an Xbox Live account and had one OK.
+    "popups/ava_ridernet_signin.pop",
+    "popups/ava_ridernet_wait.pop",
+    "popups/ava_ridernet_message.pop",
+    // PORT(choice): a suspended RiderNet account's popup (round rnmod1): title RiderNet, the disc's
+    // `TXT_ONLINE_ACCOUNT_BANNED` with the staff's reason and the suspension's end (the port's English words), the
+    // disc's `TXT_OK`; raised on `main` (`nav/overlay.json`: over any screen, as the login that the service refused
+    // can run from the boot, the main menu or the reconnect route). The console's `loginerror` screen showed the disc's
+    // text alone with one row.
+    "popups/ava_ridernet_account.pop",
+    // PORT(choice): RiderNet's friends on the friends screen (round rnfriends2) and the wall menu (rnwall1): a card per
+    // player (a friend: Remove; a received request: Accept, Decline; a sent request: Withdraw; any other player: the
+    // disc's `TXT_SEND_FRIEND_REQUEST`; each with the disc's `TXT_BACK`) and the outcome's message (`TXT_OK`), title
+    // "SSX Rivals", raised on `ActivityFeedEnabled` (`nav/overlay.json`: the parallel state above the friends page and
+    // the wall menus, so one popup comes up), the port's English words in every language. The console showed Xbox
+    // Live's gamer card and friend request UI (0x82385650 → op 0x824A5410).
+    "popups/ava_friends_card_friend.pop",
+    "popups/ava_friends_card_pending.pop",
+    "popups/ava_friends_card_sent.pop",
+    "popups/ava_friends_card_potential.pop",
+    "popups/ava_friends_message.pop",
+    // PORT(choice): a ride in a custom event the service withdrew ends with the port's message (round rnwithdrawtell1):
+    // title and body the port's English words in every language (`TXT_AVA_EVENT_REMOVED_TITLE`,
+    // `TXT_AVA_EVENT_REMOVED`), the disc's `TXT_OK`, raised on `Gameplay` over every popup (`nav/overlay.json`), its OK
+    // the gameplay's quit for a disconnection. The console had no withdrawal.
+    "popups/ava_event_removed.pop",
     "strings/eng_us.json",
     "credits.json",
     "third_party.json",
@@ -362,7 +405,7 @@ impl crate::game::GameUi {
             port.layouts.push(Layout::parse(&path, &read_text(files, &path)?).map_err(anyhow::Error::msg)?);
         }
         fe.ava.hub.on = true;
-        fe.ava.intro.on = true;
+        crate::game::fe::ava::intro::turn_on(fe, &mut self.values);
         self.port = Some(port);
         Ok(())
     }
@@ -773,7 +816,7 @@ mod tests {
             assert_eq!(xbox_button(shown), None, "{key}: {shown:?}");
         }
         assert!(KEYBOARD.iter().all(|k| xbox_button(&strings[*k]).is_some()), "the keyboard lines' exception is used");
-        assert_eq!(worded.len(), 31, "{worded:?}");
+        assert_eq!(worded.len(), 33, "{worded:?}");
         assert_eq!(xbox_button("Press Y on a server").as_deref(), Some("Y"));
         assert_eq!(xbox_button("LB/RB: part").as_deref(), Some("LB"));
         assert_eq!(xbox_button("A: take").as_deref(), Some("A"));
@@ -911,7 +954,8 @@ mod tests {
             if let Some(c) = &l.logic.callouts
                 && !["ava_keyboard", "ava_quickchat", "ava_hudlayout"].contains(&l.view.as_str())
             {
-                assert_eq!(at(&c.target), Some((90.0, 634.0)), "{view}");
+                let place = if l.view == "ava_quitback" { (1080.0, 544.0) } else { (90.0, 634.0) };
+                assert_eq!(at(&c.target), Some(place), "{view}");
             }
             let table = at("mcTablePanel").is_some();
             for b in &l.logic.scrollbars {

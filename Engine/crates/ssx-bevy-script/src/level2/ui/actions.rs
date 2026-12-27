@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use bevy::input::gamepad::Gamepad;
 use bevy::prelude::*;
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 use ssx_script::host::book::SettingsBook;
 use ssx_script::host::book::actions::{Bound, PackageActions, Slot};
 use ssx_script::host::game::{ActionEvent, GameFrame, MAX_ACTION_EVENTS};

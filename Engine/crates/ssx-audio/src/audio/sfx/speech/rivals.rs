@@ -10,7 +10,7 @@ const FIELD_SPEECH_ID: u32 = 0xF70C_CEC7;
 const FIELD_DISPLAY_NAME: u32 = 0xEAA0_A6F7;
 
 pub fn string_id(text: Option<&str>) -> Option<u32> {
-    text.map(crate::vault_db::fnv1)
+    text.map(ssx_assets::vault_db::fnv1)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -21,9 +21,9 @@ pub struct RivalNames {
 
 impl RivalNames {
     pub fn load(big_root: &Path) -> Result<Self> {
-        use crate::vault_db::{fnv1, single, single_text};
+        use ssx_assets::vault_db::{fnv1, single, single_text};
         use ssx_formats::attrib::Value;
-        crate::vault_db::with_all_db(big_root, |db| {
+        ssx_assets::vault_db::with_all_db(big_root, |db| {
             let mut out = Self::default();
             let class_character = fnv1("character");
             for (key, _) in db.collections_of_all(class_character) {

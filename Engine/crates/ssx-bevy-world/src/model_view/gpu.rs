@@ -19,8 +19,8 @@ use bevy::render::view::{ExtractedView, RenderVisibleEntities, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::Shader;
 
-use super::ModelViewCamera;
 use super::light::ViewTone;
+use ssx_bevy_core::model_view::ModelViewCamera;
 
 #[derive(Component, Clone, Debug, Default, ExtractComponent)]
 #[extract_app(RenderApp)]

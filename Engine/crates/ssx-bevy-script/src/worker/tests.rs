@@ -235,12 +235,16 @@ fn a_session_not_seen_shows_its_client_mods_nothing_of_it() {
     h.frame(ride(0));
     let out = h.frame(ride(1));
     assert_eq!(h.count("[eye] sees instance=true riders=1 srv=false"), 1, "{:#?}", h.lines);
-    assert!(out.net.is_empty() && out.session.is_none(), "no session: nothing to a server");
+    assert!(out.net.is_empty(), "no session: nothing to a server");
+    #[cfg(feature = "net")]
+    assert!(out.session.is_none(), "no session: nothing to a server");
     let mount = content.mount_session(ssx_content::policy::ClientMods::Presentation, vec![server_resource(&h.dir)]);
     h.word(Some((5, PENDING)));
     let out = h.frame(ride(2));
     assert_eq!(h.count("[eye] sees instance=false riders=0 srv=false"), 1, "{:#?}", h.lines);
-    assert!(out.net.is_empty() && out.session.is_none());
+    assert!(out.net.is_empty());
+    #[cfg(feature = "net")]
+    assert!(out.session.is_none());
     #[cfg(feature = "net")]
     h.tx.send(Job::Net(vec![(None, Body::Hello { player: ssx_script::value::ElementId(99) })])).unwrap();
     h.tx.send(Job::Session { packages: Vec::new(), storage: h.dir.join("srv-storage") }).unwrap();
@@ -251,12 +255,16 @@ fn a_session_not_seen_shows_its_client_mods_nothing_of_it() {
     h.word(Some((5, ALLOWED)));
     let out = h.frame(ride(4));
     assert_eq!(h.count("[eye] sees instance=true riders=2 srv=true"), 1, "{:#?}", h.lines);
-    assert_eq!((out.session, out.net.len(), sent(&out)), (Some(5), 1, 1), "this frame's message alone, to session 5");
+    assert_eq!((out.net.len(), sent(&out)), (1, 1), "this frame's message alone");
+    #[cfg(feature = "net")]
+    assert_eq!(out.session, Some(5), "to session 5");
     content.end_session(mount);
     h.word(None);
     let out = h.frame(ride(5));
     assert_eq!(h.count("[eye] sees instance=true riders=1 srv=false"), 2, "{:#?}", h.lines);
-    assert!(out.net.is_empty() && out.session.is_none());
+    assert!(out.net.is_empty());
+    #[cfg(feature = "net")]
+    assert!(out.session.is_none());
     assert_eq!(h.count("[eye] started"), 1, "{:#?}", h.lines);
     assert_eq!(h.count("2 messages of the client mods to a server dropped"), 2, "{:#?}", h.lines);
     h.end();

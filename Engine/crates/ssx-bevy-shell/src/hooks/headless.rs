@@ -1,3 +1,11 @@
+//! The layers' shaders as the game holds them, without a window or a GPU: Bevy's embedded libraries (its
+//! `DefaultPlugins` without a window, the log, the audio and a render backend) and the layers' own, registered by the
+//! code the game's plugins run at their build (`hooks::shaders::embed`: each module's `ssx_bevy_render::embed_asset`
+//! and `load_shader_library` calls, the files compiled into the program) and the shaders the game adds from their text
+//! (`hooks::shaders::added`) — for the composition test (`ssx-bevy`'s `tests/wesl_compose.rs`) and the shader-hook
+//! check of `mod check` (`ssx-shader-check`, which the release ships beside `ssx-assets`). Nothing is read from the
+//! files the program was built from: it runs wherever the game runs (`Docs/architecture/content.md` §15.6).
+
 use std::path::Path;
 
 use bevy::asset::io::AssetSourceId;
@@ -8,10 +16,12 @@ use bevy::shader::Shader;
 use bevy::tasks::block_on;
 use bevy::tasks::futures_lite::StreamExt;
 
-use super::sets::CRATE;
+use ssx_bevy_render::hooks::sets::CRATE;
 
+/// The asset server's updates a load may take before it is given up (the loads finish in a few).
 const MAX_UPDATES: usize = 100_000;
 
+/// Every shader path below `dir` of the embedded asset source (Bevy's and the crate's), sorted.
 fn embedded_shader_paths(app: &App, dir: &Path, out: &mut Vec<String>) -> Result<(), String> {
     let server = app.world().resource::<AssetServer>();
     let source =
@@ -36,6 +46,9 @@ fn embedded_shader_paths(app: &App, dir: &Path, out: &mut Vec<String>) -> Result
     Ok(())
 }
 
+/// Every shader as Bevy's `ShaderLoader` loads it, by path: Bevy's (registered by `DefaultPlugins`, the game's plugin
+/// set without a window, the log and a render backend), the layers' (at their embedded paths, `ssx_bevy/…`, and those
+/// the game adds from text at `ssx_bevy/<their path>`), the shader hooks' support modules.
 pub fn loaded_shaders() -> Result<Vec<(String, AssetId<Shader>, Shader)>, String> {
     let mut app = App::new();
     app.add_plugins(
@@ -89,12 +102,15 @@ pub fn loaded_shaders() -> Result<Vec<(String, AssetId<Shader>, Shader)>, String
         out.push((path, handle.id(), shader.clone()));
     }
     for shader in super::shaders::added() {
+        // a WGSL file at its path below `src`, a WESL file at its embedded path, as the game adds them
         let below = shader.path.trim_start_matches("embedded://").trim_start_matches(&format!("{CRATE}/"));
         let path = format!("{CRATE}/{below}");
         let id = shaders.add(shader.clone()).id();
         out.push((path, id, shader));
     }
-    for (path, text) in super::support_modules() {
+    // the shader hooks' support modules (`ssx_bevy_render::hooks`: the families' interfaces and their hooks that
+    // change nothing), registered from text as `HooksPlugin` does: every hook flag of the families composes with them
+    for (path, text) in ssx_bevy_render::hooks::support_modules() {
         let shader = Shader::from_wesl(text, path.clone());
         let id = shaders.add(shader.clone()).id();
         out.push((path.trim_start_matches("embedded://").to_string(), id, shader));

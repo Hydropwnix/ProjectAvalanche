@@ -118,7 +118,7 @@ impl ObjectiveScript {
 
     pub fn of(name: &str, script: ssx_lua::game::batch::BatchScript) -> Self {
         let g = load_batch_guarded(&Runner::default(), SetId::Level, std::slice::from_ref(&script), &NoWorld);
-        crate::content::script_overrides::refused(&g.refused);
+        ssx_assets::content::script_overrides::refused(&g.refused);
         let (runner, _, _) = g.out;
         let kept = g.scripts.into_iter().next().unwrap_or(script);
         let objectives = runner.sets[1].iter().map(|o| o.name.text.to_string()).collect();
@@ -134,7 +134,8 @@ impl ObjectiveScript {
         let path = crate::music::find_file(big_root, &rel).with_context(|| format!("{rel} not found"))?;
         let src = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         std::str::from_utf8(&src).with_context(|| format!("reading {}", path.display()))?;
-        let read = crate::content::GameContent::of(big_root).script(&format!("scripts/{name}.lua"), Arc::from(src));
+        let read =
+            ssx_assets::content::GameContent::of(big_root).script(&format!("scripts/{name}.lua"), Arc::from(src));
         Ok(Self::of(name, read.batch_script(name)))
     }
 
@@ -289,7 +290,7 @@ impl ScriptRunner {
             over: script.over.clone(),
         }];
         let g = load_batch_guarded(&runner, SetId::Level, &batch, &NoWorld);
-        crate::content::script_overrides::refused(&g.refused);
+        ssx_assets::content::script_overrides::refused(&g.refused);
         let (objectives, _, _) = g.out;
         Self { script, objectives, missing: Vec::new() }
     }
@@ -339,7 +340,7 @@ impl DdMusic {
 }
 
 pub fn track_drop_scripts(big_root: &Path, track: &str) -> Result<Vec<(u32, String, Vec<String>)>> {
-    use crate::vault_db::{fnv1, single};
+    use ssx_assets::vault_db::{fnv1, single};
     use ssx_formats::attrib::{Schema, Value, Vault, collection};
     let dir = big_root.join("bootcache/data/xenon/attribdb");
     let read = |stem: &str| -> Result<(Vec<u8>, Vec<u8>)> {
@@ -366,12 +367,12 @@ pub fn track_drop_scripts(big_root: &Path, track: &str) -> Result<Vec<(u32, Stri
             drops.push(c.key);
         }
     }
-    let (cols, decoded, index) = crate::content::data::events::read_attribdb(big_root)?;
+    let (cols, decoded, index) = ssx_assets::content::data::events::read_attribdb(big_root)?;
     let (v, b) = read("attribdb")?;
     let mut names = ssx_formats::attrib::NameDict::new();
     names.add_strings_from(&v);
     names.add_strings_from(&b);
-    let added = crate::content::store::GameContent::of(big_root).added_places();
+    let added = ssx_assets::content::store::GameContent::of(big_root).added_places();
     let mut out = Vec::new();
     for (i, c) in cols.iter().enumerate().filter(|(_, c)| c.class == fnv1("ui_drop")) {
         let fields = collection::with_inherited(&cols, &decoded, &index, i)?;
@@ -394,7 +395,7 @@ pub fn track_drop_scripts(big_root: &Path, track: &str) -> Result<Vec<(u32, Stri
         let name = names
             .get(c.key)
             .map(str::to_string)
-            .or_else(|| added.id_of(c.class, c.key).map(crate::content::data::places::added::added_name))
+            .or_else(|| added.id_of(c.class, c.key).map(ssx_assets::content::data::places::added::added_name))
             .unwrap_or_else(|| format!("{:#010x}", c.key));
         out.push((drop, name, scripts));
     }

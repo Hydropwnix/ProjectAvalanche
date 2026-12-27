@@ -10,13 +10,13 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use serde_json::Value;
 use ssx_content::check::{Finding, Severity};
-use ssx_modtool::content::modtool::preview::{
+use ssx_modtool::preview::{
     self as protocol, Draw, Drawn, Light, Line, Lines, OutDir, Parsed, Prepared, Request, Session,
 };
 
-use crate::model_view::preview::{PreviewDraw, PreviewLight, PreviewSpec};
-use crate::model_view::{ModelViews, RenderId};
 use crate::shell::level;
+use ssx_bevy_world::model_view::preview::{PreviewDraw, PreviewLight, PreviewSpec};
+use ssx_bevy_world::model_view::{ModelViews, RenderId};
 
 const OWNER: &str = "preview server";
 const INBOX: usize = 16;
@@ -91,7 +91,7 @@ pub fn run(o: PreviewServerOptions) -> Result<AppExit> {
     let (session, findings) = Session::open(&options).map_err(|e| anyhow::anyhow!("--package: {e}"))?;
     let package = session.root().to_string_lossy().into_owned();
     let ready = protocol::ready(&package, &out.path().to_string_lossy(), o.timeout.as_secs(), &findings);
-    crate::render::fx_states::init(&o.big_root);
+    ssx_bevy_render::fx_states::init(&o.big_root);
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -104,17 +104,17 @@ pub fn run(o: PreviewServerOptions) -> Result<AppExit> {
                 close_when_requested: false,
                 ..default()
             })
-            .set(level::render_plugin())
+            .set(ssx_bevy_core::render_setup::render_plugin())
             .set(level::log_plugin())
             .set(level::task_pool_plugin()),
     );
     level::register(
         &mut app,
         level::Registration {
-            view_distance: ssx_assets::port_options::ViewDistance::ORIGINAL,
+            view_distance: ssx_config::port_options::ViewDistance::ORIGINAL,
             viewer_hud: false,
-            shadow_quality: ssx_assets::port_options::ShadowQuality::Original,
-            post_levels: crate::render::post::PostLevels::default(),
+            shadow_quality: ssx_config::port_options::ShadowQuality::Original,
+            post_levels: ssx_bevy_render::post::PostLevels::default(),
         },
     );
     app.world_mut().resource_mut::<ModelViews>().set_data_root(&o.big_root);
@@ -342,9 +342,9 @@ fn answer(
 
 fn lighting_named(light: &Light) -> String {
     match light {
-        Light::Default => crate::model_view::preview::VIEW_LIGHTING.to_string(),
+        Light::Default => ssx_bevy_world::model_view::preview::VIEW_LIGHTING.to_string(),
         Light::Preset(id) => id.to_string(),
-        Light::Studio => crate::model_view::preview::STUDIO_NAME.to_string(),
+        Light::Studio => ssx_bevy_world::model_view::preview::STUDIO_NAME.to_string(),
     }
 }
 

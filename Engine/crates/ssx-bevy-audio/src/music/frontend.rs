@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use ssx_audio::content::audio::{AudioScope, MusicDecision};
+use ssx_assets::sfx::settings::AudioSettings;
+use ssx_audio::content::AudioContent;
+use ssx_audio::content::{AudioScope, MusicDecision};
 use ssx_audio::musicbox::{LicensedMusic, MUSIC_SUBMIX_LEVEL, MusicBox, SongSwitches};
 use ssx_audio::sfx::frontend::{
     BeatStatus, FlowInputs, FlowState, FrontEndMusic, GlobeWind, HudPause, PostSlot, StateMsg, UiContext, UiSounds,
@@ -11,13 +13,11 @@ use ssx_audio::sfx::frontend::{
 };
 use ssx_audio::sfx::movie::MovieAudio;
 use ssx_audio::sfx::music_pause::MusicPause;
-use ssx_audio::sfx::settings::AudioSettings;
 use ssx_audio::sfx::speech::pause::SpeechPause;
 use ssx_audio::sfx::{MusicSource, OutputMix, SfxEngine};
 
 use super::{Back, GameAudio, discard, output};
 use crate::back_log;
-use ssx_audio::AudioContent;
 
 mod reload;
 pub use reload::FrontEndReload;
@@ -238,7 +238,7 @@ pub fn load(big_root: Option<&Path>) -> Option<FrontEndAudioData> {
         && !plan.music.is_empty()
     {
         let mut log = Vec::new();
-        ssx_audio::content::audio::apply::apply_project(&mut m.music, "ssx_fe", &plan.music, &mut log);
+        ssx_audio::content::apply::apply_project(&mut m.music, "ssx_fe", &plan.music, &mut log);
         log.iter().for_each(|l| ssx_core::eprintln!("{l}"));
     }
     Some(FrontEndAudioData { engine, music, plan, menu_plan, big_root: big_root.to_path_buf() })
@@ -619,23 +619,18 @@ impl FrontEndAudio {
         self.flow.movie_started();
     }
 
-    // PORT(choice): the port's intro (`shell/game_mode/intro.rs`, not a movie of the movie manager) plays on the movie's
-    // voice without the movie request's 29.97 Hz loop rate (0x823F95C8) and without the transition state for as long
-    // as its voice plays (0x823FB648): it holds the music only until 5.0 s into it ([`Self::intro_holds_music`]), its
-    // sound overlapping the menu's music as it fades; the console has no such intro (its start screen waits for START).
-    pub fn intro_audio(&mut self, feed: Arc<MovieAudio>) {
-        let verbose = self.verbose;
-        self.game.post(move |m, back| {
-            let Some(e) = m.sfx.as_mut() else { return };
-            if !e.mixer.start_movie(feed) {
-                back_log!(back, warn, "fe audio: the intro's voice did not start");
+    pub fn intro_play(&self, playback: ssx_audio::sfx::intro::Playback) -> bool {
+        self.game.post(move |m, _| m.intro = Some(playback))
+    }
+
+    pub fn intro_stop(&self, bin: Arc<std::sync::OnceLock<ssx_audio::sfx::intro::Playback>>) -> bool {
+        self.game.post(move |m, _| {
+            if let Some(p) = m.intro.take()
+                && let Err(p) = bin.set(p)
+            {
+                m.intro = Some(p);
             }
-            for l in e.mixer.events.drain(..) {
-                if verbose {
-                    back_log!(back, info, "fe audio {l}");
-                }
-            }
-        });
+        })
     }
 
     pub fn frame(&mut self, screen: u32, kind: i32, boot_done: bool, nis: u8, wind: i32, now_ms: f64) {

@@ -614,7 +614,7 @@ mod tests {
             prev_orientation: Quat::from_xyzw(0.005_330_251, 0.366_272_53, -0.007_267_84, 0.930_507_6),
             contact: Vec3::new(10.0, 5.0, -7.0),
             prev_contact: Vec3::new(9.8, 5.02, -7.3),
-            ground: ssx_bevy_core::ground_orientation(Vec3::new(0.2, 0.95, -0.1)),
+            ground: ssx_bevy_core::ride_shared::ground_orientation(Vec3::new(0.2, 0.95, -0.1)),
             depth: 0.12,
             spray: Vec3::ZERO,
         };
@@ -662,10 +662,10 @@ mod tests {
     #[test]
     fn ground_frame_maps_up_to_the_normal() {
         for n in [Vec3::Y, Vec3::new(0.0, 0.8, 0.6), Vec3::new(0.6, 0.8, 0.0), Vec3::new(-0.5, 0.38, -0.78)] {
-            let q = ssx_bevy_core::ground_orientation(n);
+            let q = ssx_bevy_core::ride_shared::ground_orientation(n);
             assert!(near(q * Vec3::Y, n.normalize(), 1e-5));
         }
-        let q = ssx_bevy_core::ground_orientation(Vec3::new(0.6, 0.8, 0.0));
+        let q = ssx_bevy_core::ride_shared::ground_orientation(Vec3::new(0.6, 0.8, 0.0));
         let e = Quat::from_xyzw(-0.223_61, -0.670_82, -0.223_61, 0.670_82);
         assert!(q.dot(e).abs() > 0.999_99);
     }

@@ -10,7 +10,7 @@ pub(crate) use lods::{CascadeView, Containment, cascade_slots, inside_an_earlier
 pub use lods::{Reach, TerrainLods, reach};
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ViewDistance(pub ssx_assets::port_options::ViewDistance);
+pub struct ViewDistance(pub ssx_config::port_options::ViewDistance);
 
 impl ViewDistance {
     pub fn meters(self) -> f32 {
@@ -18,7 +18,7 @@ impl ViewDistance {
     }
 
     pub fn object_reach(self) -> f32 {
-        self.meters() / ssx_assets::port_options::ViewDistance::ORIGINAL.meters() as f32
+        self.meters() / ssx_config::port_options::ViewDistance::ORIGINAL.meters() as f32
     }
 }
 
@@ -440,18 +440,18 @@ fn close_seams(files: &[ssx_assets::terrain::TerrainPiece], pieces: &mut [Piece]
 }
 
 pub fn register(app: &mut App) {
-    app.add_systems(ssx_bevy_core::LevelStartup, spawn_terrain.run_if(resource_exists::<PendingTerrain>));
-    app.add_systems(ssx_bevy_core::LevelStartup, spawn_proxy.run_if(resource_exists::<PendingProxy>));
+    app.add_systems(ssx_bevy_core::level_scope::LevelStartup, spawn_terrain.run_if(resource_exists::<PendingTerrain>));
+    app.add_systems(ssx_bevy_core::level_scope::LevelStartup, spawn_proxy.run_if(resource_exists::<PendingProxy>));
     lods::register(app);
     path::register(app);
     app.add_systems(bevy::prelude::PostUpdate, proxy::follow_view_distance);
-    ssx_bevy_core::scoped::<PendingTerrain>(app);
-    ssx_bevy_core::scoped::<PendingProxy>(app);
-    ssx_bevy_core::scoped::<TrackStats>(app);
-    ssx_bevy_core::scoped::<ShadingLabel>(app);
-    ssx_bevy_core::scoped::<TerrainFades>(app);
-    ssx_bevy_core::scoped::<crate::snow_tracks::SnowTracks>(app);
-    ssx_bevy_core::scoped::<crate::snow_tracks::SnowTrackGpu>(app);
+    ssx_bevy_core::level_scope::scoped::<PendingTerrain>(app);
+    ssx_bevy_core::level_scope::scoped::<PendingProxy>(app);
+    ssx_bevy_core::level_scope::scoped::<TrackStats>(app);
+    ssx_bevy_core::level_scope::scoped::<ShadingLabel>(app);
+    ssx_bevy_core::level_scope::scoped::<TerrainFades>(app);
+    ssx_bevy_core::level_scope::scoped::<crate::snow_tracks::SnowTracks>(app);
+    ssx_bevy_core::level_scope::scoped::<crate::snow_tracks::SnowTrackGpu>(app);
 }
 
 pub(crate) fn wireframes() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {

@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use ssx_content::live::LiveId;
+use ssx_gfx::image::ImageData;
 use ssx_script::host::game::GameFrame;
 use ssx_script::host::game::view::{ImageOutcome, ViewSpec, ViewSync, ViewsFrame};
-use ssx_ui::image::ImageData;
 
-use ssx_bevy::model_view::{ModelViews, RenderId, ViewId};
+use ssx_bevy_world::model_view::{ModelViews, RenderId, ViewId};
 
 struct Open {
     id: Option<ViewId>,

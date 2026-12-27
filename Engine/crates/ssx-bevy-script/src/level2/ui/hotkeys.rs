@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 use ssx_ui::game::GameUi;
 use ssx_ui::game::fe::ava::mods::hotkey::Assigned;
 
@@ -67,7 +67,7 @@ impl Hotkeys {
         self.loaded = true;
         self.file = fe.ava.options.file.clone();
         let Some(path) = self.file.clone() else { return };
-        let (keys, colours) = match ssx_assets::mod_menus::read(&path) {
+        let (keys, colours) = match ssx_config::mod_menus::read(&path) {
             Ok(kept) => kept,
             Err(e) => {
                 warn!("mods: the menus' keys and colours unread ({e}); none kept");
@@ -159,8 +159,8 @@ impl Hotkeys {
             let spawned = std::thread::Builder::new().name("mod-menus-keys".into()).spawn(move || {
                 while let Ok(w) = rx.recv() {
                     let r = match &w {
-                        Write::Key(p, k) => ssx_assets::mod_menus::write_key(&path, p, *k),
-                        Write::Colours(c) => ssx_assets::mod_menus::write_colours(&path, c),
+                        Write::Key(p, k) => ssx_config::mod_menus::write_key(&path, p, *k),
+                        Write::Colours(c) => ssx_config::mod_menus::write_colours(&path, c),
                     };
                     if let Err(e) = r {
                         warn!("mods: the menus' keys or colours not kept: {e}");
@@ -220,7 +220,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
         std::fs::write(&path, r#"{"mod_keys": {"car": "pad:b", "bus": "num_7", "van": "pad:qq"}}"#).unwrap();
-        let (file, _) = ssx_assets::mod_menus::read(&path).unwrap();
+        let (file, _) = ssx_config::mod_menus::read(&path).unwrap();
         let keys = kept(file.unwrap());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(keys.get("car"), Some(&Input::Pad(GamepadButton::East)));

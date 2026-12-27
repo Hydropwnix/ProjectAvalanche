@@ -4,7 +4,7 @@ use ssx_ui::game::prompts::{Pad, chords};
 use ssx_ui::game::tutorial::{TRICK_BUTTON_STRING, TRICK_HELP, TRICK_IS_ENABLED, TRICK_SUCCESS, TRICK_SUMMARY};
 use ssx_ui::game::values::id;
 
-use crate::ride::Ride;
+use ssx_bevy_world::ride::Ride;
 
 const READ: f64 = 2.0;
 const REACT: f64 = 0.6;

@@ -5,8 +5,8 @@ use bevy::prelude::*;
 use super::{
     FrontEndCamera, GameUiRes, LoadedLevel, Shell, WorldOp, audio_values, settings_values, spawn_front_end_camera,
 };
-use crate::audio::music::frontend::{self as fe_audio, AudioSettingsRes, FrontEndAudio};
 use crate::shell::{game_level, level};
+use ssx_bevy_audio::music::frontend::{self as fe_audio, AudioSettingsRes, FrontEndAudio};
 
 pub(super) fn shell_world(world: &mut World) {
     let (op, audio, stats) = {
@@ -40,7 +40,7 @@ pub(super) fn shell_world(world: &mut World) {
         }
         None => {}
     }
-    if world.get_resource::<crate::render::uploads::LevelUploads>().is_none_or(|u| u.textures_in())
+    if world.get_resource::<ssx_bevy_render::uploads::LevelUploads>().is_none_or(|u| u.textures_in())
         && let Some(staged) = take_staged(world)
     {
         spawn_level(world, *staged);
@@ -57,12 +57,12 @@ struct StagedLevel(std::sync::Mutex<Box<LoadedLevel>>);
 // 4.9 → 5.6 ms on Whitehorn's benchmark scene (development laptop). The console streams its levels from the disc
 // into memory it owns.
 fn stage_level(world: &mut World, mut loaded: Box<LoadedLevel>) {
-    crate::render::uploads::begin(world);
+    ssx_bevy_render::uploads::begin(world);
     loaded.data.queue_textures(world);
     let drop_key = loaded.data.lighting.as_ref().map(|l| l.drop_key);
-    let remix = crate::audio::music::MusicLevel::remix_event_type(loaded.music.as_ref(), world);
-    let ride_view = loaded.data.ride.as_ref().map(|r| crate::audio_bridge::view_untagged(r.ride()));
-    crate::audio::sfx::start_first_loads(world, loaded.sfx.as_mut(), ride_view.as_ref(), remix, drop_key);
+    let remix = ssx_bevy_audio::music::MusicLevel::remix_event_type(loaded.music.as_ref(), world);
+    let ride = loaded.data.ride.as_ref().map(|r| r.ride().audio_view());
+    ssx_bevy_audio::sfx::start_first_loads(world, loaded.sfx.as_mut(), ride.as_ref(), remix, drop_key);
     preload_hud(world);
     world.insert_resource(StagedLevel(std::sync::Mutex::new(loaded)));
 }
@@ -104,12 +104,6 @@ fn spawn_level(world: &mut World, loaded: LoadedLevel) {
     for e in fe_cams {
         world.despawn(e);
     }
-    let ride_inputs = sfx.as_ref().and_then(|l| {
-        data.ride.as_ref().map(|load| {
-            let view = crate::audio_bridge::view_untagged(load.ride());
-            l.ride_inputs(&view)
-        })
-    });
     level::begin(world);
     if let Some(mut a) = world.get_resource_mut::<FrontEndAudio>() {
         a.unplug();
@@ -117,14 +111,14 @@ fn spawn_level(world: &mut World, loaded: LoadedLevel) {
     if let Err(e) = data.insert(world) {
         error!("shell: the level's data did not go in: {e:#}");
     }
-    crate::audio::music::start_level(world, music, drop_key);
-    crate::audio::sfx::start_level(world, sfx, ride_inputs);
+    ssx_bevy_audio::music::start_level(world, music, drop_key);
+    ssx_bevy_audio::sfx::start_level(world, sfx, crate::audio_bridge::ride_view);
     let goals = world.get_resource::<GameUiRes>().map(|ui| [0x87, 0x88, 0x92, 0x6E].map(|v| ui.values.int(v)));
     if let Some(goals) = goals {
         match world.get_resource::<FrontEndAudio>() {
             Some(fe) => fe.hand_over_to_level(goals, speech_block),
             None => {
-                if let Some(g) = world.get_resource::<crate::audio::music::GameAudio>() {
+                if let Some(g) = world.get_resource::<ssx_bevy_audio::music::GameAudio>() {
                     g.post(move |m, _| {
                         if let Some(sfx) = m.sfx.as_mut() {
                             sfx.ui_goals = goals;
@@ -161,7 +155,7 @@ pub(super) const HUD_VIEW: &str = "views/hud.gfx";
 // s after the choice went from 24 to 39 in eight runs (alps0101, Mount Eddie; development laptop); here the level's
 // loading threads have ended. The console's resource loads are not decoded.
 fn preload_hud(world: &mut World) {
-    world.try_resource_scope(|world, mut scene: Mut<crate::ui::UiScene>| {
+    world.try_resource_scope(|world, mut scene: Mut<ssx_bevy_ui::UiScene>| {
         let Some(sc) = scene.state() else { return };
         if let Err(e) = sc.lib.load_movie(HUD_VIEW) {
             debug!("shell: {HUD_VIEW} not parsed ahead: {e:#}");
@@ -176,9 +170,9 @@ fn preload_hud(world: &mut World) {
 fn teardown_level(world: &mut World) {
     let t0 = Instant::now();
     game_level::end(world);
-    crate::render::uploads::reset(world);
-    crate::audio::sfx::end_level(world);
-    crate::audio::music::end_level(world);
+    ssx_bevy_render::uploads::reset(world);
+    ssx_bevy_audio::sfx::end_level(world);
+    ssx_bevy_audio::music::end_level(world);
     let (entities, resources) = level::teardown(world);
     if let Some(mut a) = world.get_resource_mut::<FrontEndAudio>() {
         a.plug();

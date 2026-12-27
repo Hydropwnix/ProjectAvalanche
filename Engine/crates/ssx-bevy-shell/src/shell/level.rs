@@ -1,3 +1,6 @@
+//! A level: one track's world in the app, loaded off the app, inserted, started by its three startup schedules and
+//! torn down again (`Docs/architecture/game-shell.md` §1).
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -13,28 +16,32 @@ use ssx_physics::character::DEFAULT_GEAR_MIX;
 use ssx_physics::rider::Input;
 use ssx_physics::session::RewindRings;
 
-use crate::camera;
-use crate::render::{geotags, lighting, objects, post, sky, terrain};
-use crate::ride::{self, bots, helicopter};
-use crate::rider::{ghosts, skin as rider_skin, visual as rider_visual};
+use ssx_bevy_core::level_scope::{
+    LevelEntity, LevelPostStartup, LevelPreStartup, LevelResources, LevelStartup, scoped,
+};
+use ssx_bevy_render::{geotags, lighting, objects, post, sky, terrain};
+use ssx_bevy_world::camera;
+use ssx_bevy_world::ride::{self, bots, helicopter};
+use ssx_bevy_world::rider::{ghosts, skin as rider_skin, visual as rider_visual};
 
+// maps (M8b)
 mod map;
 
-pub use ssx_bevy_core::{
-    LevelPostStartup, LevelPreStartup, LevelResources, LevelStartup, render_backends, render_plugin, scoped,
-};
-
-pub use ssx_bevy_core::LevelEntity;
-
+/// Present while a level is up: what existed before it began (the leak check of [`teardown`]).
 #[derive(Resource)]
 pub struct LevelScope {
     before: HashSet<ComponentId>,
     entities: HashSet<Entity>,
 }
 
+/// The terrain's shading a level draws with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerrainShading {
+    /// The game's terrain material (the `terrain_default` shader ported, the vault's materials and textures); a level
+    /// whose materials do not load does not load. The game's only shading.
     Game,
+    /// The asset viewer's `--shading` (`crate::DebugViewArgs`; `None`: the game's material where the track has it,
+    /// else the height tint).
     Viewer(Option<ShadingArg>),
 }
 
@@ -44,6 +51,7 @@ pub enum ShadingArg {
     /// The game's terrain material: tri-planar base surfaces and six snow
     /// layers from the vault, blended by the `.subd` attributes (the game's
     /// terrain_default shader, ported).
+    // Docs/research/terrain-shader.md §10
     Textured,
     /// Height tint (bluish grey low, white high).
     Height,
@@ -51,6 +59,7 @@ pub enum ShadingArg {
     Material,
 }
 
+/// The `--ride` options (and the game shell's level).
 #[derive(Clone, Debug, Default)]
 pub struct RideOptions {
     pub spawn: Option<Vec3>,
@@ -58,41 +67,80 @@ pub struct RideOptions {
     pub input: Option<Vec3>,
     pub jump_release: Vec<u32>,
     pub air_input: Option<Vec2>,
+    /// With `input`: its stick x only from this ride second on (`--ride-steer-from`).
     pub steer_from: Option<f32>,
     pub grab: Option<Vec2>,
     pub tweak: bool,
+    /// The classic scheme's shoulder buttons held in the air (LB, RB, LT, RT).
     pub shoulders: Option<[bool; 4]>,
     pub boost: bool,
     pub boost_meter: f32,
     pub fly_camera: bool,
     pub screenshot_steps: Option<u32>,
+    /// The game shell's level (`game-shell.md` §2).
     pub event_key: Option<u32>,
+    /// The TU's Freeride: the drop's world without its event (no clock, ghosts, score, finish or results).
     pub free_ride: bool,
     pub collected_geotags: Vec<u64>,
     pub game: bool,
+    /// The classic controls (`FE` settings 0x1F0): the shoulder trick tables, D-pad, X boost, Y grind and B rewind.
     pub classic: bool,
     pub autoplay: bool,
+    /// The front end's committed game setup (`FE_CommitLoadoutToGameSetup` 0x82498BA0); `None`: no front end.
     pub setup: Option<ssx_physics::gear::GameSetup>,
+    /// The same commit with the packages' simulation fields switched off (`None`: they change nothing), what a
+    /// network session rides under its server's policy (`content.md` §17.11).
     pub setup_presentation: Option<ssx_physics::gear::GameSetup>,
+    /// The run-time items' own textures and looks per gear item of the setup (`content.md` §31.5).
     pub looks: Vec<(ssx_assets::character::GearItem, ssx_content::item::ItemDraw)>,
+    /// `NumTimesVisitedRange_<range>` after this drop's load (`FUN_82385F28`, `nis.md` §10); `None`: `SSX_INTRO_PATH`.
     pub intro_visits: Option<u32>,
+    /// The player's own tombstone record of the drop (`ssx_ui::game::ride::own_tombstone`).
     pub own_tombstone: Option<ssx_physics::session::tombstones::OwnRecord>,
+    /// A connected ride's geotags from the online manager's lists (`ssx_ui::game::geocache::glue::online_ride`).
+    pub online_geotags: Option<ssx_physics::session::geotags::OnlineRide>,
+    /// The profile's online collected set (the geotag database's +0x5E18, which the render walk reads).
+    pub online_collected_geotags: Vec<u64>,
+    /// The player's own ghost of the drop: its slot (the drop screen's request, type 4) and replay (`None`: the load
+    /// failed or was cancelled; `game_mode::ghosts::GhostSave::load_slot`).
     pub own_ghost: Option<(usize, Option<ssx_assets::ghosts::GhostReplay>)>,
+    /// A friend's ghost of the drop, the drop screen's picked friend row (`ride::FriendGhost`).
+    pub friend_ghost: Option<ride::FriendGhost>,
+    /// A live (network) session's rules for the ride (`ride::live`); `None` in single player.
     pub live: Option<ride::live::LiveRules>,
+    /// The flow manager's game mode at the launch (+0x10734, `FlowManager_SetGameMode` 0x8257B450: 0 Explore, 1 World
+    /// Tour, …); `None`: no front end.
     pub game_mode: Option<i64>,
+    /// The launched event's `ui_drop` name (the game shell's level): its session's sim content id is taken at the load.
     pub event_name: Option<String>,
+    // gamemodes (M8c)
+    /// A map's mode (`content.md` §26): a built-in mode's name or a gamemode's id; `None`: the map's first mode.
     pub map_mode: Option<String>,
+    // the QuickTrack screen's run-time drops (modscreens1)
+    /// The launched drop when the QuickTrack screen made it (`ssx_ui::game::fe::Launch::quick_select`): no vault holds
+    /// it, so its event is built from the template and joins the world's (`spawn::quick_select_event`).
     pub quick_select: Option<ssx_assets::career::quick_select::QuickSelectDrop>,
-    pub viewer: crate::viewer_controls::ViewerRide,
+    // the live events' generated drops as a ride reads them (rntwinride1)
+    /// The launched drop when it is a live event's generated drop (`ssx_ui::game::fe::Launch::generated`): no vault
+    /// holds it, so its event is built from the record its maker left and joins the world's
+    /// (`spawn::generated_event`).
+    pub generated: Option<ssx_assets::career::generated::GeneratedDrop>,
+    /// The asset viewer's test ride switches (its command line's; the game's: none).
+    pub viewer: ssx_bevy_core::world_bridge::ViewerRide,
 }
 
 #[derive(Clone, Debug)]
 pub struct LevelSpec {
     pub track_dir: PathBuf,
+    /// The extracted archive root every part of the level reads (the game shell's `--big-root`, always given; the asset
+    /// viewer's, given or searched for once at its start, `terrain_look::find_big_root`). `None`: the parts that need
+    /// it are left out. The loaders take this root; none searches from `track_dir`, which for a DLC track lies outside
+    /// it.
     pub big_root: Option<PathBuf>,
     pub subdivide: u32,
     pub shading: TerrainShading,
     pub objects: bool,
+    /// The drop whose lighting, start, event and ghosts the level takes; `drop_explicit`: a missing one is an error.
     pub drop: lighting::DropSelect,
     pub drop_explicit: bool,
     pub camera: Option<Vec3>,
@@ -100,11 +148,16 @@ pub struct LevelSpec {
     pub aspect: f32,
     pub ride: Option<RideOptions>,
     pub character: String,
+    /// A `--screenshot` run (the post chain's adaptation starts converged).
     pub screenshot: bool,
+    /// The post chain's colour cubes: the game's (`Game`), or the asset viewer's identity debug view.
     pub colour_cubes: post::ColourCubes,
+    // maps (M8b)
+    /// A map's level (`content.md` §24) in place of the track's (`track_dir`, `drop` are not read).
     pub map: Option<ssx_content::ContentId>,
 }
 
+/// Everything a level needs, read and decoded off the app (any thread).
 pub struct LevelData {
     pub name: String,
     pub big_root: Option<PathBuf>,
@@ -115,19 +168,24 @@ pub struct LevelData {
     pub lighting: Option<lighting::GameLighting>,
     sky: Option<sky::SkyLoad>,
     post: Option<post::PostLoad>,
+    /// The post chain's and the sky's status lines (`post::PostStatus`).
     status: Vec<String>,
     pub ride: Option<ride::RideLoad>,
     heli: Option<helicopter::Loaded>,
     ghosts: Option<ghosts::Loaded>,
     geotags: Option<geotags::Loaded>,
     bots: Option<bots::Loaded>,
-    particles: Option<crate::particles::LoadedParticles>,
+    particles: Option<ssx_bevy_world::particles::LoadedParticles>,
     local_lights: lighting::local::LoadedLocalLights,
     reflection: Option<lighting::game::LoadedReflection>,
     pub load_secs: f32,
+    // maps (M8b)
+    /// A map's `music`, `music_play` and `music_draw` (the map as the level was loaded: under `--mod-dev` the last good
+    /// one); none on a disc drop.
     pub map_music: MapMusicKeys,
 }
 
+/// A map's music keys (`map.toml`: `music`, `music_play`, `music_draw`; `content.md` §24.1).
 #[derive(Clone, Debug, Default)]
 pub struct MapMusicKeys {
     pub music: Option<ssx_content::ContentId>,
@@ -136,10 +194,13 @@ pub struct MapMusicKeys {
 }
 
 impl LevelData {
+    /// Reads and decodes the level of `spec` on any thread; bad input is an error, missing optional parts are warnings.
     pub fn load(spec: &LevelSpec) -> Result<LevelData> {
+        // script overrides (modlua1): a package that broke a script limit runs none of its script overrides from here
         if let Some(root) = &spec.big_root {
             ssx_assets::content::GameContent::of(root).begin_level_scripts();
         }
+        // maps (M8b)
         if let Some(id) = &spec.map {
             return map::load(spec, id);
         }
@@ -147,8 +208,9 @@ impl LevelData {
         let name = terrain::track_name(&spec.track_dir);
         let big_root = spec.big_root.clone();
         if let Some(root) = &big_root {
-            crate::render::fx_states::init(root);
+            ssx_bevy_render::fx_states::init(root);
         }
+        // `Docs/architecture/performance.md` §33
         // PORT(choice): the level's parts load side by side on the cores (`load_pool`): the terrain's materials beside
         // the lighting; then the objects, the terrain, the sky and post beside the ride and the parts that follow it.
         // One after another they took 5.7 s of alps0101's load on this thread (development laptop, `trace_chrome`;
@@ -156,7 +218,7 @@ impl LevelData {
         // reads what it read one after another and builds the same data; the parts that draw from the game's global
         // generator (the ride's bots, geotags and avalanche) stay on this thread in their order. The console's loader
         // threads are not decoded.
-        let (lighting, shading) = crate::load_pool::join(
+        let (lighting, shading) = ssx_bevy_core::load_pool::join(
             "level terrain materials",
             || load_lighting(spec, &name, big_root.as_deref()),
             || load_shading(spec, &name, big_root.as_deref()),
@@ -166,8 +228,10 @@ impl LevelData {
         let drop_key = lighting.as_ref().map(|l| l.drop_key);
         let world = || load_world(spec, &name, big_root.as_deref(), drop_key, lighting.as_ref(), &shading);
         let rides = || load_rides(spec, &name, big_root.as_deref(), drop_key, lighting.as_ref());
+        // the ride's records are read under the session's policy, which `load_ride` sets; the world's parts read the
+        // policy before it (`load_world`): when the two differ, the world's parts load first, as one after another
         let (rides, world) = if ride_keeps_policy(spec, big_root.as_deref()) {
-            crate::load_pool::join("level world", rides, world)
+            ssx_bevy_core::load_pool::join("level world", rides, world)
         } else {
             let world = world();
             (rides(), world)
@@ -198,14 +262,17 @@ impl LevelData {
         })
     }
 
+    /// The level's textures into the upload queue ahead of its spawn (`render::uploads`: the game's shell spawns the
+    /// level once they are in): the terrain's and the objects', then the other parts'.
     pub fn queue_textures(&mut self, world: &mut World) {
-        world.try_resource_scope(|world, mut uploads: Mut<crate::render::uploads::LevelUploads>| {
+        world.try_resource_scope(|world, mut uploads: Mut<ssx_bevy_render::uploads::LevelUploads>| {
             let mut images = world.resource_mut::<Assets<Image>>();
             let (uploads, images) = (&mut *uploads, &mut *images);
             self.shading.queue_textures(uploads, images);
             if let Some(o) = self.objects.as_mut() {
                 o.queue_textures(uploads, images);
             }
+            // `Docs/architecture/performance.md` §42
             // PORT(choice): the textures the level's other parts build on its loading thread go through the queue
             // before its spawn as the terrain's and the objects' do: the rider's, the board's, the avalanche's, the
             // helicopter's, the racers', the sky's (with its mid-ground and a package's background), the local lights'
@@ -229,6 +296,7 @@ impl LevelData {
             if let Some(r) = self.reflection.as_mut() {
                 r.queue_image(uploads, images);
             }
+            // `Docs/architecture/performance.md` §47
             // PORT(choice): the snow tracks' two textures (`LookupTableMap`, `DispTilesMap`, made on the loading thread
             // with the terrain's draws), the survival overlay's two maps and the TOPOGRID's grid go through the queue
             // last, after the textures above, which keep their places in it. Added in the spawn they went up in the
@@ -242,11 +310,12 @@ impl LevelData {
         });
     }
 
+    /// Puts the level into the world (after [`begin`]) for [`run_startup`] to spawn.
     pub fn insert(self, world: &mut World) -> Result<()> {
-        crate::render::lighting::local::reset_level(world);
-        crate::render::shadows::reset_level(world);
-        crate::particles::reset_level(world);
-        crate::camera::chase::reset_level(world);
+        ssx_bevy_render::lighting::local::reset_level(world);
+        ssx_bevy_render::shadows::reset_level(world);
+        ssx_bevy_world::particles::reset_level(world);
+        ssx_bevy_world::camera::chase::reset_level(world);
         ghosts::reset_level(world);
         geotags::reset_level(world);
         post::reset_level(world);
@@ -294,6 +363,8 @@ impl LevelData {
     }
 }
 
+/// The terrain's shading: the game's materials and textures (the viewer's `--shading` may ask for a debug view; its
+/// default falls back to the height tint when they are unavailable).
 fn load_shading(spec: &LevelSpec, name: &str, big_root: Option<&Path>) -> Result<terrain::Shading> {
     Ok(match spec.shading {
         TerrainShading::Game | TerrainShading::Viewer(Some(ShadingArg::Textured)) => {
@@ -311,6 +382,7 @@ fn load_shading(spec: &LevelSpec, name: &str, big_root: Option<&Path>) -> Result
     })
 }
 
+/// The drop's lighting (an explicit drop's failure is the level's).
 fn load_lighting(spec: &LevelSpec, name: &str, big_root: Option<&Path>) -> Result<Option<lighting::GameLighting>> {
     let drop = match big_root.map(|root| lighting::load(root, name, &spec.drop)) {
         Some(Ok(l)) => l,
@@ -321,6 +393,8 @@ fn load_lighting(spec: &LevelSpec, name: &str, big_root: Option<&Path>) -> Resul
         }
         None => return Ok(None),
     };
+    // an added event's `lighting` in place of its drop's preset, with that preset's sky; the drop's post-FX stays
+    // (`content.md` §21.15)
     let preset = big_root
         .zip(added_event(spec))
         .and_then(|(root, e)| Some((root, ssx_assets::content::GameContent::of(root).event_lighting(e)?)));
@@ -330,10 +404,12 @@ fn load_lighting(spec: &LevelSpec, name: &str, big_root: Option<&Path>) -> Resul
     }))
 }
 
+/// The launch's event (a `ui_drop` key): an added event's `lighting` and `seams` apply to its level.
 fn added_event(spec: &LevelSpec) -> Option<u32> {
     spec.ride.as_ref().and_then(|r| r.event_key)
 }
 
+/// The level's world: its terrain and camera start, objects, sky and post chain.
 struct WorldParts {
     track: terrain::LoadedTrack,
     camera: camera::CameraStart,
@@ -343,6 +419,7 @@ struct WorldParts {
     status: Vec<String>,
 }
 
+/// The objects, the terrain (with the camera's start), the sky and the post chain, side by side.
 fn load_world(
     spec: &LevelSpec,
     name: &str,
@@ -372,6 +449,7 @@ fn load_world(
             pose: camera::initial_pose(&track, spec.camera, spec.look_at, spec.aspect),
             bounds: track.bounds,
         };
+        // the textured terrain's draws cut here, not in the spawn's frame
         track.cut_draws(shading);
         Ok((track, camera))
     };
@@ -386,10 +464,13 @@ fn load_world(
         };
         (sky, post)
     };
-    let (terrain, (objects, (sky, post))) =
-        crate::load_pool::join("level objects", terrain, || crate::load_pool::join("level sky", objects, sky_post));
+    // (each thread named after the work it runs: `join` runs its second part on the named thread)
+    let (terrain, (objects, (sky, post))) = ssx_bevy_core::load_pool::join("level objects", terrain, || {
+        ssx_bevy_core::load_pool::join("level sky", objects, sky_post)
+    });
     let (track, camera) = terrain?;
     let mut status = Vec::new();
+    // the sky's status line first
     let sky = sky
         .inspect(|s| status.push(s.status.clone()))
         .inspect_err(|e| {
@@ -407,17 +488,20 @@ fn load_world(
     Ok(WorldParts { track, camera, objects, sky, post, status })
 }
 
+/// The ride and what follows from it: the helicopter, the ghosts, the geotags, the bots and the particles.
 struct RideParts {
     ride: Option<ride::RideLoad>,
     heli: Option<helicopter::Loaded>,
     ghosts: Option<ghosts::Loaded>,
     geotags: Option<geotags::Loaded>,
     bots: Option<bots::Loaded>,
-    particles: Option<crate::particles::LoadedParticles>,
+    particles: Option<ssx_bevy_world::particles::LoadedParticles>,
     local_lights: lighting::local::LoadedLocalLights,
     reflection: Option<lighting::game::LoadedReflection>,
 }
 
+/// The ride (on the calling thread: its bots, geotags and avalanche draw from the game's global generator), then the
+/// parts that read it.
 fn load_rides(
     spec: &LevelSpec,
     name: &str,
@@ -425,6 +509,7 @@ fn load_rides(
     drop_key: Option<u32>,
     lighting: Option<&lighting::GameLighting>,
 ) -> Result<RideParts> {
+    // the riders' decision of the player's rider, continued by the bots' (`content.md` §17.10)
     let mut riders = None;
     let ride = match &spec.ride {
         Some(options) => {
@@ -439,25 +524,29 @@ fn load_rides(
     };
     let riding = ride.is_some();
     let root = big_root;
+    // the local lights and the reflection cube beside the parts that follow the ride (the ride's load set the content
+    // policy they read under)
     let lights = || {
-        let map: Vec<_> = ride.as_ref().map_or_else(Vec::new, |r| r.ride().map_placements());
+        let map = ride.as_ref().map_or_else(Vec::new, |r| r.ride().map_placements());
         let local = lighting::local::load_level(root, lighting, &map);
         (local, lighting.map(lighting::game::load_reflection))
     };
     let follow = || ride_parts(name, root, drop_key, lighting, ride.as_ref(), riders.as_ref(), riding);
-    let (parts, (local_lights, reflection)) = crate::load_pool::join("level lights", follow, lights);
+    let (parts, (local_lights, reflection)) = ssx_bevy_core::load_pool::join("level lights", follow, lights);
     let FollowParts { heli, ghosts, geotags, bots, particles } = parts;
     Ok(RideParts { ride, heli, ghosts, geotags, bots, particles, local_lights, reflection })
 }
 
+/// What follows from the ride ([`ride_parts`]).
 struct FollowParts {
     heli: Option<helicopter::Loaded>,
     ghosts: Option<ghosts::Loaded>,
     geotags: Option<geotags::Loaded>,
     bots: Option<bots::Loaded>,
-    particles: Option<crate::particles::LoadedParticles>,
+    particles: Option<ssx_bevy_world::particles::LoadedParticles>,
 }
 
+/// The parts that follow the ride, in their order (the bots and geotags draw from the game's global generator).
 fn ride_parts(
     name: &str,
     root: Option<&Path>,
@@ -467,16 +556,19 @@ fn ride_parts(
     riders: Option<&ssx_assets::content::characters::budget::RiderLooks>,
     riding: bool,
 ) -> FollowParts {
+    // helicopter (content16): a drop's track (a map's level loads its own: `level/map.rs`)
     let heli = helicopter::load_level(root, Some(name), ride.and_then(ride::RideLoad::heli_intro));
     let ghosts = if loads_ghost_holograms(ride.map(|r| &r.ride().session)) {
         ghosts::load_level(root, name, drop_key, ride.map(ride::RideLoad::ride))
     } else {
         None
     };
-    let geotags = geotags::load_level(root, name, riding);
-    let bots = ride.and_then(|r| bots::load_level(root, name, drop_key, r.ride(), riders));
+    // with the online manager's drop list the ride's run holds the online objects ([`ride::RideSetup::online_geotags`])
+    let online = ride.and_then(|r| r.ride().session.geotags.as_ref()).is_some_and(|g| g.data.online.is_some());
+    let geotags = geotags::load_level(root, name, riding, online);
+    let bots = ride.and_then(|r| bots::load_level(root, name, r.ride(), riders));
     let particles = root.map(|root| {
-        let mut p = crate::particles::load_level(
+        let mut p = ssx_bevy_world::particles::load_level(
             root,
             ride.map(ride::RideLoad::ride),
             lighting,
@@ -488,8 +580,11 @@ fn ride_parts(
     FollowParts { heli, ghosts, geotags, bots, particles }
 }
 
+/// The rider's and the helicopter's own effects into the level's particles (`particles::LoadedParticles::load_effects`)
+/// where its first particle update would load them: the rider's with a ride, its character and the drop's lighting,
+/// the helicopter's with the loaded helicopter.
 fn load_particle_effects(
-    particles: &mut crate::particles::LoadedParticles,
+    particles: &mut ssx_bevy_world::particles::LoadedParticles,
     root: &Path,
     lighting: Option<&lighting::GameLighting>,
     ride: Option<&ride::RideLoad>,
@@ -500,11 +595,14 @@ fn load_particle_effects(
     particles.load_effects(root, track, rider, heli.map(helicopter::Loaded::effect_inputs));
 }
 
+/// The simulation records' policy `load_ride` sets for `options` (single player: every layer; a network session: its
+/// mount's, the default for a server without resources).
 fn ride_policy(options: &RideOptions, content: &ssx_assets::content::GameContent) -> ssx_content::policy::ClientMods {
     let policy = content.session_policy().unwrap_or(ssx_content::policy::ClientMods::SESSION_DEFAULT);
     if options.live.is_some() { policy } else { ssx_content::policy::ClientMods::Any }
 }
 
+/// The ride leaves the policy the world's parts read as it is (or there is no ride): they may load beside it.
 fn ride_keeps_policy(spec: &LevelSpec, big_root: Option<&Path>) -> bool {
     match (&spec.ride, big_root) {
         (Some(options), Some(root)) => {
@@ -528,8 +626,11 @@ fn drop_terrain_files(
         anyhow::bail!("{track}: drop {key:#010x} has no start locator");
     };
     let all = ssx_assets::terrain::track_file_names(track_dir)?;
+    // a drop without ground is refused with the drop and its folder's file count named (`drop_ground`)
     let chosen = ssx_assets::terrain::drop_ground(&all, &start.terrain_files)
         .with_context(|| format!("{track}: drop {key:#010x} ({} .subd files in its folder)", all.len()))?;
+    // in the `Meshes` list's order: the order of the drop's streaming records (0x82924EC0 fills the pending list in it,
+    // 0x82924468 makes the loaded files' records in it; `render::terrain`)
     let mut drawn: Vec<String> = Vec::with_capacity(chosen.len());
     for name in &start.terrain_files {
         if let Some(file) = chosen.iter().find(|f| f.eq_ignore_ascii_case(name))
@@ -553,18 +654,28 @@ fn load_ride(
 ) -> Result<(ride::RideSetup, ssx_assets::content::characters::budget::RiderLooks)> {
     use ssx_physics::spawn;
     let start = Instant::now();
+    // the packages' simulation records (tuning, scoring, events, drops: M9) under the session's policy, set before the
+    // world reads them: single player takes every layer, a network session the server's (resources, net6: the policy
+    // its mount states; the default for a server without resources, `content.md` §17.11, §21.6)
     let session = cli.live.is_some();
     let content = ssx_assets::content::GameContent::of(big_root);
     content.set_sim_policy(ride_policy(cli, &content));
+    // a package's rule switches (single player, `ssx_assets::career::switches`) fixed for the run: on the world the
+    // step and the rewinds read, and in the result's sim content id when one changes the ride (decision M-D6)
     let mut rules = rule_switches(session);
     let rewind_rings = rewind_rings(&mut rules);
+    // a single-player ride's sim content id over the content it loads (only when a package changes a simulation kind;
+    // its result records it: `content.md` §21.6; a network session posts no result)
     let sim_content_id = cli
         .event_name
         .as_deref()
         .filter(|_| !session)
         .and_then(|event| ssx_assets::content::data::simid::result_sim_id(big_root, track, event, &rules));
+    // only the drop's `Meshes` terrain files, started at its locator
+    // (0x82924EC0, `Drop_ReadLocatorTransforms` 0x82923D50)
     let drop =
         drop_key.and_then(|key| spawn::load_drop_starts(big_root, track).ok()?.iter().position(|s| s.drop_key == key));
+    // the physics world and its spawn here, the board and the rider beside them (neither reads the other)
     let world_and_spawn = || -> Result<_> {
         let world = match drop {
             Some(d) => spawn::track_world_for_drop(big_root, track_dir, track, DEFAULT_GEAR_MIX, true, d),
@@ -586,12 +697,20 @@ fn load_ride(
         };
         Ok((world, spawn))
     };
-    let (world, looks) = crate::load_pool::join("ride looks", world_and_spawn, || {
+    let (world, looks) = ssx_bevy_core::load_pool::join("ride looks", world_and_spawn, || {
         ride_looks(cli, character, big_root, level, Some(track), rules.switches.on_foot)
     });
     let (mut world, spawn) = world?;
+    // a drop the QuickTrack screen made (modscreens1): its event beside the drop's own, as the console's run-time
+    // `ui_drop` joins the class (0x82EACB78)
     if let Some(qs) = &cli.quick_select {
         let def = spawn::quick_select_event(big_root, track, qs).context("the quick-select drop's event")?;
+        world.events.push(def);
+    }
+    // a live event's generated drop (rntwinride1): its event beside the drop's own, as the console's run-time `ui_drop`
+    // (the maker 0x82EACD70) is in the class the level's load looks the launched key up in (0x823FF134)
+    if let Some(g) = &cli.generated {
+        let def = spawn::generated_event(big_root, track, g).context("the live event's generated drop's event")?;
         world.events.push(def);
     }
     world.switches = rules.switches;
@@ -602,6 +721,7 @@ fn load_ride(
         spawn,
         drop_start: drop.is_some() && cli.spawn.is_none(),
         drop_key,
+        start_index: drop,
         load_secs,
         map: None,
         vault_track: Some(track),
@@ -612,6 +732,7 @@ fn load_ride(
     Ok(setup_with_looks(cli, big_root, w, looks))
 }
 
+/// The session's rule switches and the packages that set them, for a run starting now: all off in a network session.
 pub(super) fn rule_switches(session: bool) -> ssx_assets::career::switches::SessionRules {
     use ssx_assets::career::switches::SessionRules;
     let rules = if session { SessionRules::OFF } else { ssx_assets::career::switches::session() };
@@ -622,6 +743,9 @@ pub(super) fn rule_switches(session: bool) -> ssx_assets::career::switches::Sess
     rules
 }
 
+/// `rewinds.history`'s rings for the run, reserved before its sim content id is made
+/// (`ssx_assets::career::switches::reserve_history`): a refusal is logged and the run rides the game's 15 s, its id
+/// without the history's row (`rewinds.heldSpeed`'s stays).
 pub(super) fn rewind_rings(rules: &mut ssx_assets::career::switches::SessionRules) -> Option<RewindRings> {
     let asked = rules.switches.rewind_history_s;
     match ssx_assets::career::switches::reserve_history(rules, RewindRings::reserve) {
@@ -635,19 +759,26 @@ pub(super) fn rewind_rings(rules: &mut ssx_assets::career::switches::SessionRule
     }
 }
 
+/// The world a ride is built on and where it starts ([`load_ride`]'s, a map's: `level::map`).
 pub(super) struct RideWorld<'a> {
     pub(super) world: ssx_physics::rider::World,
     pub(super) spawn: (Vec3, Vec3),
     pub(super) drop_start: bool,
     pub(super) drop_key: Option<u32>,
+    /// The drop's entry of `world`'s start lists (`World::starts`; a map's: its spawns), where its racers stand.
+    pub(super) start_index: Option<usize>,
     pub(super) load_secs: f32,
+    // maps (M8b)
     pub(super) map: Option<ride::MapRide>,
+    /// The disc track whose vaults the rider and board read (`None`: a map's new track, `ge_attribdb` alone).
     pub(super) vault_track: Option<&'a str>,
     pub(super) track_name: &'a str,
     pub(super) sim_content_id: Option<String>,
+    /// [`rewind_rings`]'.
     pub(super) rewind_rings: Option<ssx_physics::session::RewindRings>,
 }
 
+/// The ride on `w`: the board, the launch's rider, the setup.
 pub(super) fn ride_setup(
     cli: &RideOptions,
     character: &str,
@@ -659,6 +790,7 @@ pub(super) fn ride_setup(
     Ok(setup_with_looks(cli, big_root, w, looks))
 }
 
+/// What [`ride_setup`] reads besides the ride's world: the board, the launch's rider and the riders' decision.
 pub(super) struct RideLooks {
     board: Option<rider_visual::LoadedBoard>,
     game_setup: Option<ssx_physics::gear::GameSetup>,
@@ -668,6 +800,8 @@ pub(super) struct RideLooks {
     decision: ssx_assets::content::characters::budget::RiderLooks,
 }
 
+/// [`RideLooks`] of the launch (`vault_track`: the disc track whose vaults the rider and board read; `on_foot`: the
+/// run's `rider.onFoot`).
 pub(super) fn ride_looks(
     cli: &RideOptions,
     character: &str,
@@ -677,12 +811,16 @@ pub(super) fn ride_looks(
     on_foot: bool,
 ) -> Result<RideLooks> {
     let session = cli.live.is_some();
+    // resources (net6): the policy of the session's mount (the default for a server without resources)
     let policy = ssx_assets::content::GameContent::of(big_root)
         .session_policy()
         .unwrap_or(ssx_content::policy::ClientMods::SESSION_DEFAULT);
     let board = rider_visual::load_board(big_root, vault_track)
         .inspect_err(|e| warn!("snowboard mesh unavailable, drawing a placeholder: {e:#}"))
         .ok();
+    // the launch's rider: a disc rider or a package's (its stand-in the name the game's code uses; its look by the
+    // riders' decision against the level's budget, `content.md` §17.3, §17.10); a network session rides the commit with
+    // the packages' simulation fields switched off (the server's policy; the default until servers state it, §17.11)
     let mut game_setup =
         match (session && policy == ssx_content::policy::ClientMods::Presentation, &cli.setup_presentation) {
             (true, Some(p)) => {
@@ -702,6 +840,7 @@ pub(super) fn ride_looks(
         warn!("ride: {n}");
     }
     let stand_in = rr.stand_in().to_string();
+    // resources (net6): a session names a server resource's rider by its content key (every player mounts it)
     let wire_key = ssx_assets::content::GameContent::of(big_root).appearance_key(&rr.request.id, &stand_in);
     if stand_in != character {
         info!("ride: {character} rides as {stand_in} (its stand-in: the simulation, the scenes, the wire)");
@@ -719,6 +858,7 @@ pub(super) fn ride_looks(
     Ok(RideLooks { board, game_setup, stand_in, wire_key, rider, decision: rr.decision })
 }
 
+/// The ride's setup on `w` with `looks`.
 fn setup_with_looks(
     cli: &RideOptions,
     big_root: &Path,
@@ -733,9 +873,12 @@ fn setup_with_looks(
         drop_start: w.drop_start,
         big_root: big_root.to_path_buf(),
         character: stand_in,
+        // resources (net6)
         wire_key,
         track: w.track_name.to_string(),
         drop_key: w.drop_key,
+        vault_track: w.vault_track.map(str::to_string),
+        start_index: w.start_index,
         fixed_input,
         jump_release: cli.jump_release.clone(),
         air_input: cli.air_input,
@@ -760,7 +903,10 @@ fn setup_with_looks(
         looks: cli.looks.clone(),
         intro_visits: cli.intro_visits,
         own_tombstone: cli.own_tombstone.clone(),
+        online_geotags: cli.online_geotags.clone(),
+        online_collected_geotags: cli.online_collected_geotags.clone(),
         own_ghost: cli.own_ghost.clone(),
+        friend_ghost: cli.friend_ghost.clone(),
         live: cli.live,
         game_mode: cli.game_mode,
         sim_content_id: ride::ResultSimId::loaded(w.sim_content_id),
@@ -771,14 +917,24 @@ fn setup_with_looks(
     (setup, decision)
 }
 
+/// What both programs register a level's plugins with; the viewer adds its debug views on top
+/// (`render::debug_views`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Registration {
-    pub view_distance: ssx_assets::port_options::ViewDistance,
+    /// The terrain's view distance (`--view-distance`; [`ssx_bevy_render::terrain::ViewDistance`]).
+    pub view_distance: ssx_config::port_options::ViewDistance,
+    /// The viewer's text overlay (`viewer_hud`) and the ride's debug lines.
     pub viewer_hud: bool,
-    pub shadow_quality: ssx_assets::port_options::ShadowQuality,
-    pub post_levels: crate::render::post::PostLevels,
+    /// The sun's shadows (`--shadow-quality`; [`ssx_bevy_render::shadows::ShadowSettings`]).
+    pub shadow_quality: ssx_config::port_options::ShadowQuality,
+    /// The post chain's bloom, anti-aliasing and Post-Processing (`--no-bloom`, `--anti-aliasing`,
+    /// `SSX_GAME_POST=off`).
+    pub post_levels: ssx_bevy_render::post::PostLevels,
 }
 
+/// Bevy's task pools with the compute pool at every CPU but one, at most four: both worlds' systems, the render graph
+/// and the ride's workers run on it; the I/O and async-compute pools keep Bevy's sizes (a level's loading, the shader
+/// checks).
 pub fn task_pool_plugin() -> bevy::app::TaskPoolPlugin {
     let mut task_pool_options = bevy::app::TaskPoolOptions::default();
     let threads = compute_threads(bevy::tasks::available_parallelism());
@@ -787,7 +943,9 @@ pub fn task_pool_plugin() -> bevy::app::TaskPoolPlugin {
     bevy::app::TaskPoolPlugin { task_pool_options }
 }
 
+/// The compute pool's threads with `cpus` CPUs (the process's affinity, `available_parallelism`).
 fn compute_threads(cpus: usize) -> usize {
+    // Docs/architecture/performance.md §45
     // PORT(choice): the compute pool gets every CPU but one (the main thread's), at most four, at least one. Bevy
     // 0.20's default gives the I/O and the async-compute pools 25 % of the CPUs each (rounded, 1–4 threads) and the
     // compute pool the rest: 2 threads with 4 or 6 CPUs, 8 with 16 (here 3, 4 and 4). During a ride the main world's
@@ -804,6 +962,12 @@ fn compute_threads(cpus: usize) -> usize {
     cpus.saturating_sub(1).clamp(1, 4)
 }
 
+/// Bevy's `LogPlugin` with the log's fields escaped and bounded (`ssx_core::text::log`): a line may quote a package's,
+/// a server's or a player's text. The lines — the log's and `ssx_core::eprintln!`'s — are written to stderr by the
+/// output's own thread (`ssx_core::output`, `game-shell.md` §3): a line never waits for the disk on the thread that
+/// says it (a frame, the renderer, a level's loader); its guard, a resource, writes what is queued when the app ends,
+/// and a panic's hook waits for the lines before the panic's message. Bevy's defaults otherwise (the filter, the level,
+/// colour unless `NO_COLOR`).
 pub fn log_plugin() -> bevy::log::LogPlugin {
     bevy::log::LogPlugin {
         fmt_layer: |app| {
@@ -825,11 +989,15 @@ pub fn log_plugin() -> bevy::log::LogPlugin {
     }
 }
 
+/// The output's writer thread while the app runs ([`log_plugin`]): dropped with the app's world, it writes the lines
+/// still queued and ends; later lines are written where they are said.
 #[derive(Resource)]
 struct LogWriter {
     _running: ssx_core::output::Running,
 }
 
+/// Registers every plugin and system of a level, once per app; they wait for [`LevelData::insert`].
+/// The content registry's notices (a mod's texture passed over, a cache write that failed), once a frame.
 fn log_content_notices() {
     for n in ssx_assets::content::store::drain_notices() {
         if n.problem {
@@ -845,29 +1013,30 @@ pub fn register(app: &mut App, r: Registration) {
         app.init_schedule(label);
     }
     app.insert_resource(Time::<Fixed>::from_hz(f64::from(ssx_physics::SIM_HZ)));
-    app.insert_resource(crate::render::terrain::ViewDistance(r.view_distance))
-        .insert_resource(crate::render::shadows::ShadowSettings(r.shadow_quality))
+    app.insert_resource(ssx_bevy_render::terrain::ViewDistance(r.view_distance))
+        .insert_resource(ssx_bevy_render::shadows::ShadowSettings(r.shadow_quality))
         .insert_resource(r.post_levels);
-    app.add_plugins((
-        crate::render::scene::ScenePlugin,
-        camera::FlyCameraPlugin,
-        crate::render::hooks::HooksPlugin,
-        crate::render::terrain::material::TerrainMaterialPlugin,
-        crate::render::objects::foreground::ForegroundMaterialPlugin,
-        sky::SkyPlugin,
-        post::PostPlugin,
-        crate::render::snow_tracks::SnowTracksPlugin,
-        crate::render::lighting::local::LocalLightsPlugin,
-        crate::particles::ParticlesPlugin,
-        crate::render::device_poll::DevicePollPlugin,
-        crate::render::alloc_report::AllocReportPlugin,
-        crate::render::swap_chain::SwapChainPlugin,
-        crate::render::surface_guard::SurfaceGuardPlugin,
-    ));
-    crate::lighting_fade::register(app);
+    app.add_plugins(ssx_bevy_render::scene::ScenePlugin);
+    // `SSX_PERF=<out.tsv>` (after the scene's plugin, before the camera's: where the scene's build added it)
     if let Some(perf) = crate::shell::perf::PerfPlugin::from_env() {
         app.add_plugins(perf);
     }
+    app.add_plugins((
+        camera::FlyCameraPlugin,
+        // the UI's entry modules from their text for the hooks' variants (the UI is above the renderer)
+        ssx_bevy_render::hooks::HooksPlugin { included_entries: ssx_bevy_ui::included_entry },
+        ssx_bevy_render::terrain::material::TerrainMaterialPlugin,
+        ssx_bevy_render::objects::foreground::ForegroundMaterialPlugin,
+        sky::SkyPlugin,
+        post::PostPlugin,
+        ssx_bevy_render::snow_tracks::SnowTracksPlugin,
+        ssx_bevy_render::lighting::local::LocalLightsPlugin,
+        ssx_bevy_world::particles::ParticlesPlugin,
+        ssx_bevy_render::device_poll::DevicePollPlugin,
+        ssx_bevy_render::alloc_report::AllocReportPlugin,
+        ssx_bevy_render::swap_chain::SwapChainPlugin,
+        ssx_bevy_render::surface_guard::SurfaceGuardPlugin,
+    ));
     if r.viewer_hud {
         app.add_plugins(crate::shell::viewer_hud::HudPlugin);
     }
@@ -878,9 +1047,12 @@ pub fn register(app: &mut App, r: Registration) {
     helicopter::register(app);
     ghosts::register(app);
     geotags::register(app);
-    bots::register(app);
+    // the renderer's systems that read the ride (the world's, above the renderer) and the lighting's cross-fade with it
     crate::bridge::register(app);
-    app.add_plugins(crate::model_view::ModelViewPlugin);
+    crate::lighting_fade::register(app);
+    bots::register(app);
+    // the model views (modding API level 2 §3.11): nothing of them runs until a view or a render is asked for
+    app.add_plugins(ssx_bevy_world::model_view::ModelViewPlugin);
     app.add_observer(tag_transform).add_observer(tag_node);
     crate::shell::device_loss::plugin(app);
     if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
@@ -889,7 +1061,7 @@ pub fn register(app: &mut App, r: Registration) {
             (
                 drop_stale::<sky::SkySettings>,
                 drop_stale::<post::PostSettings>,
-                drop_stale::<crate::render::snow_tracks::SnowTrackGpu>,
+                drop_stale::<ssx_bevy_render::snow_tracks::SnowTrackGpu>,
             ),
         );
     }
@@ -899,6 +1071,8 @@ pub fn register(app: &mut App, r: Registration) {
     scoped::<post::PostStatus>(app);
 }
 
+/// Removes the render world's copy of an extracted resource the main world
+/// no longer has (`ExtractResourcePlugin` only adds and updates).
 fn drop_stale<R: Resource>(mut commands: Commands, main: bevy::render::Extract<Option<Res<R>>>, local: Option<Res<R>>) {
     if main.is_none() && local.is_some() {
         commands.remove_resource::<R>();
@@ -921,12 +1095,14 @@ fn resources(world: &World) -> HashSet<ComponentId> {
     world.iter_resources().map(|(id, _, _)| id).collect()
 }
 
+/// The level begins: entities spawned from now on are the level's.
 pub fn begin(world: &mut World) {
     let before = resources(world);
     let entities = world.query::<Entity>().iter(world).collect();
     world.insert_resource(LevelScope { before, entities });
 }
 
+/// Runs the level's startup schedules; returns the seconds they took.
 pub fn run_startup(world: &mut World) -> f32 {
     let t0 = Instant::now();
     let mut times = Vec::new();
@@ -939,11 +1115,14 @@ pub fn run_startup(world: &mut World) -> f32 {
     t0.elapsed().as_secs_f32()
 }
 
+/// The viewer's `Startup`: spawns the level inserted before the app ran.
 pub fn startup_system(world: &mut World) {
     let secs = run_startup(world);
     info!("level: startup schedules {:.3} s", secs);
 }
 
+/// Removes the level and resets the plugins' per-level state; returns the entities despawned and the resources added
+/// since [`begin`] still there (Bevy's own, created on first use; must not grow from level to level).
 pub fn teardown(world: &mut World) -> (usize, usize) {
     let Some(scope) = world.remove_resource::<LevelScope>() else { return (0, 0) };
     let mut q = world.query_filtered::<Entity, With<LevelEntity>>();
@@ -954,19 +1133,20 @@ pub fn teardown(world: &mut World) -> (usize, usize) {
             despawned += 1;
         }
     }
-    let removers = world.get_resource::<LevelResources>().map(|r| r.0.clone()).unwrap_or_default();
+    let removers = world.get_resource::<LevelResources>().map(|r| r.removers().to_vec()).unwrap_or_default();
     for remove in removers {
         remove(world);
     }
-    crate::particles::reset_level(world);
+    ssx_bevy_world::particles::reset_level(world);
     post::reset_level(world);
-    crate::render::shadows::reset_level(world);
-    crate::render::lighting::local::reset_level(world);
-    crate::camera::chase::reset_level(world);
+    ssx_bevy_render::shadows::reset_level(world);
+    ssx_bevy_render::lighting::local::reset_level(world);
+    ssx_bevy_world::camera::chase::reset_level(world);
     ghosts::reset_level(world);
     geotags::reset_level(world);
     world.flush();
     let left = resources(world).difference(&scope.before).count();
+    // what the level left behind (none expected)
     let mut q = world.query_filtered::<(Entity, Option<&Name>, Has<bevy::ecs::observer::Observer>, Has<ChildOf>), Without<bevy::ecs::resource::IsResource>>();
     let stray: Vec<String> = q
         .iter(world)
@@ -986,6 +1166,7 @@ pub fn teardown(world: &mut World) -> (usize, usize) {
     (despawned, left)
 }
 
+/// Counts for the shell's leak check: entities, the main assets, the resident memory.
 pub fn stats(world: &mut World) -> String {
     let entities = world.query_filtered::<Entity, Without<bevy::ecs::resource::IsResource>>().iter(world).count();
     fn len<A: Asset>(w: &World) -> String {
@@ -998,10 +1179,10 @@ pub fn stats(world: &mut World) -> String {
         len::<Mesh>(w),
         len::<Image>(w),
         len::<StandardMaterial>(w),
-        len::<crate::render::terrain::material::TerrainMaterial>(w),
-        len::<crate::render::objects::material::ObjectMaterial>(w),
-        len::<crate::render::objects::foreground::ForegroundMaterial>(w),
-        len::<crate::rider::material::CharacterMaterial>(w),
+        len::<ssx_bevy_render::terrain::material::TerrainMaterial>(w),
+        len::<ssx_bevy_render::objects::material::ObjectMaterial>(w),
+        len::<ssx_bevy_render::objects::foreground::ForegroundMaterial>(w),
+        len::<ssx_bevy_render::materials::character::CharacterMaterial>(w),
         len::<bevy::render::storage::ShaderBuffer>(w),
         resident()
     )
@@ -1014,6 +1195,14 @@ fn resident() -> String {
     pages.map_or_else(|| "-".into(), |p| format!("{:.0} MiB", (p * 4096) as f64 / (1024.0 * 1024.0)))
 }
 
+/// Whether a level loads the explore rivals' `ghost_gameobject` holograms (`rider::ghosts`): the asset viewer's fly
+/// camera (no ride) does; a ride only on the `exp_` ghost events (`GameMode_StartDrop` 0x82483248), not in TU2's
+/// Freeride (0x8244c194…0x8244c1a8), and never beside racers: the game draws each explore rival once, as the racer
+/// `GameMode_BuildExploreGhostRequests` 0x82480840 requests (type 2), its character's own game object
+/// (`Racers_Activate` 0x82501438, 0x8250148C…0x825014F8: `ride::bots`); the one hologram racer (type 0) is the player's
+/// own ghost (UI value 0x85), which `ride::bots` spawns itself. A network session's racers count whether the server
+/// keeps the explore ghosts or not (`ghosts = off` leaves the racers empty, and with them the holograms).
+// Docs/research/bots.md §12
 // PORT(choice): a ride on an `exp_` ghost event whose racers did not load (`BotData::load` failed: the rig bundle or
 // the vaults missing) draws its rivals as the viewer's holograms, with their medal labels; the console's disc always
 // holds the racers' data, so its explore rivals are always racers.
@@ -1025,6 +1214,8 @@ fn loads_ghost_holograms(ride: Option<&ssx_physics::session::Session>) -> bool {
     })
 }
 
+/// A level's app as both programs register it ([`register`] with `r`), without a window, the log, the pads and a
+/// render backend: what a test without a GPU checks the registration on.
 #[cfg(test)]
 pub(crate) fn headless_level_app(r: Registration) -> App {
     use bevy::prelude::{DefaultPlugins, PluginGroup};
@@ -1053,6 +1244,7 @@ pub(crate) fn headless_level_app(r: Registration) -> App {
     app
 }
 
+/// Whether `label`'s schedule in `app` holds `system` (by its type, as the schedule's own set of it names it).
 #[cfg(test)]
 pub(crate) fn schedule_holds<M>(
     app: &App,
@@ -1072,52 +1264,22 @@ mod tests {
     use super::loads_ghost_holograms;
 
     #[test]
-    fn h_comes_with_the_debug_text() {
-        for text in [false, true] {
-            let app = super::headless_level_app(super::Registration { viewer_hud: text, ..Default::default() });
-            assert_eq!(super::schedule_holds(&app, bevy::prelude::Update, crate::ride::toggle_viewer_hud), text);
-            assert_eq!(super::schedule_holds(&app, super::LevelPostStartup, crate::ride::hide_viewer_hud), text);
-        }
-    }
-
-    #[test]
-    fn the_level_app_runs_the_sim_id() {
-        let app = super::headless_level_app(super::Registration::default());
-        assert!(super::schedule_holds(&app, bevy::prelude::Update, crate::ride::look_vertex_rows));
-    }
-
-    #[test]
-    fn the_games_levels_have_no_debug_views() {
-        use crate::render::debug_views::{DebugViewsPlugin, toggle_wireframe};
-        use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
-        use bevy::prelude::Update;
-        for debug_text in [false, true] {
-            let r = super::Registration { viewer_hud: debug_text, ..Default::default() };
-            let game = super::headless_level_app(r);
-            assert!(!game.is_plugin_added::<WireframePlugin>());
-            assert!(!game.world().contains_resource::<WireframeConfig>());
-            assert!(!super::schedule_holds(&game, Update, toggle_wireframe));
-            let mut viewer = super::headless_level_app(r);
-            viewer.add_plugins(DebugViewsPlugin { wireframe: true });
-            assert!(viewer.is_plugin_added::<WireframePlugin>());
-            assert!(viewer.world().get_resource::<WireframeConfig>().is_some_and(|c| c.global));
-            assert!(super::schedule_holds(&viewer, Update, toggle_wireframe));
-        }
-    }
-
-    #[test]
     fn the_renderer_asks_for_vulkan_dx12_and_metal_and_no_opengl_is_built() {
         use bevy::render::settings::{Backends, RenderCreation};
-        assert_eq!(super::render_backends(None), Backends::VULKAN | Backends::DX12 | Backends::METAL);
-        assert_eq!(super::render_backends(Some(Backends::VULKAN)), Backends::VULKAN);
-        let RenderCreation::Automatic(settings) = super::render_plugin().render_creation else {
+        use ssx_bevy_core::render_setup::{render_backends, render_plugin};
+        assert_eq!(render_backends(None), Backends::VULKAN | Backends::DX12 | Backends::METAL);
+        assert_eq!(render_backends(Some(Backends::VULKAN)), Backends::VULKAN);
+        let RenderCreation::Automatic(settings) = render_plugin().render_creation else {
             panic!("the game lets Bevy create its renderer");
         };
-        assert_eq!(settings.backends, Some(super::render_backends(Backends::from_env())));
+        assert_eq!(settings.backends, Some(render_backends(Backends::from_env())));
+        // The test binaries are built with the workspace's features together, as the downloads build the game and
+        // the launcher: a crate that turns wgpu's `gles` on again fails here.
         let built = wgpu::Instance::enabled_backend_features();
         assert!(!built.contains(wgpu::Backends::GL), "wgpu's OpenGL backend is built: {built:?}");
     }
 
+    /// The bytes the calling thread has handed to `write` system calls so far (`wchar` of `/proc/thread-self/io`).
     #[cfg(target_os = "linux")]
     fn written_by_this_thread() -> u64 {
         let io = std::fs::read_to_string("/proc/thread-self/io").expect("/proc/thread-self/io (the task's I/O counts)");
@@ -1127,6 +1289,10 @@ mod tests {
             .expect("a wchar line in /proc/thread-self/io")
     }
 
+    /// The thread that says a log line writes none of it: the game's log (`log_plugin`: Bevy's log and
+    /// `ssx_core::eprintln!`) goes to stderr from a thread of its own. Before (main 407047ec) every line was written to
+    /// stderr on the thread that said it — a frame's, the renderer's, a level loader's —, which the launcher points at
+    /// `game.log`: under another program's 3 GB write a line's `write` waited 0.15–3.2 s for btrfs's write-back.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_thread_that_logs_writes_none_of_the_log() {
@@ -1149,6 +1315,7 @@ mod tests {
 
     #[test]
     fn a_ride_beside_racers_loads_no_holograms() {
+        // the fly camera: the viewer's holograms
         assert!(loads_ghost_holograms(None));
         let ride = |t: Option<EventType>, racers: Option<BotRace>, free_ride: bool| {
             let mut s = Session::default();
@@ -1158,9 +1325,13 @@ mod tests {
             loads_ghost_holograms(Some(&s))
         };
         for t in [EventType::RaceGhosts, EventType::TrickGhosts] {
+            // the explore racers (`BotRace::for_event`) draw the rivals: no hologram beside them
             assert!(!ride(Some(t), Some(BotRace::default()), false), "{t:?} with racers");
+            // a network session without the explore ghosts (`ghosts = off`): its racers are empty, still no hologram
             assert!(!ride(Some(t), Some(BotRace { running: true, ..BotRace::default() }), false), "{t:?} live");
+            // TU2's Freeride
             assert!(!ride(Some(t), None, true), "{t:?} free ride");
+            // no racers loaded (their data missing): the holograms
             assert!(ride(Some(t), None, false), "{t:?} without racers");
         }
         for t in [EventType::RaceBots, EventType::TrickBots, EventType::SurviveToDeath, EventType::SurviveToBottom] {
@@ -1169,9 +1340,55 @@ mod tests {
         assert!(!ride(None, None, false));
     }
 
+    /// Every CPU but the main thread's, at most four, at least one (`performance.md` §45): 4 P-cores 3, 6 P-cores 4,
+    /// the dev laptop's 16 CPUs 4.
     #[test]
     fn the_compute_pool_takes_every_cpu_but_one_at_most_four() {
         let threads = |cpus| super::compute_threads(cpus);
         assert_eq!([1, 2, 3, 4, 5, 6, 16, 64].map(threads), [1, 1, 2, 3, 4, 4, 4, 4]);
+    }
+
+    /// The game's level registration ([`super::register`], what `avalanche-game` builds its app with) has no
+    /// wireframe, its resource or its key; the viewer's debug views (the renderer's `debug_views`) add them.
+    #[test]
+    fn the_games_levels_have_no_debug_views() {
+        use super::{Registration, headless_level_app, schedule_holds};
+        use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
+        use bevy::prelude::Update;
+        for debug_text in [false, true] {
+            let r = Registration { viewer_hud: debug_text, ..Default::default() };
+            let game = headless_level_app(r);
+            assert!(!game.is_plugin_added::<WireframePlugin>());
+            assert!(!game.world().contains_resource::<WireframeConfig>());
+            assert!(!schedule_holds(&game, Update, ssx_bevy_render::debug_views::toggle_wireframe));
+            let mut viewer = headless_level_app(r);
+            viewer.add_plugins(ssx_bevy_render::debug_views::DebugViewsPlugin { wireframe: true });
+            assert!(viewer.is_plugin_added::<WireframePlugin>());
+            assert!(viewer.world().get_resource::<WireframeConfig>().is_some_and(|c| c.global));
+            assert!(schedule_holds(&viewer, Update, ssx_bevy_render::debug_views::toggle_wireframe));
+        }
+    }
+
+    /// H and the debug text's place at a ride's start come with that text alone (the asset viewer's overlay; the game's
+    /// only with `--debug-hud`, which the launcher never passes): a player's game reads no H. (Out of the world's
+    /// `ride` with pull request #185: the level app is the shell's.)
+    #[test]
+    fn h_comes_with_the_debug_text() {
+        use super::{LevelPostStartup, Registration, headless_level_app, schedule_holds};
+        use ssx_bevy_world::ride::{hide_viewer_hud, toggle_viewer_hud};
+        for text in [false, true] {
+            let app = headless_level_app(Registration { viewer_hud: text, ..Default::default() });
+            assert_eq!(schedule_holds(&app, bevy::prelude::Update, toggle_viewer_hud), text);
+            assert_eq!(schedule_holds(&app, LevelPostStartup, hide_viewer_hud), text);
+        }
+    }
+
+    /// Both programs' level app runs the ride's simulation content id: a single player's result takes the rows. (Out of
+    /// the world's `ride::sim_id` with pull request #185.)
+    #[test]
+    fn the_level_app_runs_the_sim_id() {
+        use super::{Registration, headless_level_app, schedule_holds};
+        let app = headless_level_app(Registration::default());
+        assert!(schedule_holds(&app, bevy::prelude::Update, ssx_bevy_world::ride::look_vertex_rows));
     }
 }

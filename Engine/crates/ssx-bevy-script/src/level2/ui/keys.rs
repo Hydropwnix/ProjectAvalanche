@@ -238,7 +238,7 @@ mod tests {
         let mut seen = std::collections::BTreeSet::new();
         for i in all {
             let id = i.id().unwrap();
-            assert!(ssx_assets::mod_menus::key_id(id), "{id}");
+            assert!(ssx_config::mod_menus::key_id(id), "{id}");
             assert!(seen.insert(id), "{id} twice");
             assert_eq!(Input::of_id(id), Some(i));
             let (_, name, _) = i.row().unwrap();
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn the_menu_keys_are_the_keys_the_menus_read() {
-        use ssx_bevy::shell::game_mode::{KeyboardStart, keyboard_frame};
+        use ssx_bevy_shell::shell::game_mode::{KeyboardStart, keyboard_frame};
         use ssx_content::manifest::actions::{MENU_KEYS, SUGGESTABLE_KEYS};
         use ssx_ui::game::input::reader::DeviceFrame;
         let mut read: Vec<&str> = KEYS

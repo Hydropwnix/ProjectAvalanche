@@ -277,9 +277,9 @@ impl Plugin for GameLightingPlugin {
     fn build(&self, app: &mut App) {
         use crate::lighting::fade::{self, LightingFadeSet};
         embed_shaders(app);
-        app.add_systems(ssx_bevy_core::LevelPreStartup, setup_light_assets);
-        ssx_bevy_core::scoped::<GameLightAssets>(app);
-        ssx_bevy_core::scoped::<PendingReflection>(app);
+        app.add_systems(ssx_bevy_core::level_scope::LevelPreStartup, setup_light_assets);
+        ssx_bevy_core::level_scope::scoped::<GameLightAssets>(app);
+        ssx_bevy_core::level_scope::scoped::<PendingReflection>(app);
         app.add_systems(Update, follow_lighting.after(LightingFadeSet).run_if(fade::faded));
     }
 }

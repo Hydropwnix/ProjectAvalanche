@@ -315,7 +315,7 @@ jobs:
           # (llvm-objdump for the later steps too)
           Split-Path $objdump | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $found = @()
-          foreach ($exe in "project-avalanche", "avalanche-game", "avalanche-movie", "avalanche-setup", "ssx-assets",
+          foreach ($exe in "project-avalanche", "avalanche-game", "avalanche-movie", "avalanche-setup",
               "ssx-script-check", "ssx-map-check") {
             $dlls = & $objdump -p "target/release/$exe.exe" | Select-String "DLL Name:" |
               ForEach-Object { ($_.Line -split "DLL Name:")[1].Trim() }
@@ -325,14 +325,14 @@ jobs:
               ForEach-Object { "$exe.exe imports $_" }
           }
           if ($found) { $found; exit 1 }
-      - name: No C runtime DLLs in the shader check
+      - name: No C runtime DLLs in the shader check and the asset tools
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         shell: pwsh
         run: |
           rustup component add llvm-tools
           $objdump = Join-Path (rustc --print sysroot) "lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-objdump.exe"
           $found = @()
-          foreach ($exe in "ssx-shader-check") {
+          foreach ($exe in "ssx-shader-check", "ssx-assets") {
             $dlls = & $objdump -p "target/release/$exe.exe" | Select-String "DLL Name:" |
               ForEach-Object { ($_.Line -split "DLL Name:")[1].Trim() }
             if ($LASTEXITCODE -ne 0 -or -not $dlls) { "llvm-objdump read no imports of $exe.exe"; exit 1 }
@@ -418,23 +418,27 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
-          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-install \
-              -p ssx-assets-cli -p ssx-map-check -p ssx-script-check | grep -q dev-master; then
+          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p avalanche-movie \
+              -p ssx-install -p ssx-map-check -p ssx-script-check | grep -q dev-master; then
             echo "a release program's or a mod tool's build turns on ssx-core/dev-master"; exit 1
           fi
-          for exe in project-avalanche avalanche-game avalanche-movie ssx-assets ssx-script-check ssx-map-check; do
+          for exe in project-avalanche avalanche-game avalanche-movie ssx-script-check ssx-map-check; do
             if grep -aq SSX_DEV_MASTER "target/release/$exe.exe"; then echo "$exe.exe carries the development master's switch"; exit 1; fi
           done
-      - name: No development master in the shader check
+      - name: No development master in the shader check and the asset tools
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         shell: bash
         run: |
-          if cargo tree -e features,normal,build -p ssx-shader-check | grep -q dev-master; then
-            echo "the shader check's build turns on ssx-core/dev-master"; exit 1
-          fi
-          if grep -aq SSX_DEV_MASTER target/release/ssx-shader-check.exe; then
-            echo "ssx-shader-check.exe carries the development master's switch"; exit 1
-          fi
+          for package in ssx-shader-check ssx-assets-cli; do
+            if cargo tree -e features,normal,build -p $package | grep -q dev-master; then
+              echo "$package's build turns on ssx-core/dev-master"; exit 1
+            fi
+          done
+          for exe in ssx-shader-check ssx-assets; do
+            if grep -aq SSX_DEV_MASTER "target/release/$exe.exe"; then
+              echo "$exe.exe carries the development master's switch"; exit 1
+            fi
+          done
       - name: Package
         id: package
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
@@ -453,6 +457,9 @@ jobs:
           Copy-Item assets/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES.txt"
           Copy-Item assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-server.txt"
           Copy-Item assets/tools/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-tools.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          Copy-Item ../LICENSE "$dist/LICENSE.txt"
+          Copy-Item ../LICENSING.md "$dist/LICENSING.txt"
           # RecompLauncher's manifest of the game, beside the programs it names (the repository's root; the
           # launcher's tests check it against the code)
           Copy-Item ../recomplauncher.json "$dist/recomplauncher.json"
@@ -498,6 +505,11 @@ jobs:
           not the game and not in this download (asset-viewer.exe, built from the source, next to
           the launcher). If a start fails, its output is shown under Extras, Output and kept in
           %LOCALAPPDATA%\Project Avalanche\game.log (the tools': asset-viewer.log).
+
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
 
           No game data is included in this download.
           "@ | Set-Content -Encoding utf8 "$dist/README.txt"
@@ -633,6 +645,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item target/release/avalanche-server.exe "$dist/avalanche-server.exe"
           Copy-Item assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          Copy-Item ../LICENSE "$dist/LICENSE.txt"
+          Copy-Item ../LICENSING.md "$dist/LICENSING.txt"
           Copy-Item assets/server/deploy/server.toml.example "$dist/server.toml.example"
           Copy-Item assets/server/deploy/windows-service.txt "$dist/windows-service.txt"
           @"
@@ -654,6 +669,11 @@ jobs:
           <resource>, refresh, blocklists, scripts; ban, unban, bans, mute, unmute, mutes, acl, aclrequest.
           help lists each with its arguments.
           Ctrl-C (or closing the console) stops it gracefully; a second Ctrl-C ends it at once.
+
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
 
           No game data is included: setup reads your own disc image.
           "@ | Set-Content -Encoding utf8 "$dist/README.txt"
@@ -694,7 +714,7 @@ jobs:
           for f in "Project Avalanche.exe" avalanche-game.exe avalanche-movie.exe avalanche-server.exe \
               ssx-assets.exe ssx-script-check.exe ssx-map-check.exe ssx-shader-check.exe \
               THIRD_PARTY_NOTICES.txt THIRD_PARTY_NOTICES-server.txt THIRD_PARTY_NOTICES-tools.txt README.txt \
-              recomplauncher.json fonts; do
+              LICENSE.txt LICENSING.txt recomplauncher.json fonts; do
             if [ ! -e "dist/ProjectAvalanche/$f" ]; then echo "the package has no $f"; exit 1; fi
           done
           ls -l dist/ProjectAvalanche
@@ -762,9 +782,9 @@ jobs:
           check target/release/avalanche-movie.exe ""
           check target/release/avalanche-movie-probe.exe "ws2_32.dll"
           exit $failed
-      # the movie decoder's sandbox run on Windows (tools/avalanche-movie/tests/sandbox.rs): its program in its AppContainer,
-      # its job, token and mitigation policies, read from outside while it decodes the test card; each attempt of the
-      # probe refused or ended by the code of what stopped it
+      # the movie decoder's sandbox run on Windows (tools/avalanche-movie/tests/sandbox.rs): its program in its
+      # AppContainer, its job, token and mitigation policies, read from outside while it decodes the test card; each
+      # attempt of the probe refused or ended by the code of what stopped it
       - name: The movie decoder's sandbox
         if: ${{ !cancelled() && steps.probe.outcome == 'success' }}
         run: cargo test --release -p avalanche-movie --features sandbox-probe --test sandbox
@@ -867,8 +887,8 @@ jobs:
       - name: No development master in the release programs
         shell: bash
         run: |
-          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p avalanche-movie -p avalanche-server \
-              -p ssx-assets-cli -p ssx-map-check -p ssx-script-check | grep -q dev-master; then
+          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p avalanche-movie \
+              -p avalanche-server -p ssx-assets-cli -p ssx-map-check -p ssx-script-check | grep -q dev-master; then
             echo "a release program's or a mod tool's build turns on ssx-core/dev-master"; exit 1
           fi
           if cargo tree -e features,normal,build -p ssx-shader-check | grep -q dev-master; then
@@ -936,6 +956,9 @@ jobs:
             ../dist/programs/ssx-shader-check "$dist/"
           cp assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-server.txt"
           cp assets/tools/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-tools.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          cp ../LICENSE "$dist/LICENSE.txt"
+          cp ../LICENSING.md "$dist/LICENSING.txt"
           # RecompLauncher's manifest of the game, beside the programs it names (as on Windows)
           cp ../recomplauncher.json "$dist/"
           # the fallback fonts, one copy for the game and the launcher (each file checked against the manifest the
@@ -982,6 +1005,11 @@ jobs:
           If a start fails, its output is shown under Extras, Output and kept in
           ~/.local/share/project-avalanche/game.log.
 
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA
+
           No game data is included in this download.
           EOF
           # without a top-level folder, as the Windows updater's archive: the launcher 0.2.0's updater takes a file
@@ -1000,6 +1028,9 @@ jobs:
           mkdir -p "$dist"
           cp ../dist/programs/avalanche-server "$dist/"
           cp assets/server/THIRD_PARTY_NOTICES.txt "$dist/"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          cp ../LICENSE "$dist/LICENSE.txt"
+          cp ../LICENSING.md "$dist/LICENSING.txt"
           cp assets/server/deploy/server.toml.example assets/server/deploy/avalanche-server.service "$dist/"
           cat > "$dist/README.txt" <<EOF
           Project Avalanche dedicated server, test build $GITHUB_SHA
@@ -1022,6 +1053,11 @@ jobs:
           <resource>, refresh, blocklists, scripts; ban, unban, bans, mute, unmute, mutes, acl, aclrequest.
           help lists each with its arguments.
           SIGINT / SIGTERM stop it gracefully; a second signal ends it at once.
+
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA
 
           No game data is included: setup reads your own disc image.
           EOF

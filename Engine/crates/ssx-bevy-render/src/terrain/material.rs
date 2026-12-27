@@ -88,7 +88,7 @@ fn ripple_override() -> Option<TerrainRippleUniform> {
 }
 
 fn terrain_ripple(
-    ripple: Option<Res<ssx_bevy_core::TerrainRipple>>,
+    ripple: Option<Res<ssx_bevy_core::ride_shared::TerrainRipple>>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut last: Local<TerrainRippleUniform>,
 ) {

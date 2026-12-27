@@ -1,34 +1,8 @@
-#![allow(dead_code, unused_imports)]
 use bevy::ecs::schedule::Schedule;
 use ssx_content::shader::look::{Look, Part};
 
 use super::*;
-use crate::rider::material::{CharacterExtension, CharacterLightUniform, CharacterParams};
-
-pub fn material(shading: CharacterShading, slot: u32) -> CharacterMaterial {
-    CharacterMaterial {
-        base: StandardMaterial { alpha_mode: AlphaMode::Mask(0.25), ..default() },
-        extension: CharacterExtension {
-            light: default(),
-            rider: CharacterLightUniform::default(),
-            params: CharacterParams::new(shading, 0.5, 12.0, Vec3::ZERO),
-            normal: Handle::default(),
-            specular: Handle::default(),
-            ambient: Handle::default(),
-            level_light: Handle::default(),
-            shadow_alpha: Vec4::new(0.25, 1.0, 0.0, 0.0),
-            local_lights: Handle::default(),
-            local_light_textures: Handle::default(),
-            frame: Handle::default(),
-            shadow_pass: default(),
-            look: CharacterLook::none(slot),
-            part_mask: NO_PART_MASK,
-            hook: None,
-            hook_wanted: None,
-            hook_epoch: 0,
-        },
-    }
-}
+use ssx_bevy_render::materials::character::testkit::material;
 
 fn refused_hook() -> (String, Arc<str>) {
     ("shaders/broken.wgsl".to_string(), Arc::from("fn nothing() {}\n"))
