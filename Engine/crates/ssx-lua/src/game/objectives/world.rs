@@ -50,6 +50,7 @@ pub enum Effect {
     AwardBadge { badge: Name, category: i32 },
     AwardTrackBonus { bonus: Name, flag: bool },
     AwardAchievement(Name),
+    AwardAchievementRaw(i32),
     SetStatsWriteable(bool),
     BadgeProgress { badge: Name, progress: f32 },
     TutorialPopup(String),
@@ -62,7 +63,7 @@ pub enum Effect {
     DisableSplitsCallout(bool),
     NisPrompt,
     NisTitle,
-    ObjectiveMessage { title: String, body: String, seconds: f32, parameter: i32 },
+    ObjectiveMessage { title: String, body: String, seconds: f32, parameter: Option<i32> },
     ObjectiveMessageHide,
     LoadPostFxOverlayTextures(Vec<String>),
 }
@@ -108,6 +109,9 @@ pub trait World {
         None
     }
     fn free_ride(&mut self) -> Option<bool> {
+        None
+    }
+    fn head_to_head_event(&mut self) -> Option<bool> {
         None
     }
     fn drop_message(&mut self) -> Option<DropMessage> {

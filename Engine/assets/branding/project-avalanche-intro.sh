@@ -1,40 +1,29 @@
 #!/bin/sh
-# project-avalanche-intro.sh MASTER [OUT]: the game's intro movie (project-avalanche-intro.webm, beside this script)
-# from its master, Project_Avalanche_V28.mp4 (3840 × 2160, 60 fps, 7.000 s = 420 pictures, H.264 High 8-bit BT.709
-# limited range, left chroma siting; AAC LC 48 kHz stereo; sha256 bfdd82d1c88f6ed3…), as the game's movie reader takes a package's movie
-# (Docs/architecture/content.md §20: WebM, AV1 Main 8-bit 4:2:0 at most 1920 × 1080 and 60 pictures a second, Vorbis).
-# Made with FFmpeg n9.0.2 (zimg, SVT-AV1 4.2.0, libvorbis) on 2026-12-20 (the 5.000 s V9 on 2026-12-19); the master
-# is not in Git.
+# project-avalanche-intro.sh SOURCE [OUT]: the game's intro sound (intro/avalanche-v28.flac and
+# intro/avalanche-load.flac, beside this script) from the intro's source, the folder its author's `Avalanche/` is in:
+# Avalanche_V28.wav (the intro as composed: 336 000 frames, 7.000 s; sha256 4c6f7af74cc09da3…) and Avalanche_Load.wav
+# (the same intro whose sounds ring on, for a longer boot: 1 584 000 frames, 33.000 s; sha256 3dd0f7dcba44b107…), both
+# 48 kHz stereo 16-bit PCM, mixed by its `Avalanche_V28/audio.py` and `hold.py` from the recordings `fetch.py` names.
+# The picture is no longer a file: the game draws it live from the same source's `video.cpp`
+# (Engine/crates/ssx-bevy-ui/src/intro); the earlier movie (project-avalanche-intro.webm) is gone.
+# Made with flac 1.5.0 on 2026-12-27; the WAVs are not in Git.
 #
 # Why each step:
-# 1. 3840 × 2160 → 1920 × 1080 with Lanczos in 16 bits, then to 8 bits with error diffusion: the intro is mostly dark
-#    gradients (mean luma 6–35 of 255), where a plain 8-bit scale bands; the dither keeps them smooth. Stored lossless
-#    (FFV1) for the encoder.
-# 2. AV1 with SVT-AV1, preset 3, CRF 14, one key picture (the game plays the intro once from its start, never seeks),
-#    no temporal filtering and no film grain (the game's decoder takes no film grain), variance boost (keeps the dark
-#    gradients' dither; at CRF 20 the faint contour lines of the moving shots went soft). The sequence header states
-#    BT.709 primaries, transfer and matrix, limited range and the master's left chroma siting, so the game converts it
-#    as FFmpeg does. 8 bits: the game's decoder decodes 8-bit AV1 only.
-# 3. The stream re-muxed from its raw OBUs: SVT-AV1 writes WebM's CodecPrivate from a sequence header made before the
-#    encode, which differs from the stream's own in two bytes; the game's reader refuses a movie whose sequence
-#    headers differ ("a sequence header other than the track's"). FFmpeg's OBU reader takes the stream's own.
-# 4. The master's sound as Vorbis, quality 6, 48 kHz stereo (the mixer's rate: no resampling at the voice).
-# Check: `cargo run --release -p ssx-content --example movie_walk -- project-avalanche-intro.webm` (the game's reader)
-# and `cargo run --release -p ssx-movie --example movie_decode -- project-avalanche-intro.webm --child` (its decoder).
+# 1. FLAC, lossless: the game plays the mixes sample for sample (its test decodes both and compares their samples with
+#    the WAVs' data hashes, below); -8 for the smallest files (384 466 and 1 828 710 bytes for 1 344 044 and
+#    6 336 044 of WAV), no padding and no seek table (the game decodes each whole, once, at its start). The same input
+#    gives the same bytes on a second run.
+# Check: `cargo test -p ssx-audio --lib -- sfx::intro` (the frame counts, the sample hashes, the author's player).
+#
+# The recordings, and their terms (Engine/assets/licenses/intro-sound.txt, which the notices carry): Mixkit sound
+# effects 2282, 2672, 2674, 2900, 2902 under the Mixkit Sound Effects Free License (https://mixkit.co/license/);
+# Freesound 252692, 505999, 459981, 35480, 441666, 326868, 754420, 683421, 702903 under CC0 1.0
+# (https://creativecommons.org/publicdomain/zero/1.0/). The data chunks' sha256: Avalanche_V28.wav
+# 57e0bb44e219734f33a79e84bb9799463434a9953ea107d770578dfae1d0a59d, Avalanche_Load.wav
+# 861ea40eb928a922b775ae23fae7f712f5b5334b905a95d6787500052310e410.
 set -eu
-master=$1
-out=${2:-project-avalanche-intro.webm}
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-ffmpeg -hide_banner -loglevel error -y -i "$master" -map 0:v:0 \
-  -vf "zscale=w=1920:h=1080:filter=lanczos:rangein=tv:range=tv:matrixin=709:matrix=709:chromal=left:chromalin=left,format=yuv420p16le,zscale=dither=error_diffusion,format=yuv420p" \
-  -c:v ffv1 -level 3 "$tmp/scaled.mkv"
-ffmpeg -hide_banner -loglevel error -y -i "$tmp/scaled.mkv" -c:v libsvtav1 -preset 3 -crf 14 -g 420 \
-  -svtav1-params "tune=0:enable-tf=0:film-grain=0:enable-variance-boost=1:color-primaries=bt709:transfer-characteristics=bt709:matrix-coefficients=bt709:color-range=studio:chroma-sample-position=vertical" \
-  -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -chroma_sample_location left \
-  -an "$tmp/video.webm"
-ffmpeg -hide_banner -loglevel error -y -i "$tmp/video.webm" -c copy -f obu "$tmp/video.obu"
-ffmpeg -hide_banner -loglevel error -y -framerate 60 -f obu -i "$tmp/video.obu" -i "$master" -map 0:v:0 -map 1:a:0 \
-  -c:v copy -c:a libvorbis -q:a 6 -ar 48000 -ac 2 -map_metadata -1 -map_chapters -1 \
-  -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
-  -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -chroma_sample_location left "$out"
+src=$1/Avalanche
+out=${2:-$(dirname "$0")/intro}
+mkdir -p "$out"
+flac -s -f -8 --no-padding --no-seektable -o "$out/avalanche-v28.flac" "$src/Avalanche_V28.wav"
+flac -s -f -8 --no-padding --no-seektable -o "$out/avalanche-load.flac" "$src/Avalanche_Load.wav"

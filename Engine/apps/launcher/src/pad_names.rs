@@ -1,4 +1,4 @@
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pad {

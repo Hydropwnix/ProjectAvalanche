@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use ssx_assets::song_info::FIRST_PACKAGE_SONG;
 use ssx_content::ContentId;
 use ssx_content::audio::music::{LoopRegion, Song as SongDef};
 
 use super::{MusicBox, RaceEvent, Song, select_levelled};
-use crate::content::audio::{MusicFile, MusicPlan};
-
-pub use ssx_assets::song_info::FIRST_PACKAGE_SONG;
+use crate::content::{MusicFile, MusicPlan};
 
 #[derive(Clone, Debug)]
 pub struct SongAudio {
@@ -129,7 +128,7 @@ impl MusicBox {
     }
 
     pub fn menu_list(&self) -> Vec<(u32, Option<ContentId>)> {
-        let disc = crate::sfx::store::in_game_music(&self.songs).into_iter().map(|(id, _)| (id, None));
+        let disc = ssx_assets::sfx::store::in_game_music(&self.songs).into_iter().map(|(id, _)| (id, None));
         disc.chain(self.package.added.iter().map(|id| (*id, self.package.keys.get(id).cloned()))).collect()
     }
 

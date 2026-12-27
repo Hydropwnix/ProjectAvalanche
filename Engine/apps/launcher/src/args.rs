@@ -156,7 +156,8 @@ pub const OPTIONS: &[Opt] = &[
         name: "--state",
         value: Some("NAME"),
         about: "the Play page in a state of the mockup with its sample words: setup, extracting, repair, ready,\n\
-                update, downloading, installing, updated, waitgame, waitserver, running, failed, updfailed",
+                update, downloading, installing, updated, waitgame, waitserver, running, failed, updfailed,\n\
+                titleupdate, tudownloading, tuinstalling, tufailed",
     },
     Opt {
         name: "--open",

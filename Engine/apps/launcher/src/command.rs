@@ -1,8 +1,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use ssx_assets::port_options::{
-    AnisotropicFiltering, AntiAliasing, BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies,
+use ssx_config::port_options::{
+    AnisotropicFiltering, AntiAliasing, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies,
     ResolutionScale, ShadowQuality, UiAntiAliasing, ViewDistance,
 };
 
@@ -170,9 +170,6 @@ pub fn game(s: &Settings, big_root: &Path, profile: Option<&ProfileId>) -> Invoc
     }
     if s.range_movies != RangeMovies::EveryTime {
         push(&[RangeMovies::FLAG, s.range_movies.arg()]);
-    }
-    if s.boot_movie != BootMovie::EveryStart {
-        push(&[BootMovie::FLAG, s.boot_movie.arg()]);
     }
     if s.menu_focus != MenuFocus::FirstItem {
         push(&[MenuFocus::FLAG, s.menu_focus.arg()]);
@@ -422,15 +419,15 @@ mod tests {
     }
 
     #[test]
-    fn the_boot_movie_choice_is_passed_when_not_the_games() {
+    fn no_boot_movie_choice_is_passed() {
         let big = Path::new("data/big");
-        let args = |s: &Settings| -> Vec<String> {
-            game(s, big, None).args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
-        };
-        let skip = Settings { boot_movie: BootMovie::Skip, ..Settings::default() };
-        assert!(args(&skip).windows(2).any(|w| w[0] == "--boot-movie" && w[1] == "skip"));
-        assert!(!args(&Settings::default()).iter().any(|a| a == "--boot-movie"));
-        assert!(!viewer(&skip, big).args.iter().any(|a| a == "--boot-movie"));
+        for old in [r#""Skip""#, r#""EveryStart""#, "true", "null"] {
+            let m: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_str(&format!(r#"{{"boot_movie": {old}}}"#)).unwrap();
+            let s = Settings::from_object(&m);
+            assert!(!game(&s, big, None).args.iter().any(|a| a == "--boot-movie"), "{old}");
+            assert!(!viewer(&s, big).args.iter().any(|a| a == "--boot-movie"), "{old}");
+        }
     }
 
     #[test]

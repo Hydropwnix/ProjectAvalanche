@@ -40,7 +40,7 @@ pub struct DlcMusic {
 }
 
 pub fn music_sets(big_root: &Path) -> Vec<DlcMusic> {
-    if crate::data_roots::overlays().is_empty() {
+    if ssx_assets::data_roots::overlays().is_empty() {
         return Vec::new();
     }
     match ssx_rules::vault_db::with_all_db(big_root, |db| collect(big_root, db)) {
@@ -148,7 +148,7 @@ fn raw_u32(d: &ssx_formats::attrib::FieldData) -> Option<u32> {
 
 fn manifest(text: &str) -> Result<Vec<(String, String)>> {
     let mut out = Vec::new();
-    for tag in crate::effects::postfx::xml::tags(text)? {
+    for tag in ssx_assets::postfx::xml::tags(text)? {
         if tag.name != "Asset" || tag.closing {
             continue;
         }
@@ -162,7 +162,7 @@ fn manifest(text: &str) -> Result<Vec<(String, String)>> {
 
 fn sample_banks(text: &str, big_root: &Path) -> Result<Vec<BankFiles>> {
     let mut out = Vec::new();
-    for tag in crate::effects::postfx::xml::tags(text)? {
+    for tag in ssx_assets::postfx::xml::tags(text)? {
         if tag.name != "SampleBank" || tag.closing {
             continue;
         }

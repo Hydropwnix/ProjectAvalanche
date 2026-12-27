@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Result;
+use ssx_assets::career::Profile;
+use ssx_assets::career::profile::DropState;
 
 use super::vars::Vars;
-use crate::career::Profile;
-use crate::career::profile::DropState;
 
 pub const NO_GEAR: u32 = 0x0E38_17CA;
 pub const GEAR_TYPES: usize = 15;
@@ -51,8 +51,8 @@ impl Default for CampaignWords {
 }
 
 pub fn campaign_words(profile: &Profile, drop: u32, record_dd: bool) -> CampaignWords {
-    use crate::career::world_tour::{CHAPTERS, chapter_drops};
-    use crate::vault_db::fnv1;
+    use ssx_assets::career::world_tour::{CHAPTERS, chapter_drops};
+    use ssx_assets::vault_db::fnv1;
     let lists: Vec<Vec<u32>> = (1..=CHAPTERS).map(|c| chapter_drops(c).iter().map(|n| fnv1(n)).collect()).collect();
     let mut found = None;
     for (c, list) in lists.iter().enumerate() {
@@ -170,10 +170,10 @@ impl LaunchBlock {
 }
 
 pub fn gear_audio_infos(big_root: &Path) -> Result<HashMap<u32, u32>> {
-    use crate::vault_db::{fnv1, single};
+    use ssx_assets::vault_db::{fnv1, single};
     use ssx_formats::attrib::Value;
     let class = fnv1("equipment_description");
-    crate::vault_db::with_all_db(big_root, |db| {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
         let mut out = HashMap::new();
         for (key, _) in db.collections_of_all(class) {
             let info = db.fields(class, key)?.into_iter().find_map(|f| match single(&f.data) {
@@ -189,7 +189,7 @@ pub fn gear_audio_infos(big_root: &Path) -> Result<HashMap<u32, u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault_db::fnv1;
+    use ssx_assets::vault_db::fnv1;
 
     fn profile(states: &[(&str, DropState)]) -> Profile {
         let mut p = Profile::default();

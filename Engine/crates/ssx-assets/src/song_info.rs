@@ -1,8 +1,16 @@
+//! The licensed songs' table `music_musicboxsonginfo.bin` (`MBSI`, AudioFramework `MusicBoxModule`,
+//! `Docs/research/audio.md` §6.5): its records and their reader. Below the audio crate since pull request #184 moved the
+//! music box into `ssx-audio`: the saves' in-game music list (`sfx::store`), the catalogue and the disc's music index
+//! read it too.
+
 use anyhow::{Context, Result, bail};
 use ssx_formats::reader::Reader;
 
+/// The first id a package's song gets (the disc's sample ids are 0x91…0xBC).
 pub const FIRST_PACKAGE_SONG: u32 = 0xF000_0000;
 
+/// One `MBSI` record (0x24 bytes, `audio.md` §6.5): sample id, six u32, the key / value strings; kept as is in the song
+/// map `[0x8391AFF0]` (0x83112758, 0x83111DE0).
 #[derive(Clone, Debug)]
 pub struct Song {
     pub id: u32,
@@ -21,14 +29,17 @@ impl Song {
         format!("{} - {}", self.get("Artist").unwrap_or("?"), self.get("Title").unwrap_or("?"))
     }
 
+    /// The record's +0xC: the song's level (1 on the disc; written 0 / 1 from `InGameMusic`, read by 0x83111830).
     pub fn level(&self) -> u32 {
         self.unk[2]
     }
 
+    /// The record's +0x14: the song's weight in the pick (0x83114088); weight 0 is no candidate (0x83112758).
     pub fn weight(&self) -> u32 {
         self.unk[4]
     }
 
+    /// The record's +0x10: the weight a level without a race type gives back (0x83111AF8).
     pub fn default_weight(&self) -> u32 {
         self.unk[3]
     }
@@ -40,6 +51,9 @@ fn cstr(d: &[u8], o: usize) -> Result<String> {
     Ok(String::from_utf8_lossy(&s[..end]).into_owned())
 }
 
+/// `MBSI` (version 2.2): header, then `count` records of 0x24 bytes from `first`; each record's string pairs at its
+/// table offset (`audio.md` §6.5). The header's fifth word is the record **count** (36 on the disc, 3 in Mount Eddie's
+/// set), the sixth the first record's offset; the record size is fixed.
 pub fn parse_song_info(d: &[u8]) -> Result<Vec<Song>> {
     let mut r = Reader::be(d);
     r.expect(b"MBSI")?;

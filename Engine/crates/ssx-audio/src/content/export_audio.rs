@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use ssx_content::audio::sounds::SoundClass;
 use ssx_content::{ContentId, Kind};
 
-use super::audio::{DiscMusic, DiscSounds, DiscTrack};
+use ssx_assets::content::audio::{DiscMusic, DiscSounds, DiscTrack};
 
 pub fn wav_f32(samples: &[f32], rate: u32, channels: u16) -> Vec<u8> {
     let data = (samples.len() * 4) as u32;

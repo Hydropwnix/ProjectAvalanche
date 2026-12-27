@@ -1,7 +1,7 @@
 use super::*;
-use crate::display::tests::{empty_lib, movie};
 use crate::geom::Mat2d;
 use crate::library::Character;
+use crate::testkit::{empty_lib, movie};
 use ssx_formats::gfx::shape::Shape;
 use ssx_formats::gfx::text::FontLayout;
 use ssx_formats::gfx::types::Rect;
@@ -69,7 +69,7 @@ fn glyph_ink_right_edge() {
 }
 
 pub(crate) fn test_font() -> Font {
-    let shape = crate::display::tests::rect_shape(0, 512, 700).shape;
+    let shape = crate::testkit::rect_shape(0, 512, 700).shape;
     Font {
         version: 2,
         id: 50,

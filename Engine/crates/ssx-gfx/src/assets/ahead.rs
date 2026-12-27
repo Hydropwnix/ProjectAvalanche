@@ -1,3 +1,7 @@
+//! Images the library decodes ahead of their first load, on a thread of its own ([`super::library::Library`]'s
+//! `decode_ahead`; `Docs/architecture/performance.md` §39), and movies it parses ahead with their imports and images
+//! (`parse_ahead`, §42).
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,8 +12,13 @@ use super::library::movie_key;
 use crate::fs::{FE_ROOT, FileSource};
 use crate::image::{self, ImageData};
 
+/// Files one request decodes ahead at most (the notifications' icons are 178).
 pub const MAX_FILES: usize = 1024;
 
+/// What decides which file a path reads and how it decodes, besides the source's own layers: the mounted packages'
+/// and the title update's folders (`ssx_rules::data_roots`) and the content registry's count of changes, both as the
+/// source's content registry gives them ([`crate::fs::UiContent`]). An image decoded under other inputs is not handed
+/// out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Inputs {
     overlays: Vec<PathBuf>,
@@ -21,20 +30,27 @@ impl Inputs {
     fn now(fs: &dyn FileSource) -> Self {
         match fs.content() {
             Some(c) => Inputs { overlays: c.overlays(), title_update: c.title_update(), content: Some(c.generation()) },
+            // a source without the content registry reads no data folder: no folder decides its files
             None => Inputs { overlays: Vec::new(), title_update: None, content: None },
         }
     }
 }
 
+/// The images one thread decodes, by archive-relative file (`data/common/fe/…`, as `Library::load_movie` names it).
 pub struct Ahead {
     inputs: Inputs,
     images: Arc<Mutex<HashMap<String, ImageData>>>,
 }
 
+/// Whether `data` starts with a movie's signature (CFX, GFX, FWS, CWS): a file that does is parsed as a movie,
+/// anything else is loaded as an image.
 pub fn is_movie(data: &[u8]) -> bool {
     matches!(data.get(..3), Some(b"CFX" | b"GFX" | b"FWS" | b"CWS"))
 }
 
+/// `file` decoded as `Library::load_movie` would load it, when that is an image: a content image, or a file
+/// without a movie's signature. `None` for a movie, a missing file and an image that does not decode (the load
+/// reports those itself).
 fn decode(fs: &dyn FileSource, file: &str) -> Option<ImageData> {
     if !fs.is_content_image(file) && fs.read(file).is_none_or(|d| is_movie(&d)) {
         return None;
@@ -43,6 +59,8 @@ fn decode(fs: &dyn FileSource, file: &str) -> Option<ImageData> {
 }
 
 impl Ahead {
+    /// Decodes `files` (at most [`MAX_FILES`]) on a thread named `ui images ahead`, in order; `Err` when the OS
+    /// gives no thread.
     pub fn start(fs: Arc<dyn FileSource>, mut files: Vec<String>) -> std::io::Result<Self> {
         files.truncate(MAX_FILES);
         let inputs = Inputs::now(fs.as_ref());
@@ -58,17 +76,23 @@ impl Ahead {
         Ok(Ahead { inputs, images })
     }
 
+    /// Whether the images were decoded under the inputs `fs` has now.
     pub fn is_current(&self, fs: &dyn FileSource) -> bool {
         self.inputs == Inputs::now(fs)
     }
 
+    /// `file`'s image when the thread has decoded it, handed out once.
     pub fn take(&self, file: &str) -> Option<ImageData> {
         self.images.lock().unwrap_or_else(PoisonError::into_inner).remove(file)
     }
 }
 
+/// Movies one request parses ahead at most, with the movies they import (the HUD's view and its seven containers reach
+/// 38 on the disc).
 pub const MAX_MOVIES: usize = 64;
 
+/// The movies (with the movies they import) and their external images one thread parses and decodes, by
+/// archive-relative file, as `Library::load_movie` and its imports read them.
 pub struct MoviesAhead {
     inputs: Inputs,
     found: Arc<Mutex<Found>>,
@@ -81,6 +105,10 @@ struct Found {
 }
 
 impl MoviesAhead {
+    /// Parses the movies of `keys` (below `data/common/fe/`, as `movie_key` names them) and every movie they import,
+    /// at most [`MAX_MOVIES`], with their external images, on a thread named `ui movies ahead`; a file the load would
+    /// take as an image is decoded as one. The movies of `held` (the library's, which a load takes from there) are
+    /// neither parsed nor walked for their imports. `Err` when the OS gives no thread.
     pub fn start(fs: Arc<dyn FileSource>, keys: Vec<String>, held: HashSet<String>) -> std::io::Result<Self> {
         let inputs = Inputs::now(fs.as_ref());
         let found = Arc::new(Mutex::new(Found::default()));
@@ -91,19 +119,26 @@ impl MoviesAhead {
         Ok(MoviesAhead { inputs, found })
     }
 
+    /// Whether the movies were parsed under the inputs `fs` has now.
     pub fn is_current(&self, fs: &dyn FileSource) -> bool {
         self.inputs == Inputs::now(fs)
     }
 
+    /// `file`'s movie when the thread has parsed it, handed out once.
     pub fn take_movie(&self, file: &str) -> Option<Movie> {
         self.found.lock().unwrap_or_else(PoisonError::into_inner).movies.remove(file)
     }
 
+    /// The image file `path` when the thread has decoded it, handed out once.
     pub fn take_image(&self, path: &str) -> Option<ImageData> {
         self.found.lock().unwrap_or_else(PoisonError::into_inner).images.remove(path)
     }
 }
 
+/// The movies of `keys` in their order, each with its imports in the order a load reaches them (a movie, then its
+/// imports by character id) before the next key's, each parsed once and none of `held`; an image a movie names
+/// (`ExternalImage`, the file `image::resolve_external` finds) or a key that is an image decoded. A file that is
+/// missing or does not parse is left to the load, which reports it.
 fn walk(fs: &dyn FileSource, keys: Vec<String>, held: HashSet<String>, out: &Mutex<Found>) {
     let mut walk = Walk { seen: held, walked: 0 };
     for key in keys {
@@ -111,11 +146,14 @@ fn walk(fs: &dyn FileSource, keys: Vec<String>, held: HashSet<String>, out: &Mut
     }
 }
 
+/// What a [`walk`] has reached: the keys it does not walk (the library's movies and the ones it walked) and how many
+/// it walked (at most [`MAX_MOVIES`]).
 struct Walk {
     seen: HashSet<String>,
     walked: usize,
 }
 
+/// [`walk`] of one key and the movies it imports, past the ones `walk` has seen.
 fn walk_from(fs: &dyn FileSource, key: String, walk: &mut Walk, out: &Mutex<Found>) {
     let mut queue = std::collections::VecDeque::from([key]);
     while let Some(key) = queue.pop_front() {
@@ -157,6 +195,7 @@ mod tests {
     use super::*;
     use anyhow::{Result, bail};
 
+    /// A movie at `a.gfx`, image files at `b.dds` (decodes) and `c.dds` (does not).
     struct Files;
 
     impl FileSource for Files {
@@ -181,6 +220,7 @@ mod tests {
         }
     }
 
+    /// Only what the load would take as an image is decoded; each image is handed out once.
     #[test]
     fn decodes_the_images_a_load_would_make_and_hands_each_out_once() {
         let files = ["a.gfx", "b.dds", "c.dds", "d.dds"].map(String::from).to_vec();
@@ -202,7 +242,9 @@ mod tests {
         assert!(is_movie(b"CWS") && is_movie(b"FWS\x0a") && !is_movie(b"DDS ") && !is_movie(b"GF"));
     }
 
+    /// An uncompressed SWF 8 movie with an empty stage, one frame and `tags` (each `(code, body)`, short headers).
     fn swf(tags: &[(u16, Vec<u8>)]) -> Vec<u8> {
+        // RECT with 0-bit fields, 12 fps (8.8), frame count 1
         let mut body = vec![0u8, 0, 12, 1, 0];
         for (code, data) in tags {
             body.extend_from_slice(&((code << 6) | data.len() as u16).to_le_bytes());
@@ -215,6 +257,7 @@ mod tests {
         out
     }
 
+    /// `ImportAssets` (57) of one asset named `name` (id 1) from `url`.
     fn import(url: &str, name: &str) -> (u16, Vec<u8>) {
         let mut b = url.as_bytes().to_vec();
         b.push(0);
@@ -225,6 +268,8 @@ mod tests {
         (57, b)
     }
 
+    /// A view importing `parts.swf` (a movie) and `icon.dds` (an image the load takes as an image movie), which
+    /// imports the view again; `broken.gfx` does not parse.
     struct Movies;
 
     impl FileSource for Movies {
@@ -251,6 +296,8 @@ mod tests {
         }
     }
 
+    /// The view and the movie it imports are parsed once each (the import back is not walked again), the imported
+    /// image is decoded, a movie that does not parse is left to the load; each is handed out once.
     #[test]
     fn parses_a_view_with_its_imports_and_images_and_hands_each_out_once() {
         let keys = ["views/a.gfx", "broken.gfx"].map(String::from).to_vec();
@@ -287,6 +334,7 @@ mod tests {
         assert!(ahead.is_current(&Movies));
     }
 
+    /// [`Movies`] with the files read, in order.
     struct Logged(Mutex<Vec<String>>);
 
     impl FileSource for Logged {
@@ -305,6 +353,8 @@ mod tests {
         }
     }
 
+    /// Each key is walked with what it imports before the next key; a key named twice, or reached as an import before,
+    /// is parsed once; a missing file is left to the load.
     #[test]
     fn walks_each_key_with_its_imports_before_the_next() {
         let files = Logged(Mutex::new(Vec::new()));
@@ -313,6 +363,7 @@ mod tests {
         walk(&files, keys, HashSet::new(), &out);
         let read: Vec<String> = files.0.into_inner().unwrap().into_iter().filter(|p| p.ends_with(".gfx")).collect();
         let movies = ["views/a.gfx", "parts.gfx", "missing.gfx", "broken.gfx"].map(|k| format!("{FE_ROOT}{k}"));
+        // `decode` reads a file first to tell a movie from an image, then the walk reads it to parse it
         let expected: Vec<String> = movies.into_iter().flat_map(|m| [m.clone(), m]).collect();
         assert_eq!(read, expected);
         let found = out.into_inner().unwrap();
@@ -322,6 +373,9 @@ mod tests {
         assert_eq!(found.images.len(), 1);
     }
 
+    /// A movie the library holds is neither read nor walked for its imports, and does not count against
+    /// [`MAX_MOVIES`]: with `parts.gfx` and as many other movies held as the limit, the view and its image are still
+    /// read, `parts.gfx` not.
     #[test]
     fn skips_the_movies_the_library_holds() {
         let files = Logged(Mutex::new(Vec::new()));

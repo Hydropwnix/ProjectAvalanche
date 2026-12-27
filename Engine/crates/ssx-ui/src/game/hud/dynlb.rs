@@ -1,7 +1,7 @@
 use super::{Component, HudEnv};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
-use crate::game::clip::{Clip, DI_VISIBLE, DI_X, DisplayInfo};
+use crate::game::clip::{Clip, DI_VISIBLE, DI_X, DI_Y, DisplayInfo};
 use crate::game::values::{LeaderboardRow, id};
 
 #[derive(Default)]
@@ -109,9 +109,17 @@ impl Component for DynamicLeaderboard {
         BINDINGS
     }
 
-    fn bind(&mut self, cx: &mut Ctx, _env: &mut HudEnv, name: &str, clip: Clip) {
+    fn bind(&mut self, cx: &mut Ctx, env: &mut HudEnv, name: &str, clip: Clip) {
         match name {
-            "db_hud_dynamic_leaderboard" => self.container = Some(clip),
+            "db_hud_dynamic_leaderboard" => {
+                let mut clip = clip;
+                if env.head_to_head {
+                    let mut i = clip.info(cx);
+                    i.y += 100.0;
+                    clip.set_info(cx, &i, DI_Y);
+                }
+                self.container = Some(clip);
+            }
             "db_hud_dynamic_leaderboard_large_number" => {
                 let n = Clip::bind(cx, &format!("{}.mcLargeNumber", clip.path));
                 let t = Clip::bind(cx, &format!("{}.mcLargeNumber.mcPlaceNumber.txt", clip.path));
@@ -143,7 +151,7 @@ impl Component for DynamicLeaderboard {
         if !self.bound || self.example {
             return;
         }
-        if std::mem::take(&mut self.owed) {
+        if self.owed {
             env.nav_events.push("dynamicleaderboard_disable".into());
         }
         self.enabled = env.values.bool(id::DYNAMIC_LEADERBOARD_ENABLED);
@@ -341,7 +349,6 @@ impl DynamicLeaderboard {
         }
         if !self.animating && self.hidden {
             env.nav_events.push("dynamicleaderboard_disable".into());
-            self.hidden = false;
         }
     }
 }
@@ -365,7 +372,23 @@ mod tests {
             d.bind(cx, env, "db_hud_dynamic_leaderboard", c);
             d.update(cx, env, dt);
             d.update(cx, env, dt);
-            assert_eq!(*env.nav_events, ["dynamicleaderboard_disable"]);
+            assert_eq!(*env.nav_events, ["dynamicleaderboard_disable", "dynamicleaderboard_disable"]);
         });
+    }
+
+    #[test]
+    fn a_head_to_head_event_moves_the_board_down() {
+        for (head_to_head, dy) in [(false, 0.0), (true, 100.0)] {
+            with_hud(&["board"], |cx, env| {
+                env.head_to_head = head_to_head;
+                let mut c = Clip::resolve(cx, "_level0.board").expect("the placed instance");
+                let at = DisplayInfo { x: 30.0, y: 40.0, ..c.info(cx) };
+                c.set_info(cx, &at, DI_X | DI_Y);
+                let mut d = DynamicLeaderboard::default();
+                d.bind(cx, env, "db_hud_dynamic_leaderboard", c.clone());
+                let i = c.info(cx);
+                assert_eq!((i.x, i.y), (30.0, 40.0 + dy), "head-to-head {head_to_head}");
+            });
+        }
     }
 }

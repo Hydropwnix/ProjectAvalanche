@@ -1,0 +1,122 @@
+[package]
+name = "ssx-bevy-shell"
+description = "The game on Bevy, its shell: the front end, the levels, the game's HUD flow, screenshots, the content reload and the viewer's controls."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+shader-check = ["wgpu/noop", "wgpu/wgsl"]
+net = [
+    "dep:ssx-net",
+    "dep:ssx-net-proto",
+    "dep:ssx-net-join",
+    "dep:ssx-gameplay",
+    "ssx-ui/net",
+    "ssx-script?/wire",
+    "dep:ssx-ridernet-game",
+    "ssx-bevy-render/net",
+    "ssx-bevy-world/net",
+]
+scripts = [
+    "dep:ssx-script",
+    "dep:toml",
+    "dep:ssx-net-proto",
+    "ssx-script/wire",
+    "dep:ssx-gameplay",
+    "ssx-bevy-render/scripts",
+    "ssx-bevy-audio/scripts",
+    "ssx-bevy-world/scripts",
+]
+preview-server = ["dep:ssx-modtool", "ssx-bevy-world/preview-server"]
+
+[dependencies]
+ssx-bevy-core.workspace = true
+ssx-bevy-render.workspace = true
+ssx-bevy-ui.workspace = true
+ssx-bevy-audio.workspace = true
+ssx-bevy-world.workspace = true
+ssx-assets.workspace = true
+ssx-audio.workspace = true
+ssx-config = { workspace = true, features = ["content"] }
+ssx-modtool = { workspace = true, optional = true }
+ssx-content = { workspace = true, features = ["shader"] }
+ssx-core = { workspace = true, features = ["log"] }
+ssx-files = { workspace = true, features = ["formats"] }
+ssx-movie.workspace = true
+ssx-discord.workspace = true
+ssx-formats.workspace = true
+ssx-lua.workspace = true
+bevy = { workspace = true, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "reflect_auto_register",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_clipboard",
+    "bevy_gilrs",
+    "bevy_winit",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_anti_alias",
+    "bevy_gizmos",
+    "bevy_gizmos_render",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_text",
+    "default_font",
+    "sysinfo_plugin",
+    "x11",
+    "wayland",
+] }
+winit.workspace = true
+cpal.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+ssx-physics.workspace = true
+ssx-ui.workspace = true
+ssx-gfx.workspace = true
+ssx-ridernet-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wgpu = { version = "30.0.1", default-features = false }
+naga.workspace = true
+wgpu-naga-bridge = "30.0.1"
+wesl.workspace = true
+ssx-net = { workspace = true, optional = true }
+ssx-net-proto = { workspace = true, optional = true }
+ssx-net-join = { workspace = true, optional = true }
+ssx-gameplay = { workspace = true, optional = true }
+ssx-ridernet-game = { workspace = true, optional = true }
+ssx-script = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Devices_Display",
+    "Win32_Graphics_Gdi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+ssx-core = { workspace = true, features = ["dev-master"] }
+ssx-formats = { workspace = true, features = ["test-fixtures"] }
+ssx-ridernet-proto = { workspace = true, features = ["testkit"] }
+ssx-bevy-render = { workspace = true, features = ["testkit"] }
+wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
+
+[lints]
+workspace = true

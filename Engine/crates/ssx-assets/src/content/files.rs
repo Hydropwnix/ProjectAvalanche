@@ -7,7 +7,7 @@ use ssx_content::Kind;
 use super::vaults::{archives, files_with_ext, rel};
 use super::{Catalogue, DataDirs, path_segments, segment};
 
-pub fn members(big: &Path, root: &str, ext: &str) -> Result<BTreeMap<String, Vec<PathBuf>>> {
+pub(super) fn members(big: &Path, root: &str, ext: &str) -> Result<BTreeMap<String, Vec<PathBuf>>> {
     let mut out: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     for a in archives(big)? {
         let base = a.join(root);

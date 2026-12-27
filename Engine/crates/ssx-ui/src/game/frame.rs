@@ -65,6 +65,13 @@ impl GameUi {
 
     pub fn update(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player, dt: f64) {
         const STEP: f64 = 1.0 / FE_HZ;
+        self.ridernet.get().frame();
+        for note in self.ridernet.get().take_notes() {
+            if let Some(fe) = self.fe.as_mut() {
+                fe.note(note);
+            }
+        }
+        self.live_events.advance(dt as f32);
         if self.fe.as_ref().is_some_and(|f| fe::pads::poll_change(f, &self.values).is_some()) {
             self.fe_call(fe::pads::poll);
         }
@@ -79,6 +86,14 @@ impl GameUi {
         }
         if steps == 2 {
             self.fe_clock = self.fe_clock.min(STEP);
+        }
+        // PORT(choice): the render loop's steps due in this frame (the movie manager's countdown,
+        // `FrontEnd::render_frame`) run after the frame's FE updates, on the port's one thread; the console runs them
+        // on the render loop's own thread (`LoopRender` 0x838AB7C0, 60 Hz, 29.97 while a movie is queued), whose
+        // iteration waits for no simulation step (both loops' gates, 0x8236DFF8 and 0x82998490, answer 1), so both
+        // orders occur there.
+        if let Some(fe) = self.fe.as_mut() {
+            fe.render_frame(dt);
         }
         // TODO(guess): a frame with no FE update moves the globe's scene by its own dt, so the scene (and its logic)
         // runs once per drawn frame; the game updates the globe entity in the 30 Hz FE update (0x823F4428 in
@@ -137,24 +152,64 @@ impl GameUi {
         dt: f64,
         scene: Option<f64>,
     ) {
-        let reads = self.frame_state_step();
+        let step = self.frame_state_step();
         let menu_up = self.intro_menu_up();
+        let mut nav_events = Vec::new();
+        if !self.fe.as_ref().is_some_and(fe::FrontEnd::movie_queued) {
+            let icons = self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons);
+            self.icons.sync(vm, lib, player, icons);
+            if self.loc.set_button_icons(icons)
+                && let Some(fe) = self.fe.as_mut()
+            {
+                let worded = self.store.subscribers.iter().filter(|s| s.worded).map(|s| s.dp.clone());
+                fe.publish.extend(worded);
+            }
+            {
+                let mut cx = vm.ctx(lib, player);
+                self.take_calls(&mut cx);
+            }
+            self.take_stops(vm, lib, player);
+            let mut cx = vm.ctx(lib, player);
+            self.answer_resources(&mut cx);
+        }
+        self.live_level_messages();
+        let Some(reads) = step else {
+            if let Some(fe) = self.fe.as_mut() {
+                fe.switch_update(dt);
+            }
+            return;
+        };
+        if self.fe.as_ref().is_some_and(fe::FrontEnd::online_manager_first) {
+            self.online_manager_update(dt);
+        }
+        let head = self.fe_part(&mut nav_events, |fe, env| fe.update_head(env, dt));
+        self.op_processor_pass(dt);
+        let head = head.and_then(|h| self.fe_part(&mut nav_events, |fe, env| fe.update_head_ops(env, dt, h)));
+        if !self.fe.as_ref().is_some_and(fe::FrontEnd::level_loading) {
+            super::geocache::glue::frame(
+                &mut self.geocache,
+                self.fe.as_mut(),
+                self.ridernet.get(),
+                &mut self.values,
+                &mut self.loc,
+                dt as f32,
+                &self.live_events.cache,
+            );
+        }
+        let head = head.and_then(|h| self.fe_part(&mut nav_events, |fe, env| fe.update_head_rest(env, dt, h)));
+        if self.fe.as_ref().is_some_and(fe::FrontEnd::cache_ticks) {
+            self.cache_tick(dt);
+        }
+        if head.is_some() {
+            self.fe_part(&mut nav_events, |fe, env| fe.ride_frame_input(env));
+        }
         if self.fe.as_ref().is_some_and(fe::FrontEnd::movie_queued) {
             self.pointer_lost();
-            let mut nav_events = Vec::new();
-            if let Some(fe) = self.fe.as_mut() {
-                let mut fenv = fe::FeEnv {
-                    values: &mut self.values,
-                    loc: &mut self.loc,
-                    nav_events: &mut nav_events,
-                    nav_idle: self.nav.idle(),
-                };
-                fe.update(&mut fenv, dt);
-                fe::ava::intro::update(fe, &mut fenv, dt, menu_up);
-                if let Some(dt) = scene {
-                    fe::globe::scene_update(fe, &mut fenv, dt);
-                }
+            if let Some(head) = head {
+                self.fe_part(&mut nav_events, |fe, env| fe.update_providers(env, dt, head));
             }
+            self.online_manager_after_providers(dt);
+            self.fe_globe_and_audio(&mut nav_events, dt, scene, menu_up, false);
             self.game_actions(&mut nav_events);
             for e in nav_events {
                 self.nav.raise(&e);
@@ -162,23 +217,10 @@ impl GameUi {
             self.run_nav(vm, lib, player);
             return;
         }
-        let mut nav_events = Vec::new();
-        let icons = self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons);
-        self.icons.sync(vm, lib, player, icons);
-        if self.loc.set_button_icons(icons)
-            && let Some(fe) = self.fe.as_mut()
-        {
-            let worded = self.store.subscribers.iter().filter(|s| s.worded).map(|s| s.dp.clone());
-            fe.publish.extend(worded);
-        }
         {
             let mut cx = vm.ctx(lib, player);
-            self.take_calls(&mut cx);
-        }
-        self.take_stops(vm, lib, player);
-        {
-            let mut cx = vm.ctx(lib, player);
-            self.answer_resources(&mut cx);
+            let head_to_head = self.head_to_head_event();
+            let mut posts = hud::LiveEventPosts { live: &self.live_events, run_value: self.run_value };
             let mut env = HudEnv {
                 values: &mut self.values,
                 loc: &mut self.loc,
@@ -187,6 +229,8 @@ impl GameUi {
                 nav_events: &mut nav_events,
                 gear: self.gear,
                 icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
+                posts: &mut posts,
+                head_to_head,
             };
             let examples = self.fe.as_ref().is_some_and(|f| f.ava.hud.open);
             self.hud.examples(&mut cx, &mut env, self.fe.as_ref().map(|f| &f.hints.records), examples);
@@ -196,13 +240,14 @@ impl GameUi {
             } else {
                 use hud::Component;
                 let h = &mut self.hud;
-                let hosted: [(&str, &mut dyn Component); 6] = [
+                let hosted: [(&str, &mut dyn Component); 7] = [
                     ("finishmessage", &mut h.finish),
                     ("hudmeters", &mut h.meters),
                     ("boostnotification", &mut h.boost),
                     ("dynamicleaderboard", &mut h.dynlb),
                     ("nisprompt", &mut h.nis_prompt),
                     ("nistitle", &mut h.nis_title),
+                    ("eventtimer", &mut h.eventtimer),
                 ];
                 for (p, c) in hosted {
                     if active(p) {
@@ -212,21 +257,44 @@ impl GameUi {
             }
             self.hud.hint.update(&mut cx, &mut env, dt, self.fe.as_ref().map(|f| &f.hints.records));
             self.place_hud(&mut cx);
-            if let Some(fe) = self.fe.as_mut() {
-                let mut fenv = fe::FeEnv {
-                    values: &mut self.values,
-                    loc: &mut self.loc,
-                    nav_events: &mut nav_events,
-                    nav_idle: self.nav.idle(),
-                };
-                fe.update(&mut fenv, dt);
-                fe::ava::intro::update(fe, &mut fenv, dt, menu_up);
-                if self.store.active.iter().any(|p| p == "globe") {
-                    fe::globe::provider_update(fe, &mut fenv);
+            // PORT(choice): the HUD-only tools (the asset viewer's ride: no front end, no flow) drop them; they run no
+            // live event, the only asker (UI 0x188's writer 0x8242AFB0 is the live-event manager's); the console
+            // always has the front end
+            let screens = std::mem::take(&mut self.hud.screen_requests);
+            if let Some(head) = head {
+                self.fe_run(&mut nav_events, |fe, env| {
+                    for screen in screens {
+                        fe::hud_provider::screen(fe, env, screen as i32);
+                    }
+                    fe.update_providers(env, dt, head);
+                });
+                // PORT(choice): the `raceresults` provider's update leaves its leaderboard component's update (+0xB4,
+                // slot +0xC 0x82623068 with the frame time, 0x825CBDB0…0x825CBDC4) to here, right after the front end's
+                // providers and before the managers' calls they made, as the port's providers update without the
+                // movies' context; what the providers' part runs after that provider (the unlocks, loading,
+                // equipment, pause, tutorial pause, notification, music and wall menu updates, the port's screens and
+                // its achievements' notices and mirror) writes none of the six UI values the component reads (0x110,
+                // 0x1A2, 0x22B, 0x19F, 0x16D, 0x1A0) and none of its clips. The console's runs inside the provider's
+                // update.
+                let head_to_head = self.head_to_head_event();
+                if let Some(fe) = self.fe.as_mut() {
+                    let mut posts = hud::LiveEventPosts { live: &self.live_events, run_value: self.run_value };
+                    let mut env = HudEnv {
+                        values: &mut self.values,
+                        loc: &mut self.loc,
+                        event_type: self.event_type,
+                        sounds: &mut self.sounds,
+                        nav_events: &mut nav_events,
+                        gear: self.gear,
+                        icons: fe.button_icons,
+                        posts: &mut posts,
+                        head_to_head,
+                    };
+                    fe::raceresults::leaderboard_update(fe, &mut cx, &mut env);
                 }
-                if let Some(dt) = scene {
-                    fe::globe::scene_update(fe, &mut fenv, dt);
-                }
+                self.manager_calls();
+                self.online_manager_after_providers(dt);
+                self.fe_globe_and_audio(&mut nav_events, dt, scene, menu_up, true);
             }
             self.game_actions(&mut nav_events);
             self.publish(&mut cx);
@@ -241,6 +309,11 @@ impl GameUi {
             fe::ava::hud_layout::input::pressed(self.fe.as_mut(), self.input.last_press_device());
             let mut cx = vm.ctx(lib, player);
             self.pointer_read(&mut cx);
+            if self.fe.as_ref().is_some_and(fe::quit_back::listens)
+                && self.input.pressed(&[input::Button::DigitalTwo, input::Button::Select])
+            {
+                self.fe_call(fe::quit_back::back);
+            }
             self.stats.inputs += self.input.deliver(&mut cx) as u64;
         } else {
             self.pointer_lost();
@@ -274,16 +347,111 @@ impl GameUi {
         }
     }
 
-    fn frame_state_step(&mut self) -> bool {
+    fn fe_part<R>(
+        &mut self,
+        nav_events: &mut Vec<String>,
+        part: impl FnOnce(&mut fe::FrontEnd, &mut fe::FeEnv) -> R,
+    ) -> Option<R> {
+        let out = self.fe_run(nav_events, part)?;
+        self.manager_calls();
+        Some(out)
+    }
+
+    fn fe_run<R>(
+        &mut self,
+        nav_events: &mut Vec<String>,
+        part: impl FnOnce(&mut fe::FrontEnd, &mut fe::FeEnv) -> R,
+    ) -> Option<R> {
+        let fe = self.fe.as_mut()?;
+        let (nav_idle, clock) = (self.nav.idle(), super::signin::glue::hub_clock());
+        let mut fenv = fe::FeEnv {
+            values: &mut self.values,
+            loc: &mut self.loc,
+            nav_events,
+            nav_idle,
+            ridernet: self.ridernet.get(),
+            live_events: (&mut self.live_events.cache, clock),
+            geocache: &self.geocache,
+        };
+        Some(part(fe, &mut fenv))
+    }
+
+    fn online_manager_after_providers(&mut self, dt: f64) {
+        if self.fe.as_ref().is_some_and(fe::FrontEnd::online_manager_after) {
+            self.online_manager_update(dt);
+        }
+    }
+
+    fn manager_calls(&mut self) {
+        let Some(fe) = self.fe.as_mut() else { return };
+        super::geocache::glue::calls(
+            &mut self.geocache,
+            fe,
+            self.ridernet.get(),
+            &mut self.values,
+            &self.live_events.cache,
+        );
+        super::liveevents::front::calls(
+            &mut self.live_events,
+            fe,
+            self.ridernet.get(),
+            &mut self.values,
+            &mut self.loc,
+        );
+        self.live_level_messages();
+    }
+
+    fn fe_globe_and_audio(
+        &mut self,
+        nav_events: &mut Vec<String>,
+        dt: f64,
+        scene: Option<f64>,
+        menu_up: bool,
+        providers: bool,
+    ) {
+        let Some(fe) = self.fe.as_mut() else { return };
+        let (nav_idle, clock) = (self.nav.idle(), super::signin::glue::hub_clock());
+        let mut fenv = fe::FeEnv {
+            values: &mut self.values,
+            loc: &mut self.loc,
+            nav_events,
+            nav_idle,
+            ridernet: self.ridernet.get(),
+            live_events: (&mut self.live_events.cache, clock),
+            geocache: &self.geocache,
+        };
+        fe::ava::intro::update(fe, &mut fenv, dt, menu_up);
+        if providers && self.store.active.iter().any(|p| p == "globe") {
+            fe::globe::provider_update(fe, &mut fenv);
+        }
+        if let Some(dt) = scene {
+            fe::globe::scene_update(fe, &mut fenv, dt);
+        }
+        if providers {
+            super::liveevents::front::calls(
+                &mut self.live_events,
+                fe,
+                self.ridernet.get(),
+                &mut self.values,
+                &mut self.loc,
+            );
+        }
+        fe.music.service_update();
+    }
+
+    fn frame_state_step(&mut self) -> Option<bool> {
         use input::reader::DEVICES;
         let mut switching = false;
         self.fe_call(|fe, env| switching = fe.frame_state_start(env));
         let Some(fe) = self.fe.as_mut() else {
             self.reader.poll([true; DEVICES]);
-            return true;
+            return Some(true);
         };
-        if switching || !fe.frame_state.polls() {
-            return false;
+        if switching {
+            return None;
+        }
+        if !fe.frame_state.polls() {
+            return Some(false);
         }
         let mut connected = [true; DEVICES];
         connected[..input::PADS].copy_from_slice(&fe.pads.connected);
@@ -294,7 +462,7 @@ impl GameUi {
         if fe::frame_state::step(fe, &polled) {
             self.reader.clear_pads();
         }
-        true
+        Some(true)
     }
 
     fn read_context(&mut self) -> input::reader::ReadContext {
@@ -304,3 +472,6 @@ impl GameUi {
         input::reader::ReadContext { active_pad: fe.pads.active_pad(), disconnect, search }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,68 +1,9 @@
-#![allow(dead_code, unused_imports)]
-use std::collections::HashMap;
-use std::sync::Arc;
-
 use ssx_formats::gfx::place::PlaceObject;
-use ssx_formats::gfx::shape::{DefineShape, ShapeRecord};
-use ssx_formats::gfx::types::{Matrix, Rect};
+use ssx_formats::gfx::types::Matrix;
 
 use super::*;
 use crate::display::HudPlaced;
-use crate::display::tests::{empty_lib, po, rect_shape};
-use crate::fs::PackageOrigin;
-use crate::library::{FrameDef, FrameTag, MovieDef, MovieId, TimelineDef};
-
-pub fn hit_movie(lib: &mut Library, root: Vec<PlaceObject>) -> MovieId {
-    hit_movie_from(lib, root, None)
-}
-
-pub fn hit_movie_from(lib: &mut Library, root: Vec<PlaceObject>, origin: Option<PackageOrigin>) -> MovieId {
-    let id = lib.movies().len();
-    let mut chars = HashMap::new();
-    chars.insert(1, Character::Shape(Arc::new(rect_shape(1, 200, 200))));
-    let mut tri: DefineShape = rect_shape(2, 400, 400);
-    tri.shape.records = vec![
-        ShapeRecord::StyleChange { move_to: Some((0, 0)), fill0: None, fill1: Some(1), line: None, new_styles: None },
-        ShapeRecord::Straight { dx: 0, dy: 400 },
-        ShapeRecord::Straight { dx: 400, dy: 0 },
-        ShapeRecord::Straight { dx: -400, dy: -400 },
-    ];
-    tri.bounds = Rect { x_min: 0, x_max: 400, y_min: 0, y_max: 400 };
-    chars.insert(2, Character::Shape(Arc::new(tri)));
-    for (sprite, shape) in [(20u16, 1u16), (21, 2), (22, 1)] {
-        let frames = vec![FrameDef {
-            tags: vec![FrameTag::Place(Arc::new(po(1, Some(shape), false, 0)))],
-            ..Default::default()
-        }];
-        chars.insert(sprite, Character::Sprite(Arc::new(TimelineDef { movie: id, id: sprite, frames })));
-    }
-    let mut scaling_grids = HashMap::new();
-    scaling_grids.insert(22, RectF::new(40.0, 40.0, 160.0, 160.0));
-    let tags = root.into_iter().map(|p| FrameTag::Place(Arc::new(p))).collect();
-    let movie = MovieDef {
-        path: format!("hit{id}.gfx"),
-        dir: String::new(),
-        version: 8,
-        frame_rate: 30.0,
-        stage: RectF::new(0.0, 0.0, 25600.0, 14400.0),
-        background: None,
-        swf_name: "Hit".into(),
-        root: Arc::new(TimelineDef { movie: id, id: 0, frames: vec![FrameDef { tags, ..Default::default() }] }),
-        chars,
-        exports: HashMap::new(),
-        imports: HashMap::new(),
-        scaling_grids,
-    };
-    lib.insert_movie_from(movie, origin)
-}
-
-pub fn at(depth: u16, ch: u16, name: &str, x: i32, y: i32, s: f32) -> PlaceObject {
-    let mut p = po(depth, Some(ch), false, x * 20);
-    p.matrix = Some(Matrix { a: s, d: s, tx: x * 20, ty: y * 20, ..Matrix::IDENTITY });
-    p.name = Some(name.into());
-    p.flags |= 0x20;
-    p
-}
+use crate::testkit::{at, empty_lib, hit_movie};
 
 fn world(root: Vec<PlaceObject>) -> (Library, Player) {
     let mut lib = empty_lib();

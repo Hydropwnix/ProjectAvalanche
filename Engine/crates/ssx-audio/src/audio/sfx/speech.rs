@@ -17,10 +17,10 @@ pub mod timers;
 pub mod vars;
 pub mod vm;
 
-use crate::career::random::{GameRandom, Source};
 use context::{ContextSystem, Fire, Lcg, SpeechRandom};
 use game::{SpeechGame, Trigger};
 use module::{Bank, Line, SpeechModule};
+use ssx_assets::career::random::{GameRandom, Source};
 use vars::Vars;
 
 pub const RIDERS: [(&str, i32); 12] = [
@@ -78,9 +78,9 @@ fn helicopter_text_of(info: &[(u32, HeliValue)], key: u32) -> Option<String> {
 }
 
 fn helicopter_info(big_root: &Path, helicopter: u32) -> Result<Vec<(u32, HeliValue)>> {
-    use crate::vault_db::{single, single_text};
+    use ssx_assets::vault_db::{single, single_text};
     use ssx_formats::attrib::Value;
-    crate::vault_db::with_all_db(big_root, |db| {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
         let heli = db.fields(0x8136_C3AA, helicopter)?;
         let info = heli
             .iter()
@@ -103,21 +103,21 @@ fn helicopter_info(big_root: &Path, helicopter: u32) -> Result<Vec<(u32, HeliVal
 
 pub const DEFAULT_HELICOPTER: u32 = 0xB48A_C47B;
 
-pub fn audio_helicopter(big_root: &Path, c: &crate::helicopter::HeliChoice) -> Result<u32> {
+pub fn audio_helicopter(big_root: &Path, c: &ssx_assets::helicopter::HeliChoice) -> Result<u32> {
     const RED_BULL_OWN: u32 = 0x6368_47C9;
-    if c.source == crate::helicopter::HeliSource::Drop && c.key == RED_BULL_OWN {
+    if c.source == ssx_assets::helicopter::HeliSource::Drop && c.key == RED_BULL_OWN {
         return Ok(range_helicopter(big_root, c.range)?.unwrap_or(DEFAULT_HELICOPTER));
     }
     Ok(c.key)
 }
 
 fn range_helicopter(big_root: &Path, range: u32) -> Result<Option<u32>> {
-    crate::vault_db::with_all_db(big_root, |db| {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
         let heli = db
-            .fields(crate::vault_db::fnv1("range"), range)?
+            .fields(ssx_assets::vault_db::fnv1("range"), range)?
             .into_iter()
-            .find(|f| f.key == crate::vault_db::fnv1("helicopter"))
-            .and_then(|f| crate::vault_db::refs(&f.data).first().map(|r| r.collection))
+            .find(|f| f.key == ssx_assets::vault_db::fnv1("helicopter"))
+            .and_then(|f| ssx_assets::vault_db::refs(&f.data).first().map(|r| r.collection))
             .filter(|&k| k != 0);
         Ok(heli)
     })
@@ -130,14 +130,14 @@ pub fn drop_audio_game_info(big_root: &Path, drop_key: u32) -> Result<Option<[i3
     let (sv, sb) = (std::fs::read(dir.join("attribdb_schema.vlt"))?, std::fs::read(dir.join("attribdb_schema.bin"))?);
     let schema = Schema::from_vault(&Vault::parse(&sv, &sb)?).context("reading the schema")?;
     let class = schema.class(CLASS).context("no audio_game_info class")?;
-    crate::vault_db::with_all_db(big_root, |db| {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
         if db.find(CLASS, drop_key).is_none() {
             return Ok(None);
         }
         let fields = db.fields(CLASS, drop_key)?;
         let mut words = [0i32; 27];
         for d in class.definitions.iter().filter(|d| d.in_layout() && usize::from(d.offset) < 27 * 4) {
-            let value = fields.iter().find(|f| f.key == d.key).and_then(|f| crate::vault_db::single(&f.data));
+            let value = fields.iter().find(|f| f.key == d.key).and_then(|f| ssx_assets::vault_db::single(&f.data));
             if let Some(Value::Int32(x)) = value {
                 words[usize::from(d.offset) / 4] = *x;
             }
@@ -152,18 +152,18 @@ pub fn lighting_audio_game_info(big_root: &Path) -> Result<game_vars::LightingAu
     const CONDITION: u32 = 0xCB06_8FC4;
     const SKY: u32 = 0x42E5_3C8A;
     const TIME: u32 = 0x635F_A50A;
-    crate::vault_db::with_all_db(big_root, |db| {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
         let mut table = std::collections::BTreeMap::new();
         for (key, _) in db.collections_of_all(CLASS) {
             let fields = db.fields(CLASS, key)?;
             let field = |k: u32| fields.iter().find(|f| f.key == k);
             let Some(condition) = field(CONDITION)
-                .and_then(|f| crate::vault_db::refs(&f.data).first().map(|r| r.collection))
+                .and_then(|f| ssx_assets::vault_db::refs(&f.data).first().map(|r| r.collection))
                 .filter(|&c| c != 0)
             else {
                 continue;
             };
-            let int = |k: u32| match field(k).and_then(|f| crate::vault_db::single(&f.data)) {
+            let int = |k: u32| match field(k).and_then(|f| ssx_assets::vault_db::single(&f.data)) {
                 Some(Value::Int32(x)) => *x,
                 _ => 0,
             };

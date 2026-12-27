@@ -1,0 +1,44 @@
+[package]
+name = "ssx-bevy-ui"
+description = "The game on Bevy, the UI's drawing: the Scaleform player's GPU side, the globe, the movies and the screen fade."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+ssx-bevy-core.workspace = true
+ssx-bevy-render.workspace = true
+ssx-assets.workspace = true
+ssx-audio.workspace = true
+ssx-config.workspace = true
+ssx-content = { workspace = true, features = ["shader"] }
+ssx-formats.workspace = true
+ssx-movie.workspace = true
+ssx-ui.workspace = true
+ssx-gfx.workspace = true
+bevy = { workspace = true, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "reflect_auto_register",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_ui_render",
+] }
+anyhow.workspace = true
+wgpu = { version = "30.0.1", default-features = false }
+
+[dev-dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
+naga.workspace = true
+
+[lints]
+workspace = true

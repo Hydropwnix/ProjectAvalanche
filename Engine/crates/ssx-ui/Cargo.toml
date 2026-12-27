@@ -1,6 +1,6 @@
 [package]
 name = "ssx-ui"
-description = "The Scaleform GFx player of the port: movie library, display list and timelines, tessellation, text layout, a per-frame render list, the ActionScript 2 VM and the game side of the UI bridge (HUD, localisation, navigation). No engine dependencies."
+description = "The game side of the port's Scaleform GFx UI: the native bridge (HUD, front end, localisation, navigation) over the ssx-gfx player, and the player's file sources over the data folder. No engine dependencies."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,27 +8,33 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-ssx-formats.workspace = true
 ssx-gfx.workspace = true
-ssx-audio.workspace = true
+ssx-formats.workspace = true
 ssx-files = { workspace = true, features = ["formats"] }
 ssx-core.workspace = true
 ssx-assets.workspace = true
+ssx-audio.workspace = true
+ssx-config.workspace = true
 ssx-content.workspace = true
 ssx-physics.workspace = true
 ssx-lua.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
+quick-xml.workspace = true
 ssx-net-join = { workspace = true, optional = true }
 ssx-net-proto = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
+ssx-ridernet-proto.workspace = true
+chrono.workspace = true
 
 [features]
 net = ["dep:ssx-net-join", "dep:ssx-net-proto", "dep:zeroize"]
+testkit = []
 
 [dev-dependencies]
+ssx-gfx = { workspace = true, features = ["testkit"] }
+ssx-ridernet-proto = { workspace = true, features = ["testkit"] }
 png.workspace = true
-ssx-gfx = { workspace = true, features = ["test-support"] }
 ssx-core = { workspace = true, features = ["dev-master"] }
 
 [lints]

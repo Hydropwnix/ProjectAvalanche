@@ -1,130 +1,9 @@
-#![allow(dead_code, unused_imports)]
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ssx_formats::gfx::place::PlaceObject;
-use ssx_formats::gfx::shape::{DefineShape, FillStyle, Shape, ShapeRecord, Styles};
-use ssx_formats::gfx::types::{Matrix, Rect, Rgba};
-
 use super::*;
 use crate::geom::RectF;
-use crate::library::{FrameDef, MovieDef};
-
-pub fn po(depth: u16, ch: Option<u16>, mv: bool, tx: i32) -> PlaceObject {
-    PlaceObject {
-        version: 2,
-        flags: u8::from(mv) | if ch.is_some() { 2 } else { 0 } | 4,
-        flags3: 0,
-        depth,
-        class_name: None,
-        character_id: ch,
-        matrix: Some(Matrix { tx, ..Matrix::IDENTITY }),
-        color_transform: None,
-        ratio: None,
-        name: None,
-        clip_depth: None,
-        filters: Vec::new(),
-        blend_mode: None,
-        cache_as_bitmap: None,
-        visible: None,
-        background: None,
-        clip_actions: None,
-    }
-}
-
-pub fn rect_shape(id: u16, w: i32, h: i32) -> DefineShape {
-    let records = vec![
-        ShapeRecord::StyleChange { move_to: Some((0, 0)), fill0: None, fill1: Some(1), line: None, new_styles: None },
-        ShapeRecord::Straight { dx: w, dy: 0 },
-        ShapeRecord::Straight { dx: 0, dy: h },
-        ShapeRecord::Straight { dx: -w, dy: 0 },
-        ShapeRecord::Straight { dx: 0, dy: -h },
-    ];
-    DefineShape {
-        version: 3,
-        id,
-        bounds: Rect { x_min: 0, x_max: w, y_min: 0, y_max: h },
-        edge_bounds: None,
-        unk_reserved: 0,
-        uses_fill_winding_rule: false,
-        uses_non_scaling_strokes: false,
-        uses_scaling_strokes: false,
-        shape: Shape {
-            styles: Styles { fills: vec![FillStyle::Solid(Rgba { r: 255, g: 0, b: 0, a: 255 })], lines: Vec::new() },
-            records,
-        },
-    }
-}
-
-fn frames(tags: Vec<Vec<FrameTag>>) -> Vec<FrameDef> {
-    tags.into_iter().map(|t| FrameDef { tags: t, ..Default::default() }).collect()
-}
-
-fn place(p: PlaceObject) -> FrameTag {
-    FrameTag::Place(Arc::new(p))
-}
-
-pub fn movie(lib: &mut Library, root: Vec<Vec<FrameTag>>) -> MovieId {
-    movie_with(lib, root, HashMap::from([("Clip".to_string(), 10)]), HashMap::new())
-}
-
-pub fn movie_with(
-    lib: &mut Library,
-    root: Vec<Vec<FrameTag>>,
-    exports: HashMap<String, u16>,
-    imports: HashMap<u16, crate::library::Import>,
-) -> MovieId {
-    let id = lib.movies().len();
-    let mut chars = HashMap::new();
-    chars.insert(1, Character::Shape(Arc::new(rect_shape(1, 200, 200))));
-    chars.insert(2, Character::Shape(Arc::new(rect_shape(2, 100, 100))));
-    let sprite = frames(vec![
-        vec![place(po(1, Some(2), false, 0))],
-        vec![place(po(1, None, true, 20))],
-        vec![place(po(1, None, true, 40))],
-    ]);
-    let mut sprite_frames = sprite;
-    sprite_frames[0].labels.push("Intro".into());
-    sprite_frames[2].labels.push("Out".into());
-    chars.insert(10, Character::Sprite(Arc::new(TimelineDef { movie: id, id: 10, frames: sprite_frames })));
-    lib.insert_movie(MovieDef {
-        path: format!("test{id}.gfx"),
-        dir: String::new(),
-        version: 8,
-        frame_rate: 30.0,
-        stage: RectF::new(0.0, 0.0, 25600.0, 14400.0),
-        background: None,
-        swf_name: "Test".into(),
-        root: Arc::new(TimelineDef { movie: id, id: 0, frames: frames(root) }),
-        chars,
-        exports,
-        imports,
-        scaling_grids: HashMap::new(),
-    })
-}
-
-pub fn empty_lib() -> Library {
-    struct NoFiles;
-    impl crate::fs::FileSource for NoFiles {
-        fn read(&self, _: &str) -> Option<Vec<u8>> {
-            None
-        }
-        fn exists(&self, _: &str) -> bool {
-            false
-        }
-        fn list(&self, _: &str, _: &str) -> Vec<String> {
-            Vec::new()
-        }
-        fn image(&self, path: &str) -> anyhow::Result<crate::image::ImageData> {
-            anyhow::bail!("{path}: no files")
-        }
-    }
-    Library::new(Box::new(NoFiles))
-}
-
-pub fn depth(d: u16) -> i32 {
-    i32::from(d) + TIMELINE_DEPTH_OFFSET
-}
+use crate::testkit::{depth, empty_lib, movie, movie_with, place, po, text_movie};
 
 #[test]
 fn a_rewind_gives_the_kept_instance_its_placement() {
@@ -147,6 +26,28 @@ fn a_rewind_gives_the_kept_instance_its_placement() {
     p.set_cxform(c, Cxform { mult: [1.0, 1.0, 1.0, 0.5], add: [0.0; 4] });
     p.goto_frame(&lib, root, 1, false);
     assert_eq!(p.get(c).unwrap().cxform.mult[3], 0.5);
+}
+
+#[test]
+fn a_rewind_keeps_a_script_hidden_instance_hidden() {
+    let mut lib = empty_lib();
+    let m = movie(
+        &mut lib,
+        vec![
+            vec![place(po(1, Some(1), false, 0))],
+            vec![place(po(1, None, true, 10))],
+            vec![place(po(1, None, true, 20))],
+        ],
+    );
+    let mut p = Player::new();
+    let root = p.load_level(&lib, m, 0);
+    let c = p.child_at_depth(root, depth(1)).unwrap();
+    p.goto_frame(&lib, root, 3, false);
+    p.set_visible(c, false);
+    p.goto_frame(&lib, root, 2, false);
+    assert_eq!(p.child_at_depth(root, depth(1)), Some(c), "the instance is kept");
+    assert!(!p.get(c).unwrap().visible, "the script's hide survives the rewind");
+    assert_eq!(p.get(c).unwrap().matrix.tx, 10.0, "the timeline still places it");
 }
 
 #[test]
@@ -329,47 +230,6 @@ fn a_parent_hide_and_show_keeps_a_hidden_childs_visible_flag() {
     assert!(!q.get(clip).unwrap().visible && !q.get(clip).unwrap().advance_hidden);
 }
 
-pub fn text_movie(lib: &mut Library) -> MovieId {
-    text_movie_from(lib, None)
-}
-
-pub fn text_movie_from(lib: &mut Library, origin: Option<crate::fs::PackageOrigin>) -> MovieId {
-    let id = lib.movies().len();
-    let field = EditText {
-        id: 3,
-        bounds: Rect { x_min: -40, x_max: 4000, y_min: -40, y_max: 800 },
-        flags1: 0x80 | EditText::READ_ONLY,
-        flags2: 0,
-        font_id: None,
-        font_class: None,
-        font_height: Some(400),
-        color: None,
-        max_length: None,
-        layout: None,
-        variable_name: String::new(),
-        initial_text: Some("Hi".into()),
-    };
-    let mut chars = HashMap::new();
-    chars.insert(3, Character::EditText(Arc::new(field)));
-    let mut at = po(1, Some(3), false, 1000);
-    at.matrix = Some(Matrix { tx: 1000, ty: 500, ..Matrix::IDENTITY });
-    let movie = MovieDef {
-        path: format!("test{id}.gfx"),
-        dir: String::new(),
-        version: 8,
-        frame_rate: 30.0,
-        stage: RectF::new(0.0, 0.0, 25600.0, 14400.0),
-        background: None,
-        swf_name: "Test".into(),
-        root: Arc::new(TimelineDef { movie: id, id: 0, frames: frames(vec![vec![place(at)]]) }),
-        chars,
-        exports: HashMap::new(),
-        imports: HashMap::new(),
-        scaling_grids: HashMap::new(),
-    };
-    lib.insert_movie_from(movie, origin)
-}
-
 #[test]
 fn a_text_fields_position_is_its_rectangles_corner() {
     let mut lib = empty_lib();
@@ -435,6 +295,104 @@ fn a_texts_files_stay_inside_the_front_end() {
     assert_eq!(refused, srcs.len(), "{:?}", lib.log);
     assert!(lib.log.iter().any(|l| l.starts_with("text image img://fine.png")), "a failed load is logged");
     assert_eq!(lib.text_image(m, "../x", &[]), None);
+}
+
+#[test]
+fn a_gamer_picture_draws_the_player_icon_in_its_textures_side() {
+    use std::sync::Mutex;
+
+    use crate::fs::FileSource;
+    use crate::library::{GAMER_PICTURE_ICON, MAX_TEXT_IMAGE_SRC_BYTES, gamer_picture_side, is_gamer_picture};
+    const ICON_FILE: &str = "data/common/fe/assets/gamertagicons/player.dds";
+    struct Asked(Arc<Mutex<Vec<String>>>);
+    impl Asked {
+        fn ask(&self, path: &str) -> bool {
+            if let Ok(mut a) = self.0.lock() {
+                a.push(path.to_string());
+            }
+            path.eq_ignore_ascii_case(ICON_FILE)
+        }
+    }
+    impl FileSource for Asked {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            self.ask(path).then(|| b"DDS ".to_vec())
+        }
+        fn exists(&self, path: &str) -> bool {
+            self.ask(path)
+        }
+        fn list(&self, _: &str, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn image(&self, path: &str) -> anyhow::Result<crate::image::ImageData> {
+            anyhow::ensure!(self.ask(path), "{path}: no such file");
+            Ok(crate::image::ImageData { width: 64, height: 64, rgba: vec![255; 64 * 64 * 4], source: path.into() })
+        }
+    }
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut lib = Library::new(Box::new(Asked(asked.clone())));
+    let m = movie(&mut lib, vec![vec![]]);
+    let large = [
+        "img://gamerpic://0_me_1@local.dds",
+        "img://gamerpic://2_anna_1.dds",
+        "imgps://gamerpic://1_x_1@local.dds",
+        "img://gamerpic://0_a_b c_1.dds",
+        "img://gamerpic://0_a_1",
+        "img://gamerpic:// +5_me_\t1.dds",
+        "img://gamerpic://0_me_-4294967295.dds",
+        "img://gamerpic://0_me_4294967297.dds",
+    ];
+    let small = [
+        "img://gamerpic://3_me_0@local.dds",
+        "img://gamerpic://2_anna_0.dds",
+        "imgps://gamerpic://0_x_0.dds",
+        "img://gamerpic://3__0.dds",
+        "img://gamerpic://0_me_2.dds",
+        "img://gamerpic://-1_me_-1x.dds",
+    ];
+    let own = lib.load_movie(GAMER_PICTURE_ICON).expect("the icon loads");
+    for (srcs, side) in [(&large[..], 64), (&small[..], 32)] {
+        let ids: Vec<_> = srcs.iter().map(|s| lib.load_movie(s).unwrap_or_else(|e| panic!("{s}: {e:#}"))).collect();
+        assert!(ids.iter().all(|&id| id == ids[0] && id != own), "one movie per side, not the icon path's: {ids:?}");
+        let def = lib.movie(ids[0]);
+        let px = side as f32 * 20.0;
+        assert_eq!(def.stage, RectF::new(0.0, 0.0, px, px));
+        let Some(crate::library::Character::Bitmap(b)) = def.chars.get(&1) else { panic!("no bitmap") };
+        assert_eq!((b.rect, b.size), ([0, 0, 64, 64], [side, side]));
+        lib.load_text_images(m, srcs.iter().copied());
+        for src in srcs {
+            assert!(is_gamer_picture(src) && gamer_picture_side(src) == Some(side), "{src}");
+            let b = lib.text_image(m, src, &[]).unwrap_or_else(|| panic!("{src}: no image"));
+            assert_eq!((b.rect, b.size), ([0, 0, 64, 64], [side, side]), "{src}");
+        }
+    }
+    assert_eq!(lib.text_image_sources(None), 2, "the gamer pictures of one side share one entry");
+    let bad = [
+        "img://gamerpic://0_me.dds",
+        "img://gamerpic://x_me_1.dds",
+        "img://gamerpic://1x_me_1.dds",
+        "img://gamerpic://0_me_.dds",
+        "img://gamerpic://0_me_+.dds",
+        "img://gamerpic:0_me_1.dds",
+        "img://gamerpic://0_Mr.X_1",
+        "imgps://gamerpic://_0_1.dds",
+    ];
+    let long = format!("img://gamerpic://0_{}_1.dds", "x".repeat(MAX_TEXT_IMAGE_SRC_BYTES));
+    let before = asked.lock().map(|a| a.len()).unwrap_or(usize::MAX);
+    for src in bad {
+        assert!(is_gamer_picture(src) && gamer_picture_side(src).is_none(), "{src}");
+        let why = lib.load_movie(src).expect_err(src);
+        assert!(format!("{why:#}").contains("does not open"), "{src}: {why:#}");
+    }
+    lib.load_text_images(m, bad.iter().copied().chain([long.as_str()]));
+    for src in bad.iter().copied().chain([long.as_str()]) {
+        assert_eq!(lib.text_image(m, src, &[]), None, "{}", crate::avm1::cut(src, 64));
+    }
+    assert_eq!(asked.lock().map(|a| a.len()).unwrap_or(usize::MAX), before, "no file asked for");
+    assert_eq!(lib.log.iter().filter(|l| l.contains("a gamer picture the handler does not open")).count(), bad.len());
+    assert!(lib.log.iter().any(|l| l.starts_with("text image refused") && l.contains("bytes (at most")));
+    for other in ["img://assets/gamertagIcons/player.dds", "gamerpic://0_me_1.dds", "img://http://gamerpic:x"] {
+        assert!(!is_gamer_picture(other) && gamer_picture_side(other).is_none(), "{other}");
+    }
 }
 
 #[test]

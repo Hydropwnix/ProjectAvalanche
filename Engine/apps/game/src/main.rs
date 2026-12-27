@@ -1,15 +1,19 @@
+//! Project Avalanche, the game: SSX (2012) as one session in one window (`ssx_bevy_shell::game_mode`,
+//! `Docs/architecture/game-shell.md`); the launcher's Play starts it.
+
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use bevy::prelude::AppExit;
 use clap::Parser;
-use ssx_assets::port_options::{
-    BootMovie, DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, UiAntiAliasing,
+use ssx_bevy_render::terrain::look as terrain_look;
+use ssx_bevy_shell::{RenderArgs, game_mode};
+use ssx_config::port_options::{
+    DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, UiAntiAliasing,
 };
-use ssx_bevy::{RenderArgs, game_mode, terrain_look};
 
-/// The game: the front end from the boot movie to a drop and back in one window, the profile loaded and saved. The
-/// data come from --big-root (or the default search). Keys: Enter START,
+/// The game: the front end from the Project Avalanche intro to a drop and back in one window, the profile loaded and
+/// saved. The data come from --big-root (or the default search). Keys: Enter START,
 /// Space A, Backspace B, X, Y, arrows the D-pad, Q / E the bumpers, Z / C or Page Up / Page Down the triggers, W / A /
 /// S / D the globe's stick (or a gamepad); riding: the ride's controls, Esc the pause menu.
 #[derive(Parser, Debug)]
@@ -49,10 +53,11 @@ struct Cli {
     #[arg(long, value_name = "WHEN", default_value_t = RangeMovies::EveryTime)]
     range_movies: RangeMovies,
 
-    /// Whether the game starts with its boot movie: `every-start` (the game's) or `skip` (the start the game makes
-    /// after a sign-out: no boot movie, the start screen with its intro). The launcher passes its setting.
-    #[arg(long, value_name = "WHEN", default_value_t = BootMovie::EveryStart)]
-    boot_movie: BootMovie,
+    /// The former option "Boot movie" (`every-start` / `skip`, which a launcher of before passes): accepted and
+    /// ignored, so the command lines of before keep working. The game starts with the Project Avalanche intro and
+    /// never plays the disc's boot movie (`Docs/research/frontend.md` §4).
+    #[arg(long = "boot-movie", value_name = "WHEN", hide = true)]
+    _boot_movie: Option<String>,
 
     /// Where the game's own menus (the main menu, the pause menu, the settings menu) put the highlight when they open
     /// again: `first-item` (the game's) or `last-item` (the item last picked). The launcher passes its setting.
@@ -64,6 +69,7 @@ struct Cli {
     #[arg(long)]
     without_backup: bool,
 
+    // Discord Rich Presence (round drp1)
     /// Whether the player's Discord profile shows what they are doing in the game (`on`, through the Discord app on
     /// this computer) or not (`off`: no connection to Discord at all). The launcher passes its setting; without it,
     /// off.
@@ -233,7 +239,8 @@ struct Cli {
     tuner: Option<PathBuf>,
 
     /// The installed title updates' folder (`<app dir>/DLC/Title Updates`): one update (the newest enabled) is applied
-    /// above the disc and the DLC packages (`tu.toml`; the launcher's Title Update section writes it).
+    /// above the disc and the DLC packages (`tu.toml`; the launcher's install writes it). The game always runs as title
+    /// update 3.02 and stops at its start without it. Default: that folder of the app folder.
     #[arg(long, value_name = "DIR")]
     tu_root: Option<PathBuf>,
 
@@ -255,10 +262,15 @@ struct Cli {
     #[arg(long, conflicts_with = "classic_front_end")]
     mod_menu_sample: bool,
 
-    /// A test option: a movie played by its id at the start, before the boot movie (`ssx:movie/<name>`, or a package's
-    /// added movie `<package>:movie/<path>`).
+    /// A test option: a movie played by its id at the start, before the Project Avalanche intro (`--classic-front-end`:
+    /// the boot movie) (`ssx:movie/<name>`, or a package's added movie `<package>:movie/<path>`).
     #[arg(long, value_name = "ID")]
     play_movie: Option<String>,
+
+    /// A test option: the game is called ready for the Project Avalanche intro's sound at this second of its clock,
+    /// not when the main menu is up (before 3.57 s the composed seven seconds play; later the sound holds until then).
+    #[arg(long, value_name = "S", conflicts_with = "classic_front_end")]
+    intro_ready_at: Option<f64>,
 
     /// Join this multiplayer server (`host:port`, an address, or a name; the port 27450 when none is given) and ride
     /// its drop with the others; a refusal or the session's end shows its reason on the Project Avalanche menu. Without
@@ -296,8 +308,8 @@ struct Cli {
         conflicts_with_all = [
             "script", "level_script", "launch", "launch_map", "launch_mode", "autoplay", "follow_prompts", "pad_script",
             "ride_trace", "seconds",
-            "rides", "ride_limit", "ride_shots", "ride_win", "connect", "link", "play_movie", "open_view",
-            "mod_menu_sample", "mod_dev",
+            "rides", "ride_limit", "ride_shots", "ride_win", "connect", "link", "play_movie", "intro_ready_at",
+            "open_view", "mod_menu_sample", "mod_dev",
             "fade_shots", "benchmark_scene", "record", "record_map"
         ]
     )]
@@ -316,10 +328,15 @@ struct Cli {
     benchmark_part: Option<PathBuf>,
 }
 
+/// The exit code of an app folder that cannot be used, as the launcher's (`ssx_assets::app_folder`).
 const APP_FOLDER_EXIT: std::num::NonZero<u8> = std::num::NonZero::<u8>::MIN.saturating_add(2);
 
+/// The exit code when the player's files could not be copied before this build touches them ([`backed_up`]): 4.
 const BACKUP_EXIT: std::num::NonZero<u8> = std::num::NonZero::<u8>::MIN.saturating_add(3);
 
+/// Another build's profiles and settings copied before this one reads them (`ssx_assets::app_folder::backup`; started
+/// by the launcher, it has done so). `false`: they could not be, and the player did not say to go on without
+/// (`--without-backup`); the reason is said.
 fn backed_up(app: &std::path::Path, without: bool) -> bool {
     use ssx_assets::app_folder::backup::{self, Before};
     match backup::before_start(app) {
@@ -357,6 +374,8 @@ fn main() -> AppExit {
     if cli.display.list_displays {
         return game_mode::print_displays();
     }
+    // the app folder (the launcher hands its own on, `PROJECT_AVALANCHE_HOME`; started directly the same rule finds
+    // it): one that cannot be used is said before anything is read or written, never another folder taken
     match ssx_assets::app_folder::checked() {
         Ok(folder) => {
             folder.ignored.iter().for_each(|note| ssx_core::eprintln!("note: {note}"));
@@ -370,7 +389,7 @@ fn main() -> AppExit {
         }
     }
     if let Some(scenes) = cli.benchmark {
-        use ssx_bevy::benchmark::driver;
+        use ssx_bevy_shell::benchmark::driver;
         let forwarded = driver::forwarded(std::env::args_os().skip(1));
         return match driver::run(driver::DriverArgs { scenes, out: cli.out, forwarded }) {
             Ok((_, true)) => AppExit::Success,
@@ -388,22 +407,25 @@ fn main() -> AppExit {
     match game_args(cli).and_then(game_mode::run) {
         Ok(exit) => exit,
         Err(e) => {
+            // the error may quote a package's or a server's text: escaped and bounded
             ssx_core::eprintln!("error: {e:#}");
             AppExit::error()
         }
     }
 }
 
+/// The shell's options from the command line.
 fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
     let big_root = match cli.big_root {
         Some(r) => r,
         None => {
             let needs = "the game needs the extracted archive root (--big-root)";
-            let track_dir = ssx_bevy::find_default_track().context(needs)?;
+            let track_dir = ssx_bevy_shell::find_default_track().context(needs)?;
             terrain_look::find_big_root(&track_dir).context(needs)?
         }
     };
     let vsync = !cli.render.no_vsync;
+    // the launcher's display settings (its `settings.json`), the options over them
     let settings = ssx_assets::setup::app_dir().join("settings.json");
     let window = game_mode::WindowSpec::new(cli.window.as_deref(), &cli.display, vsync, Some(&settings))?;
     let classic_front_end = cli.classic_front_end || std::env::var("SSX_FE_HUB").is_ok_and(|v| v == "off");
@@ -413,22 +435,23 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
     let shot_dir = cli.shot_dir.unwrap_or_else(|| {
         let cwd = std::env::current_dir().unwrap_or_default();
         let found = cwd.ancestors().map(|d| d.join("Game-Data/Converted/screenshots")).find(|p| p.is_dir());
+        // (outside the development tree: the app folder, nothing is written to the working directory)
         found.unwrap_or_else(|| ssx_assets::setup::app_dir().join("Screenshots"))
     });
-    let record = ssx_bevy::screenshot::record::Recording::from_options(
+    let record = ssx_bevy_shell::screenshot::record::Recording::from_options(
         cli.record,
         cli.record_fps.unwrap_or(60),
         cli.record_crf.unwrap_or(10),
         cli.record_from.unwrap_or(0.0),
         match cli.record_clock.as_deref() {
-            Some("real") => ssx_bevy::screenshot::record::Clock::Real,
-            _ => ssx_bevy::screenshot::record::Clock::Fixed,
+            Some("real") => ssx_bevy_shell::screenshot::record::Clock::Real,
+            _ => ssx_bevy_shell::screenshot::record::Clock::Fixed,
         },
         cli.record_map,
     )
     .map_err(anyhow::Error::msg)?;
     let benchmark = match (cli.benchmark_scene, cli.benchmark_part) {
-        (Some(scene), Some(part)) => Some(ssx_bevy::benchmark::SceneRun::new(&scene, part)?),
+        (Some(scene), Some(part)) => Some(ssx_bevy_shell::benchmark::SceneRun::new(&scene, part)?),
         _ => None,
     };
     Ok(game_mode::GameArgs {
@@ -439,7 +462,6 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         profile: cli.profile,
         lang: cli.lang,
         range_movies: cli.range_movies,
-        boot_movie: cli.boot_movie,
         menu_focus: cli.menu_focus,
         discord_presence: cli.discord_presence,
         window,
@@ -479,6 +501,7 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         open_view: cli.open_view,
         mod_menu_sample: cli.mod_menu_sample,
         play_movie: cli.play_movie,
+        intro_ready_at: cli.intro_ready_at,
         mod_dev: cli.mod_dev,
         dlc_root: cli.dlc_root,
         tuner: cli.tuner,
@@ -499,6 +522,9 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
             password_file: cli.password_file,
             name: cli.name,
         }),
+        // the network session and the client mods' script host, above the shell (pull request #185)
+        net: ssx_bevy_net::hooks(),
+        scripts: ssx_bevy_script::hooks(),
         launch: match &cli.launch {
             Some(s) => {
                 let (name, at) = s.rsplit_once('@').with_context(|| format!("--launch {s}: UI_DROP@SECONDS"))?;
@@ -525,8 +551,9 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
     })
 }
 
-fn ssx_ui_link(link: &str) -> Result<ssx_bevy::browser::ServerAddress> {
-    ssx_bevy::browser::parse_link(link).map_err(anyhow::Error::msg)
+/// A link read strictly (`avalanche://connect/host:port`, nothing else).
+fn ssx_ui_link(link: &str) -> Result<ssx_bevy_shell::browser::ServerAddress> {
+    ssx_bevy_shell::browser::parse_link(link).map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]
@@ -536,6 +563,8 @@ mod tests {
 
     use super::Cli;
 
+    /// `--help` / `-h` are clap's usage with exit code 0, a word that is no option is refused with its name and exit
+    /// code 2; `main` parses before anything else, so neither opens a window or touches a folder.
     #[test]
     fn help_is_the_usage_and_an_unknown_word_is_refused() {
         Cli::command().debug_assert();
@@ -553,6 +582,8 @@ mod tests {
         }
     }
 
+    /// The asset viewer's debug views are not the game's: `--shading` (and its alias `--color`) and `--wireframe` are
+    /// refused as any other unknown option (`ssx_bevy_shell::DebugViewArgs`, `ssx_bevy_render::debug_views`).
     #[test]
     fn the_viewers_debug_views_are_refused() {
         let refused: [&[&str]; 5] = [
@@ -571,6 +602,7 @@ mod tests {
         assert!(help.contains("--subdivide") && help.contains("--no-objects"), "the shared level options stay: {help}");
     }
 
+    /// `--record`'s settings need `--record`; a benchmark records its own frames and takes neither option.
     #[test]
     fn the_record_settings_need_record() {
         for words in [["--record-fps", "30"], ["--record-crf", "0"], ["--record-from", "5"], ["--record-clock", "real"]]

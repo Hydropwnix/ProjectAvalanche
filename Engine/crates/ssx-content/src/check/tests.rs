@@ -614,3 +614,21 @@ fn actions_are_named_and_need_a_client_script() {
     let c = run(&d);
     assert!(texts(&c, Severity::Warning).is_empty(), "{:#?}", c.findings);
 }
+
+#[test]
+fn the_boot_and_attract_movies_are_never_shown() {
+    let d = TestDir::new("check-boot-movie");
+    let manifest = format!(
+        "{HEAD}[override]\n\"ssx:movie/boot_movie_eng\" = \"movies/a.webm\"\n\"ssx:movie/intromovie\" = \"movies/a.webm\"\n\
+         \"ssx:movie/mainintro\" = \"movies/a.webm\"\n"
+    );
+    d.write("resource.toml", &manifest);
+    d.write_bytes("movies/a.webm", b"not a movie");
+    let c = run(&d);
+    has(&c, Severity::Warning, "resource.toml:6: ssx:movie/boot_movie_eng: not shown: the boot movie is never played");
+    has(&c, Severity::Warning, "resource.toml:7: ssx:movie/intromovie: not shown: the start screen's attract movie");
+    has(&c, Severity::Warning, "--classic-front-end");
+    let warned = texts(&c, Severity::Warning);
+    assert_eq!(warned.len(), 2, "{warned:#?}");
+    assert!(!warned.iter().any(|w| w.contains("mainintro")), "{warned:#?}");
+}

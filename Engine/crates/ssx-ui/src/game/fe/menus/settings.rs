@@ -1,4 +1,4 @@
-use ssx_assets::port_options::MenuFocus;
+use ssx_config::port_options::MenuFocus;
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
@@ -124,7 +124,7 @@ pub const AUDIO_PAGE: [&str; 9] = [
     "settings_personal_music_volume",
 ];
 
-pub fn audio_values(s: &ssx_audio::sfx::settings::AudioSettings) -> [(u16, i32); 9] {
+pub fn audio_values(s: &ssx_assets::sfx::settings::AudioSettings) -> [(u16, i32); 9] {
     s.ui_values().map(|(id, v)| (id as u16, v))
 }
 

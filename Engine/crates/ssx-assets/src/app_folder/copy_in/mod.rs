@@ -143,7 +143,7 @@ pub fn has_player_data(dir: &Path) -> bool {
 
 fn game_data_inside(from: &Path) -> bool {
     let default = from.join(GAME_DATA);
-    let named = crate::settings_file::read_object(&from.join(SETTINGS))
+    let named = ssx_config::settings_file::read_object(&from.join(SETTINGS))
         .ok()
         .and_then(|m| m.get("game_data").and_then(Json::as_str).map(PathBuf::from));
     named.is_none_or(|p| p == default) && std::fs::metadata(&default).is_ok_and(|m| m.is_dir())
@@ -242,7 +242,7 @@ pub fn copy(
             progress(Progress { done, total });
         })?;
         if offer.settings {
-            let object = crate::settings_file::read_object(&offer.from.join(SETTINGS))
+            let object = ssx_config::settings_file::read_object(&offer.from.join(SETTINGS))
                 .map_err(|e| format!("the old folder's {SETTINGS}: {e:#}"))?;
             let object = for_new_folder(object, &offer.from, game_data, own_data || copy_data);
             let bytes = serde_json::to_vec_pretty(&Json::Object(object)).map_err(|e| e.to_string())?;
@@ -395,8 +395,8 @@ fn finish(to: &Path) -> Result<Copied, String> {
             continue;
         };
         if name == SETTINGS {
-            let ours = crate::settings_file::read_object(&entry.path()).map_err(|e| format!("{e:#}"))?;
-            let merged = crate::settings_file::update_object(&to.join(SETTINGS), |theirs| {
+            let ours = ssx_config::settings_file::read_object(&entry.path()).map_err(|e| format!("{e:#}"))?;
+            let merged = ssx_config::settings_file::update_object(&to.join(SETTINGS), |theirs| {
                 merge_into(theirs, ours);
                 Ok(())
             });

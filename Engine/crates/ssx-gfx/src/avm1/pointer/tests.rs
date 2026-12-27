@@ -1,8 +1,8 @@
 use super::*;
-use crate::display::hit::tests::{at, hit_movie_from};
-use crate::display::tests::empty_lib;
 use crate::fs::PackageOrigin;
 use crate::library::{Library, MovieId};
+use crate::testkit::empty_lib;
+use crate::testkit::{at, hit_movie_from};
 
 fn package() -> Option<PackageOrigin> {
     let path = "data/common/fe/views/pkg.gfx";
@@ -312,7 +312,7 @@ fn link_hit(cx: &mut Ctx, _: Value, a: &[Value]) -> Result<Value, super::super::
 
 fn link_world(origin: Option<PackageOrigin>) -> World {
     let mut lib = empty_lib();
-    let m = crate::display::tests::text_movie_from(&mut lib, origin);
+    let m = crate::testkit::text_movie_from(&mut lib, origin);
     let (mut vm, mut player) = (Vm::new(), Player::new());
     vm.load_level(&mut lib, &mut player, m, 0);
     let root = player.levels[&0];
@@ -329,7 +329,7 @@ fn link_world(origin: Option<PackageOrigin>) -> World {
 
 fn set_html(w: &mut World, html: &str) {
     let root = w.player.levels[&0];
-    let field = w.player.child_at_depth(root, crate::display::tests::depth(1)).expect("the field");
+    let field = w.player.child_at_depth(root, crate::testkit::depth(1)).expect("the field");
     let mut cx = w.vm.ctx(&mut w.lib, &mut w.player);
     let obj = Value::Object(cx.object_for(field));
     cx.set_member(&obj, "html", Value::Bool(true)).unwrap();

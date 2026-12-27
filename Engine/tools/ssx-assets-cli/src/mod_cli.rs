@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use clap::builder::TypedValueParser;
-use ssx_modtool::content::modtool::{DEFAULT_TEMPLATE, TEMPLATES, Template};
+use ssx_modtool::{DEFAULT_TEMPLATE, TEMPLATES, Template};
 
 fn template_parser() -> impl TypedValueParser<Value = Template> {
     clap::builder::PossibleValuesParser::new(
@@ -207,8 +207,8 @@ pub enum ModCommand {
     },
 }
 
-fn print_findings(dir: &Path, report: &ssx_modtool::content::modtool::check::Report) -> usize {
-    use ssx_modtool::content::modtool::report;
+fn print_findings(dir: &Path, report: &ssx_modtool::check::Report) -> usize {
+    use ssx_modtool::report;
     for f in &report.checked.findings {
         println!("{}", report::human_line(dir, f));
     }
@@ -226,7 +226,7 @@ impl ModCommand {
 }
 
 pub fn run_mod(command: ModCommand) -> Result<()> {
-    use ssx_modtool::content::modtool::{self, check};
+    use ssx_modtool::check;
     let app = if command.writes_app_folder() {
         ssx_assets::app_folder::checked()
     } else {
@@ -251,8 +251,8 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
         ModCommand::New { name, template, out, data, drop, list, format } => {
             if list {
                 match format.unwrap_or(FormatArg::Human) {
-                    FormatArg::Human => modtool::templates::list_lines().iter().for_each(|l| println!("{l}")),
-                    FormatArg::Json => println!("{}", modtool::templates::list_json()),
+                    FormatArg::Human => ssx_modtool::templates::list_lines().iter().for_each(|l| println!("{l}")),
+                    FormatArg::Json => println!("{}", ssx_modtool::templates::list_json()),
                 }
                 return Ok(());
             }
@@ -263,7 +263,7 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
                 |p: &Path| ssx_core::text::shown_max(&p.to_string_lossy(), ssx_core::text::PATH_CHARS).to_string();
             match (info.needs.drop, drop) {
                 (true, Some(drop)) => {
-                    let root = modtool::new_layout(&name, &drop, &out, &data)?;
+                    let root = ssx_modtool::new_layout(&name, &drop, &out, &data)?;
                     println!("{}: a layout on {}: {}", shown(&root), ssx_core::text::shown(&drop), info.made);
                     return Ok(());
                 }
@@ -271,16 +271,16 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
                 (false, Some(_)) => anyhow::bail!("--drop is for a template on a disc drop (--template layout)"),
                 (false, None) => {}
             }
-            let root = modtool::new_package(&name, template, &out, &data)?;
+            let root = ssx_modtool::new_package(&name, template, &out, &data)?;
             println!("{}: {}", shown(&root), info.made);
         }
         ModCommand::Check { dir, format, check } => {
             if let FormatArg::Json = format {
-                modtool::report::json_package(&dir).map_err(anyhow::Error::msg)?;
+                ssx_modtool::report::json_package(&dir).map_err(anyhow::Error::msg)?;
             }
             let (data, dlc) = (check.data(), check.dlc(&app));
             let opts = options(&check, &app, &data, dlc.as_deref());
-            let report = if modtool::reads_as_archive(&dir)? {
+            let report = if ssx_modtool::reads_as_archive(&dir)? {
                 check::check_archive(&dir, &opts)?
             } else {
                 check::check(&dir, &opts)?
@@ -288,7 +288,7 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
             let errors = match format {
                 FormatArg::Human => print_findings(&dir, &report),
                 FormatArg::Json => {
-                    let document = modtool::report::json_document(&dir, &report).map_err(anyhow::Error::msg)?;
+                    let document = ssx_modtool::report::json_document(&dir, &report).map_err(anyhow::Error::msg)?;
                     println!("{document}");
                     report.checked.errors()
                 }
@@ -302,14 +302,14 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
         }
         ModCommand::Tree { package, format, check } => {
             if let FormatArg::Json = format {
-                modtool::report::json_package(&package).map_err(anyhow::Error::msg)?;
+                ssx_modtool::report::json_package(&package).map_err(anyhow::Error::msg)?;
             }
             let tree =
-                modtool::tree::tree(&package, &options(&check, &app, &check.data(), check.dlc(&app).as_deref()))?;
+                ssx_modtool::tree::tree(&package, &options(&check, &app, &check.data(), check.dlc(&app).as_deref()))?;
             match format {
-                FormatArg::Human => modtool::tree::human_lines(&tree).iter().for_each(|l| println!("{l}")),
+                FormatArg::Human => ssx_modtool::tree::human_lines(&tree).iter().for_each(|l| println!("{l}")),
                 FormatArg::Json => {
-                    let document = modtool::tree::json_document(&package, &tree).map_err(anyhow::Error::msg)?;
+                    let document = ssx_modtool::tree::json_document(&package, &tree).map_err(anyhow::Error::msg)?;
                     println!("{document}");
                 }
             }
@@ -322,19 +322,19 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
             }
         }
         ModCommand::Defs { dir, side, script_check } => {
-            let sides: Vec<modtool::defs::Side> = side
+            let sides: Vec<ssx_modtool::defs::Side> = side
                 .iter()
                 .map(|s| match s {
-                    SideArg::Client => modtool::defs::Side::Client,
-                    SideArg::Server => modtool::defs::Side::Server,
+                    SideArg::Client => ssx_modtool::defs::Side::Client,
+                    SideArg::Server => ssx_modtool::defs::Side::Server,
                 })
                 .collect();
-            for path in modtool::defs::write_defs(&dir, &sides, script_check.as_deref())? {
+            for path in ssx_modtool::defs::write_defs(&dir, &sides, script_check.as_deref())? {
                 println!("{}", ssx_core::text::shown_max(&path.to_string_lossy(), ssx_core::text::PATH_CHARS));
             }
         }
         ModCommand::Pack { dir, out, check } => {
-            let (report, packed) = modtool::pack::pack(
+            let (report, packed) = ssx_modtool::pack::pack(
                 &dir,
                 out.as_deref(),
                 &options(&check, &app, &check.data(), check.dlc(&app).as_deref()),
@@ -354,7 +354,7 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
         }
         ModCommand::Rival { dir, event, save, name, character, catchup, start, row, force, check } => {
             let event: ssx_content::ContentId = event.parse().map_err(|e| anyhow::anyhow!("{event:?}: {e}"))?;
-            let x = modtool::rival::RivalExport {
+            let x = ssx_modtool::rival::RivalExport {
                 dir: &dir,
                 save: &save,
                 event: &event,
@@ -366,7 +366,7 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
                 force,
             };
             let exported =
-                modtool::rival::export(&x, &options(&check, &app, &check.data(), check.dlc(&app).as_deref()))?;
+                ssx_modtool::rival::export(&x, &options(&check, &app, &check.data(), check.dlc(&app).as_deref()))?;
             print_findings(&dir, &exported.report);
             let Some(done) = exported.kept else {
                 anyhow::bail!(
@@ -385,8 +385,8 @@ pub fn run_mod(command: ModCommand) -> Result<()> {
                 let dir = backup::BACKUPS_DIR;
                 println!("your saves and settings (version {}) were copied to {dir}/{}", made.version(), made.name);
             }
-            let done = modtool::install(&package, &app, replace, disabled)?;
-            for line in modtool::install_report(&done, &app) {
+            let done = ssx_modtool::install(&package, &app, replace, disabled)?;
+            for line in ssx_modtool::install_report(&done, &app) {
                 println!("{}", ssx_core::text::Text::new(line));
             }
             if let Some((_, aside)) = &done.previous {

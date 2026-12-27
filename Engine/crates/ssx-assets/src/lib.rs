@@ -1,32 +1,34 @@
 #[cfg(feature = "pipeline")]
-pub mod actors;
+mod actors;
 #[cfg(feature = "pipeline")]
-pub mod anim;
+mod anim;
 pub mod app_folder;
 #[cfg(feature = "pipeline")]
 pub mod career;
 #[cfg(feature = "pipeline")]
 pub mod content;
+#[cfg(feature = "pipeline")]
 pub mod export_index;
 pub use ssx_rules::data_roots;
 #[cfg(test)]
 pub(crate) static OVERLAY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod disc;
-pub mod sfx;
-pub mod song_info;
-pub use ssx_config::{display, port_options, settings_file};
 #[cfg(feature = "pipeline")]
-pub use ssx_config::{mod_menus, mods_told};
+mod effects;
 #[cfg(feature = "pipeline")]
-pub mod effects;
-#[cfg(feature = "pipeline")]
-pub mod landscape;
+mod landscape;
 #[cfg(feature = "pipeline")]
 pub mod profiles;
 #[cfg(feature = "pipeline")]
-pub mod track;
+pub mod sfx;
 #[cfg(feature = "pipeline")]
-pub mod vaults;
+pub mod song_info;
+#[cfg(feature = "pipeline")]
+mod track;
+#[cfg(feature = "pipeline")]
+mod vaults;
+#[cfg(feature = "pipeline")]
+pub mod web_drops;
 
 #[cfg(feature = "pipeline")]
 pub use actors::{character, ghosts, helicopter, nis};
@@ -36,7 +38,7 @@ pub use anim::{
     rigamate, tags,
 };
 #[cfg(feature = "pipeline")]
-pub use disc::{copy, folder, owned};
+pub use disc::{copy, folder, owned, title_data};
 pub use disc::{exe, setup, subset};
 #[cfg(feature = "pipeline")]
 pub use effects::{

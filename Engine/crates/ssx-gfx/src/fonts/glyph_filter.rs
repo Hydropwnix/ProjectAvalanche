@@ -238,7 +238,7 @@ mod tests {
     use ssx_formats::gfx::shape::Shape;
 
     fn box_font(w: i32, h: i32) -> Font {
-        let records = crate::display::tests::rect_shape(1, w, h).shape.records;
+        let records = crate::testkit::rect_shape(1, w, h).shape.records;
         Font {
             version: 2,
             id: 1,

@@ -44,14 +44,14 @@ pub struct AvalancheSounds {
 pub fn ui_drop_warning(big_root: &std::path::Path, ui_drop: u32) -> anyhow::Result<i32> {
     use anyhow::Context as _;
     use ssx_formats::attrib::collection;
-    let (cols, decoded, index) = crate::content::data::events::read_attribdb(big_root)?;
-    let class = crate::vault_db::fnv1("ui_drop");
+    let (cols, decoded, index) = ssx_assets::content::data::events::read_attribdb(big_root)?;
+    let class = ssx_assets::vault_db::fnv1("ui_drop");
     let w = match index.get(&(class, ui_drop)) {
         Some(&i) => collection::with_inherited(&cols, &decoded, &index, i)?
             .into_iter()
             .find_map(|(_, f)| warning(&f.data, f.key))
             .unwrap_or(0),
-        None => crate::vault_db::with_all_db(big_root, |db| {
+        None => ssx_assets::vault_db::with_all_db(big_root, |db| {
             let w = db
                 .fields(class, ui_drop)
                 .with_context(|| format!("no ui_drop {ui_drop:#010x}"))?
@@ -66,7 +66,7 @@ pub fn ui_drop_warning(big_root: &std::path::Path, ui_drop: u32) -> anyhow::Resu
 
 fn warning(data: &ssx_formats::attrib::FieldData, key: u32) -> Option<i32> {
     use ssx_formats::attrib::Value;
-    match crate::vault_db::single(data) {
+    match ssx_assets::vault_db::single(data) {
         Some(Value::Raw { bytes, .. }) if key == 0x9A4C_11BE && bytes.len() == 4 => {
             Some(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
         }

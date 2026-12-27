@@ -52,6 +52,12 @@ impl GameContent {
         if any(&[Kind::Particles]) {
             let _ = self.particles_index();
         }
+        if any(&[Kind::Sound]) {
+            let _ = self.disc_sounds();
+        }
+        if any(&[Kind::Music]) {
+            let _ = self.disc_music();
+        }
         if any(&crate::content::characters::RIDER_KINDS) {
             let _ = self.disc_riders();
         }

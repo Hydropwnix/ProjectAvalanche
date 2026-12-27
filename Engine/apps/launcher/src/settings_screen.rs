@@ -1,3 +1,4 @@
+mod account;
 mod data;
 mod data_words;
 mod display;
@@ -79,6 +80,7 @@ impl Launcher {
                     tab,
                     SettingsTab::Controls
                         | SettingsTab::Profiles
+                        | SettingsTab::Account
                         | SettingsTab::Storage
                         | SettingsTab::Troubleshooting
                         | SettingsTab::About
@@ -102,6 +104,7 @@ impl Launcher {
             SettingsTab::Controls => self.controls_table(),
             SettingsTab::Gameplay => self.gameplay_table(),
             SettingsTab::Profiles => self.profiles_table(),
+            SettingsTab::Account => self.account_table(),
             SettingsTab::Privacy => self.privacy_table(),
             SettingsTab::Updates => self.updates_table(),
             SettingsTab::Launcher => self.launcher_table(),
@@ -144,6 +147,7 @@ impl Launcher {
         let done = self.apply_display(ctx, key, &input)
             || self.apply_game(key, &input)
             || self.apply_player(ctx, key, &input)
+            || self.apply_account(ctx, key, &input)
             || self.apply_launcher(ctx, key, &input)
             || self.apply_data(ctx, key, &input)
             || self.apply_help(ctx, key, &input);
@@ -171,8 +175,8 @@ impl Launcher {
                 (s.music, s.music_volume, s.sfx, s.sfx_volume) = (d.music, d.music_volume, d.sfx, d.sfx_volume);
             }
             SettingsTab::Gameplay => {
-                (s.language, s.range_movies, s.boot_movie, s.menu_focus, s.button_icons) =
-                    (d.language, d.range_movies, d.boot_movie, d.menu_focus, d.button_icons);
+                (s.language, s.range_movies, s.menu_focus, s.button_icons) =
+                    (d.language, d.range_movies, d.menu_focus, d.button_icons);
                 (s.camera_cycle_forward, s.smooth_close_camera, s.keep_camera) =
                     (d.camera_cycle_forward, d.smooth_close_camera, d.keep_camera);
                 (s.globe_memory, s.gear_by_perk) = (d.globe_memory, d.gear_by_perk);

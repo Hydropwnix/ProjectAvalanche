@@ -1,6 +1,6 @@
 [package]
 name = "avalanche-movie"
-description = "The `avalanche-movie` helper: Project Avalanche's sandboxed movie decoder, and its sandbox probe."
+description = "The movie decoder's program, `avalanche-movie`: the sandboxed decoder every program that plays or checks a mod movie starts from beside itself, and its sandbox proof's probe (port feature: modding)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,8 @@ publish.workspace = true
 sandbox-probe = []
 
 [dependencies]
-ssx-core.workspace = true
 ssx-movie.workspace = true
+ssx-core.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]

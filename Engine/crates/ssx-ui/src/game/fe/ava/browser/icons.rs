@@ -6,8 +6,8 @@ use ssx_net_join::browse::refresh::{Ask, Refresher};
 use ssx_net_join::browse::{Entry, State};
 use ssx_net_proto::icon::{ICON_SIDE, Icon};
 
-use crate::assets::image::ImageData;
 use crate::avm1::Ctx;
+use crate::image::ImageData;
 
 // PORT(choice): 64 icons (a session browses tens of servers; 64 × 36 KiB of pixels); tuning: the browser over real
 // lists (how many servers a player selects in a run); the original has no server browser.

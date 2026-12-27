@@ -28,9 +28,9 @@ impl TrackAudioInfo {
 }
 
 pub fn track_audio_info(big_root: &Path, track: &str) -> Result<TrackAudioInfo> {
-    use crate::vault_db::{fnv1, single, single_text};
+    use ssx_assets::vault_db::{fnv1, single, single_text};
     use ssx_formats::attrib::Value;
-    crate::vault_db::with_all_db(big_root, |db| {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
         let want = fnv1(&format!("{track}_track"));
         let mut peaks = Vec::new();
         for (key, _) in db.collections_of_all(fnv1("ge_drop")) {
@@ -120,15 +120,15 @@ impl RiderAudioInfo {
 }
 
 pub fn rider_audio_info(big_root: &Path, character: &str) -> Result<RiderAudioInfo> {
-    use crate::vault_db::{fnv1, single, single_text};
+    use ssx_assets::vault_db::{fnv1, single, single_text};
     use ssx_formats::attrib::Value;
-    let voice = crate::content::GameContent::of(big_root).voice_of(character);
+    let voice = ssx_assets::content::GameContent::of(big_root).voice_of(character);
     let name = match voice.as_str() {
         "travisrice" => "travis",
         "ty" => "tyler",
         n => n,
     };
-    crate::vault_db::with_all_db(big_root, |db| {
+    ssx_assets::vault_db::with_all_db(big_root, |db| {
         let key = fnv1(name);
         let fields = db.fields(fnv1("character"), key).with_context(|| format!("character/{name} missing"))?;
         let info = fields

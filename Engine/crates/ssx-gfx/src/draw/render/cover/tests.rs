@@ -35,7 +35,7 @@ fn opaque_black() -> Paint {
 
 #[test]
 fn only_an_opaque_rectangle_over_the_whole_stage_covers_it() {
-    let lib = crate::display::tests::empty_lib();
+    let lib = crate::testkit::empty_lib();
     let mut b = OpaqueBitmaps::default();
     let full = rect(STAGE);
     assert!(list(vec![draw(full.clone(), opaque_black())]).covers_stage(&lib, &mut b));
@@ -85,7 +85,7 @@ fn only_an_opaque_rectangle_over_the_whole_stage_covers_it() {
 
 #[test]
 fn a_bitmap_covers_only_when_every_texel_is_opaque() {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = crate::testkit::empty_lib();
     let mut rgba = vec![255u8; 4 * 4 * 4];
     lib.add_image_movie("opaque.png", ImageData { width: 4, height: 4, rgba: rgba.clone(), source: "o".into() })
         .unwrap();

@@ -1,0 +1,19 @@
+[package]
+name = "ssx-bevy-core"
+description = "The game on Bevy, its shared foundations: frame tasks, ordered load pools, the level schedules, the ride's and the cameras' shared types."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+bevy = { workspace = true, features = ["std", "multi_threaded", "async_executor", "bevy_render", "bevy_log"] }
+ssx-physics.workspace = true
+ssx-formats.workspace = true
+
+[lints]
+workspace = true

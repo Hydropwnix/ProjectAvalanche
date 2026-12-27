@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::anim_db::{Asset, AssetDb};
+use ssx_assets::anim_db::{Asset, AssetDb};
 
 pub const ANT_TAGS_SYSTEM: i64 = 4139;
 

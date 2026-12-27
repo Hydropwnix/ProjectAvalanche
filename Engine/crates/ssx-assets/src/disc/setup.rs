@@ -34,6 +34,13 @@ pub const SSX_PE_NAME: &str = "ssxvzf.exe";
 pub const MARKER: &str = "setup.json";
 pub const MARKER_FORMAT: u64 = 2;
 pub const MOVIE_DIR: &str = "data/common/fmv";
+// PORT(choice): the setup copies the disc's default.xex (9 580 544 bytes) into the data folder, checked by the content
+// index like the movies, so the game can read the achievements' names, texts, gamerscore and pictures from the
+// executable's resource 4541096D without the image; the port runs none of its code. The console's system read that
+// resource from the disc's executable itself (XAM, for the guide's achievement screens and toasts).
+pub const EXECUTABLE: &str = "default.xex";
+pub const EXECUTABLE_ROW: &str = "disc/default.xex";
+pub const MARKER_EXECUTABLE: &str = "executable";
 
 pub fn big_root(out: &Path) -> PathBuf {
     out.join("big")
@@ -72,7 +79,7 @@ pub fn launcher_data_dir() -> PathBuf {
 }
 
 pub fn data_dir_of(app: &Path) -> PathBuf {
-    crate::settings_file::read_object(&app.join("settings.json"))
+    ssx_config::settings_file::read_object(&app.join("settings.json"))
         .ok()
         .and_then(|m| m.get("game_data")?.as_str().map(PathBuf::from))
         .filter(|p| p.is_absolute())
@@ -171,6 +178,9 @@ pub struct Summary {
     pub movies_written: usize,
     pub movies_kept: usize,
     pub movies_replaced: usize,
+    pub executable_written: usize,
+    pub executable_kept: usize,
+    pub executable_replaced: usize,
     pub content_files: usize,
 }
 

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use ssx_assets::sfx::settings;
 
 use crate::sfx_aems::{Aems, Bank, CsisHandle, FRAME_SAMPLES, tick_frames};
 use crate::sfx_mixer::Mixer;
@@ -8,12 +9,12 @@ use crate::sfx_tuna::{CallKind, Tuna};
 
 pub use banks::*;
 pub use mix::*;
-pub use ssx_assets::sfx::{settings, store};
 
 mod banks;
 pub mod frontend;
 mod frontend_tables;
 pub mod heli;
+pub mod intro;
 mod mix;
 pub mod movie;
 pub mod music_pause;

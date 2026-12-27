@@ -118,6 +118,8 @@ fn run_with(options: ServerOptions, on_started: impl FnOnce(&Started)) -> Result
         crate::title_update::load(&config, &options.data_dir, &crate::rules::folder(&config, &options.data_dir))
             .map_err(StartError::Other)?;
     if matches!(options.rules, crate::rules::RulesSource::Config) {
+        crate::rules::folder_ready(&crate::rules::folder(&config, &options.data_dir)).map_err(StartError::Other)?;
+        title_update.require_3_02().map_err(StartError::Other)?;
         title_update.mount();
     }
     let rules_folder = matches!(options.rules, crate::rules::RulesSource::Config)

@@ -1,10 +1,10 @@
 use std::path::Path;
 
 use anyhow::{Result, bail};
+use ssx_assets::vault_db::{Db, single};
 use ssx_formats::attrib::Value;
 
 use super::pan3d::Packet;
-use crate::vault_db::{Db, single};
 
 type V3 = [f32; 3];
 
@@ -183,7 +183,7 @@ impl EmitterTable {
     }
 
     pub fn load(big_root: &Path) -> Result<Self> {
-        crate::vault_db::with_all_db(big_root, Self::read)
+        ssx_assets::vault_db::with_all_db(big_root, Self::read)
     }
 }
 

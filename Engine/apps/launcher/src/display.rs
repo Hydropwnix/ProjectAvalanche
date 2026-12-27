@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use ssx_assets::display::{DisplayList, MAX_LIST_BYTES};
+use ssx_config::display::{DisplayList, MAX_LIST_BYTES};
 
 use crate::jobs::Background;
 

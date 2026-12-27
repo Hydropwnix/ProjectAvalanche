@@ -310,7 +310,7 @@ mod tests {
     use crate::library::{Character, FrameDef, MovieDef, TimelineDef};
 
     fn library() -> Library {
-        let mut lib = crate::display::tests::empty_lib();
+        let mut lib = crate::testkit::empty_lib();
         let font = Font {
             version: 3,
             id: 1,
