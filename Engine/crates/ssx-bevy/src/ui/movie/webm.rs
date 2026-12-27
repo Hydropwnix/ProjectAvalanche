@@ -6,7 +6,7 @@ use bevy::prelude::{Assets, Handle, Image};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use ssx_assets::content::GameContent;
 use ssx_assets::content::fmv::Fmv;
-use ssx_assets::sfx::movie::MovieAudio;
+use ssx_audio::sfx::movie::MovieAudio;
 use ssx_content::movie::Limits;
 use ssx_movie::Threads;
 use ssx_movie::play::{AudioSink, Playback};

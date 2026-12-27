@@ -1,12 +1,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
-use ssx_assets::content::audio::stream::MusicStream;
-use ssx_assets::musicbox::MUSIC_SUBMIX_LEVEL;
+use ssx_audio::content::audio::stream::MusicStream;
+use ssx_audio::musicbox::MUSIC_SUBMIX_LEVEL;
 
 use super::discard;
 
-const RATE: f32 = ssx_assets::content::audio::stream::MUSIC_RATE as f32;
+const RATE: f32 = ssx_audio::content::audio::stream::MUSIC_RATE as f32;
 const VOLUME_RAMP: f32 = 0.02;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -309,7 +309,7 @@ pub(crate) fn render_bus(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ssx_assets::content::audio::stream::FrameSource;
+    use ssx_audio::content::audio::stream::FrameSource;
 
     struct Silence(u64);
 

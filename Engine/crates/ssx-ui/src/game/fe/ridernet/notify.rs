@@ -41,7 +41,7 @@ pub struct Notifications {
     held: Vec<Notification>,
     music_timer: f32,
     selections_seen: Option<u32>,
-    pub song: Option<ssx_assets::musicbox::NowPlaying>,
+    pub song: Option<ssx_audio::musicbox::NowPlaying>,
     pub song_card_held: bool,
 }
 
@@ -92,7 +92,7 @@ impl Notifications {
         self.music_timer = MUSIC_DELAY;
     }
 
-    pub fn now_playing_step(&mut self, dt: f32) -> Option<ssx_assets::musicbox::NowPlaying> {
+    pub fn now_playing_step(&mut self, dt: f32) -> Option<ssx_audio::musicbox::NowPlaying> {
         if self.music_timer <= 0.0 {
             return None;
         }
@@ -267,7 +267,7 @@ fn record_text(text: &str, max: usize) -> String {
 pub fn song_notification(
     loc: &mut Localization,
     glyphs: Option<&std::collections::BTreeSet<char>>,
-    song: &ssx_assets::musicbox::NowPlaying,
+    song: &ssx_audio::musicbox::NowPlaying,
 ) -> Notification {
     let artist = crate::game::fe::ava::shown(&info_text(&song.artist, 0x32), glyphs);
     let title = crate::game::fe::ava::shown(&info_text(&song.title, 0xFA), glyphs);
@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_selection_posts_the_song_after_half_a_second() {
-        use ssx_assets::musicbox::NowPlaying;
+        use ssx_audio::musicbox::NowPlaying;
         let mut q = Notifications::default();
         q.music_selections(3);
         assert!(q.now_playing_step(1.0).is_none(), "the first report only sets the count");

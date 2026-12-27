@@ -348,7 +348,7 @@ fn tracks(c: &mut Catalogue, idx: &VaultIndex, big: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn track_source(big: &Path, folder: &Path) -> String {
+pub fn track_source(big: &Path, folder: &Path) -> String {
     if folder.starts_with(big) {
         return rel(big, folder);
     }

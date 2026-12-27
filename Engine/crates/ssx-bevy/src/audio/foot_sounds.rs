@@ -8,11 +8,11 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::sync::{Arc, OnceLock};
 
-use ssx_assets::sfx::{SCRIPT_EMITTER, SfxEngine};
-use ssx_assets::sfx_dsp::sound3d::Emitter;
-use ssx_assets::sfx_game::SurfaceWeights;
-use ssx_assets::sfx_mixer::Mixer;
-use ssx_assets::sfx_override::Samples48;
+use ssx_audio::sfx::{SCRIPT_EMITTER, SfxEngine};
+use ssx_audio::sfx_dsp::sound3d::Emitter;
+use ssx_audio::sfx_game::SurfaceWeights;
+use ssx_audio::sfx_mixer::Mixer;
+use ssx_audio::sfx_override::Samples48;
 use ssx_physics::foot::{MAX_BALLS, Snowball, Struck};
 
 const RATE: f32 = 48_000.0;
@@ -530,7 +530,7 @@ impl Voices for Mixer {
 impl FootSounds {
     pub fn play(&mut self, engine: &mut SfxEngine, tag: &str, weights: &SurfaceWeights) -> bool {
         if tag.starts_with("OnFoot_Axe") {
-            let class = ssx_assets::sfx_game::SurfaceSummary::new(weights).class(0, &engine.tuning).clamp(1, 4);
+            let class = ssx_audio::sfx_game::SurfaceSummary::new(weights).class(0, &engine.tuning).clamp(1, 4);
             if let Some(h) = engine.call("SFX_Ice_Axe_Impact", &[AXE_STRIKE, class]) {
                 engine.stop(h);
             }

@@ -1,4 +1,4 @@
-use ssx_assets::musicbox::opener;
+use ssx_audio::musicbox::opener;
 use ssx_content::audio::opener::{Day, Marks, mark};
 use ssx_content::profile_state::ModState;
 

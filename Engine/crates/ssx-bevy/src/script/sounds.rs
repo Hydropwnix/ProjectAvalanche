@@ -3,13 +3,14 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use ssx_assets::sfx::{SCRIPT_BUSES, SCRIPT_EMITTER, SCRIPT_ORIGIN};
-use ssx_assets::sfx_dsp::sound3d::Emitter;
-use ssx_assets::sfx_override::OverrideSound;
+use ssx_audio::sfx::{SCRIPT_BUSES, SCRIPT_EMITTER, SCRIPT_ORIGIN};
+use ssx_audio::sfx_dsp::sound3d::Emitter;
+use ssx_audio::sfx_override::OverrideSound;
 use ssx_content::{BASE_NAMESPACE, ContentId};
 use ssx_script::host::game::SoundOrder;
 
 use crate::audio::music::GameAudio;
+use ssx_audio::AudioContent;
 
 const MAX_HELD: usize = 64;
 const MAX_HELD_BYTES: usize = 128 << 20;
@@ -292,7 +293,7 @@ pub(super) fn play(
 }
 
 fn play_on(
-    engine: Option<&mut ssx_assets::sfx::SfxEngine>,
+    engine: Option<&mut ssx_audio::sfx::SfxEngine>,
     b: &mut ScriptBuses,
     orders: Orders,
     out: &mut Played,

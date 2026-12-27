@@ -40,7 +40,7 @@ pub const ITEMS: [Item; 16] = [
     item("identity.key", false, "your online identity"),
     item("known_servers.txt", false, "the servers' keys you trusted"),
     item("servers.json", false, "your favourite servers"),
-    item(crate::content::export::EXPORTS_FILE, false, "your exports' records"),
+    item(crate::export_index::EXPORTS_FILE, false, "your exports' records"),
 ];
 pub const SETTINGS: &str = "settings.json";
 pub const GAME_DATA: &str = "GameData";

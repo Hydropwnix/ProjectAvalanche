@@ -194,7 +194,7 @@ fn character(
             at.error(&file, format!("{key} = {v}: not one of the disc's riders"));
         }
     }
-    let speech = if def.voice_lines.is_empty() { None } else { content.disc_sounds() };
+    let speech = if def.voice_lines.is_empty() { None } else { ssx_audio::content::audio::disc_sounds_of(content) };
     for (event, sound) in &def.voice_lines {
         if speech.as_ref().is_none_or(|s| s.get(event).is_none()) {
             at.error(&file, format!("[voice_lines] {event}: not a speech event of the base game"));

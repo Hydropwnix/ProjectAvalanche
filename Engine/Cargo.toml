@@ -8,6 +8,7 @@ members = [
     "crates/ssx-gameplay",
     "crates/ssx-ui",
     "crates/ssx-gfx",
+    "crates/ssx-audio",
     "crates/ssx-config",
     "crates/ssx-modtool",
     "crates/ssx-lua",
@@ -57,6 +58,7 @@ ssx-physics = { path = "crates/ssx-physics" }
 ssx-gameplay = { path = "crates/ssx-gameplay" }
 ssx-ui = { path = "crates/ssx-ui" }
 ssx-gfx = { path = "crates/ssx-gfx" }
+ssx-audio = { path = "crates/ssx-audio" }
 ssx-config = { path = "crates/ssx-config" }
 ssx-modtool = { path = "crates/ssx-modtool" }
 ssx-lua = { path = "crates/ssx-lua" }

@@ -7,7 +7,7 @@ use ssx_content::Kind;
 use super::vaults::{archives, files_with_ext, rel};
 use super::{Catalogue, DataDirs, path_segments, segment};
 
-pub(super) fn members(big: &Path, root: &str, ext: &str) -> Result<BTreeMap<String, Vec<PathBuf>>> {
+pub fn members(big: &Path, root: &str, ext: &str) -> Result<BTreeMap<String, Vec<PathBuf>>> {
     let mut out: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     for a in archives(big)? {
         let base = a.join(root);
@@ -236,7 +236,7 @@ fn music(c: &mut Catalogue, big: &Path) -> Result<()> {
     let info = members(big, "data/xenon/audio/music", "bin")?;
     if let Some(holders) = info.get("music_musicboxsonginfo") {
         let path = &holders[0];
-        for s in crate::musicbox::parse_song_info(&std::fs::read(path)?)? {
+        for s in crate::song_info::parse_song_info(&std::fs::read(path)?)? {
             c.add(Kind::Music, &format!("licensed/{}", s.id), format!("{}#MBSI {}", rel(big, path), s.id));
         }
     } else {

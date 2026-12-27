@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow};
 use bevy::prelude::{error, info, warn};
 use ssx_assets::career::Profile;
 use ssx_assets::career::save::{SaveExtras, SaveSchema};
-use ssx_assets::musicbox::opener::Opener;
+use ssx_audio::musicbox::opener::Opener;
 use ssx_content::audio::opener::mark;
 use ssx_content::profile_state::ModState;
 use ssx_ui::game::GameUi;
@@ -247,7 +247,7 @@ impl SaveSlot {
         game: &mut GameUi,
         profile: Profile,
         big_root: &Path,
-    ) -> Option<ssx_assets::sfx::settings::AudioSettings> {
+    ) -> Option<ssx_audio::sfx::settings::AudioSettings> {
         let stored_audio = self.extras.audio_settings();
         if let Some(fe) = game.fe.as_mut() {
             fe.profile = profile;

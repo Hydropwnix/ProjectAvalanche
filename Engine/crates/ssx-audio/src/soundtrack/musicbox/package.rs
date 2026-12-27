@@ -6,7 +6,7 @@ use ssx_content::audio::music::{LoopRegion, Song as SongDef};
 use super::{MusicBox, RaceEvent, Song, select_levelled};
 use crate::content::audio::{MusicFile, MusicPlan};
 
-pub const FIRST_PACKAGE_SONG: u32 = 0xF000_0000;
+pub use ssx_assets::song_info::FIRST_PACKAGE_SONG;
 
 #[derive(Clone, Debug)]
 pub struct SongAudio {

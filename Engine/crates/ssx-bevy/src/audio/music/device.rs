@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use ssx_assets::sfx::output::feed::{ALSA_ORDER, DeviceFeed, DeviceFormat, IN_ORDER};
-use ssx_assets::sfx::output::sim::{SimDevice, SimSpec};
-use ssx_assets::sfx::output::{Output, RATE, stats};
+use ssx_audio::sfx::output::feed::{ALSA_ORDER, DeviceFeed, DeviceFormat, IN_ORDER};
+use ssx_audio::sfx::output::sim::{SimDevice, SimSpec};
+use ssx_audio::sfx::output::{Output, RATE, stats};
 
 // PORT(choice): 0.05 s of device buffer; tuning: the player logs' `audio:` lines from more machines
 // (`SSX_AUDIO_BUFFER=<frames>` tries another); the console's XAudio takes 256-sample frames.
@@ -167,8 +167,8 @@ fn build(
     Ok(stream)
 }
 
-fn surround_order(host: &str, channels: u16) -> Option<[usize; ssx_assets::sfx::output::DAC_CHANNELS]> {
-    if usize::from(channels) < ssx_assets::sfx::output::DAC_CHANNELS {
+fn surround_order(host: &str, channels: u16) -> Option<[usize; ssx_audio::sfx::output::DAC_CHANNELS]> {
+    if usize::from(channels) < ssx_audio::sfx::output::DAC_CHANNELS {
         return None;
     }
     match host {
@@ -350,7 +350,7 @@ pub fn watch(mut device: ResMut<AudioDevice>) {
         info!(
             "audio: a frame mixed now is heard {:.1} ms later (the lead {} frames beyond a pull, the device's delay by \
              {device})",
-            ssx_assets::sfx::output::delay().as_secs_f64() * 1e3,
+            ssx_audio::sfx::output::delay().as_secs_f64() * 1e3,
             stats::LEAD.load(Relaxed)
         );
     }

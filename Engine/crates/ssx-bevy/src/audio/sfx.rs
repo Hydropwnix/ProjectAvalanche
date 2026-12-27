@@ -2,11 +2,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use ssx_assets::sfx::heli::HeliSounds;
-use ssx_assets::sfx::speech::context::SpeechRandom;
-use ssx_assets::sfx::{RiderAudioInfo, SfxEngine, TrackAudioInfo, rider_audio_info, riding_banks, track_audio_info};
-use ssx_assets::sfx_avalanche::AvalancheSounds;
-use ssx_assets::sfx_game::{EnvironmentSounds, RiderSounds};
+use ssx_audio::sfx::heli::HeliSounds;
+use ssx_audio::sfx::speech::context::SpeechRandom;
+use ssx_audio::sfx::{RiderAudioInfo, SfxEngine, TrackAudioInfo, rider_audio_info, riding_banks, track_audio_info};
+use ssx_audio::sfx_avalanche::AvalancheSounds;
+use ssx_audio::sfx_game::{EnvironmentSounds, RiderSounds};
 
 use crate::audio::music::{GameAudio, discard, output};
 use crate::audio::sfx_input::{
@@ -14,6 +14,7 @@ use crate::audio::sfx_input::{
     drop_audio_helicopter, ended_by_death, reverb_zones, ride_audio, rider_emitters, speech_enabled, speech_pilot,
 };
 use crate::ride::Ride;
+use ssx_audio::AudioContent;
 
 #[derive(Resource)]
 pub struct Sfx {
@@ -28,9 +29,9 @@ pub struct Sfx {
     big_root: std::path::PathBuf,
     geotags_seen: usize,
     event_key: Option<u32>,
-    held: Option<ssx_assets::sfx_game::RideAudio>,
+    held: Option<ssx_audio::sfx_game::RideAudio>,
     paused_frames: u32,
-    objects: ssx_assets::sfx_game::audio_objects::AudioObjects,
+    objects: ssx_audio::sfx_game::audio_objects::AudioObjects,
     collision_impact: f32,
     character: String,
     carried: Carried,
@@ -47,7 +48,7 @@ struct RideSide {
     avalanche: AvalancheSounds,
     heli: HeliSounds,
     speech: SpeechTrack,
-    generic: ssx_assets::sfx_game::generic_object::GenericObjects,
+    generic: ssx_audio::sfx_game::generic_object::GenericObjects,
     finished: bool,
     log_from: usize,
     verbose: bool,
@@ -57,7 +58,7 @@ struct RideSide {
 }
 
 struct AudioFrame {
-    r: ssx_assets::sfx_game::RideAudio,
+    r: ssx_audio::sfx_game::RideAudio,
     paused: bool,
     events: Vec<String>,
     foot: Option<crate::audio::foot_sounds::FootFrame>,
@@ -66,7 +67,7 @@ struct AudioFrame {
     speech: SpeechIn,
     nis_message: Option<u8>,
     generic: crate::audio::sfx_input::GenericSfx,
-    heli: Option<ssx_assets::sfx::heli::HeliTransform>,
+    heli: Option<ssx_audio::sfx::heli::HeliTransform>,
     camera: Option<([f32; 3], [f32; 3])>,
     rider_position: [f32; 3],
     rider_pose: RiderPose,
@@ -238,7 +239,7 @@ struct Carried {
     speech: Option<crate::audio::sfx_input::SpeechStep>,
     trick_update: Option<(i32, i32)>,
     rider_dead: bool,
-    lands: Vec<ssx_assets::sfx_game::LandMsg>,
+    lands: Vec<ssx_audio::sfx_game::LandMsg>,
     geotags: usize,
     intro: std::collections::VecDeque<crate::audio::sfx_input::IntroFrame>,
 }
@@ -277,8 +278,8 @@ struct SpeechPending {
     lang: SpeechLanguage,
     deadly_descent: bool,
     rng: SpeechRandom,
-    race: ssx_assets::sfx::speech::game::GameInfoRace,
-    tuning: ssx_assets::sfx_game::AudioTuning,
+    race: ssx_audio::sfx::speech::game::GameInfoRace,
+    tuning: ssx_audio::sfx_game::AudioTuning,
 }
 
 pub struct SfxLevel {
@@ -291,7 +292,7 @@ pub struct SfxLevel {
     verbose: bool,
     event_key: Option<u32>,
     lang: SpeechLanguage,
-    objects: ssx_assets::sfx_game::audio_objects::AudioObjects,
+    objects: ssx_audio::sfx_game::audio_objects::AudioObjects,
     track_name: String,
     first: Option<FirstLoads>,
 }
@@ -321,7 +322,7 @@ struct StepMessages {
     speech: Option<crate::audio::sfx_input::SpeechStep>,
     rider_dead: bool,
     trick_update: Option<(i32, i32)>,
-    lands: Vec<ssx_assets::sfx_game::LandMsg>,
+    lands: Vec<ssx_audio::sfx_game::LandMsg>,
     boarders: crate::audio::sfx_input::BoarderTrack,
 }
 
@@ -331,7 +332,7 @@ impl StepMessages {
         steps: u64,
         step: impl FnOnce(&mut crate::audio::sfx_input::BoarderTrack) -> Option<crate::audio::sfx_input::SpeechStep>,
         trick_update: Option<(i32, i32)>,
-        land: Option<ssx_assets::sfx_game::LandMsg>,
+        land: Option<ssx_audio::sfx_game::LandMsg>,
     ) {
         if steps == self.through {
             return;
@@ -371,12 +372,12 @@ fn gather_step_messages(ride: Option<Res<Ride>>, sfx: Res<Sfx>, mut messages: Re
 struct SpeechRng(SpeechRandom);
 
 #[derive(Resource, Default)]
-struct SpeechRace(ssx_assets::sfx::speech::game::GameInfoRace);
+struct SpeechRace(ssx_audio::sfx::speech::game::GameInfoRace);
 
 #[derive(Resource, Default)]
 struct SpeechGameVars {
-    writer: ssx_assets::sfx::speech::game_vars::GameVars,
-    lighting: ssx_assets::sfx::speech::game_vars::LightingAudio,
+    writer: ssx_audio::sfx::speech::game_vars::GameVars,
+    lighting: ssx_audio::sfx::speech::game_vars::LightingAudio,
 }
 
 impl Default for SpeechRng {
@@ -398,7 +399,7 @@ pub fn load_level(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SfxLaunch<'a> {
     pub event_key: Option<u32>,
-    pub block: Option<&'a ssx_assets::sfx::speech::launch::LaunchBlock>,
+    pub block: Option<&'a ssx_audio::sfx::speech::launch::LaunchBlock>,
 }
 
 pub fn load_level_event(
@@ -425,7 +426,7 @@ pub fn load_level_event(
         ssx_core::eprintln!("warning: sfx: no audio game info for {character} ({e:#}); the generic one");
         RiderAudioInfo::generic()
     });
-    let nis = launch.block.and_then(|b| ssx_assets::sfx::dd_nis_descr(b, &info, lang.name()));
+    let nis = launch.block.and_then(|b| ssx_audio::sfx::dd_nis_descr(b, &info, lang.name()));
     let below = &mut |_: &str, n| ssx_assets::career::random::below(n);
     let banks = match riding_banks(big_root, &info, &rider, nis.as_deref(), below) {
         Ok(b) => b,
@@ -442,7 +443,7 @@ pub fn load_level_event(
             return None;
         }
     };
-    engine.set_tuna_projects(&ssx_assets::sfx_tuna::Project::LEVEL);
+    engine.set_tuna_projects(&ssx_audio::sfx_tuna::Project::LEVEL);
     let start = std::time::Instant::now();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
     match engine.decode_ram_sounds(threads) {
@@ -481,7 +482,7 @@ pub fn load_level_event(
     }
     let volume = std::env::var("SSX_SFX_VOLUME").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0f32).clamp(0.0, 1.0);
     ssx_core::eprintln!("sfx: {} banks ({})", banks.len(), banks.join(", "));
-    let objects = ssx_assets::sfx_game::audio_objects::AudioObjects::load(big_root).unwrap_or_else(|e| {
+    let objects = ssx_audio::sfx_game::audio_objects::AudioObjects::load(big_root).unwrap_or_else(|e| {
         ssx_core::eprintln!("warning: audio_objects unavailable: {e:#}");
         Default::default()
     });
@@ -653,7 +654,7 @@ fn ride_event(ride: &Ride, launched: Option<u32>) -> Option<ssx_physics::event::
 
 struct RideInputs {
     event: Option<ssx_physics::event::EventDef>,
-    kind: ssx_assets::sfx::speech::game::EventKind,
+    kind: ssx_audio::sfx::speech::game::EventKind,
     intro: Option<Arc<ssx_physics::nis::IntroAssets>>,
 }
 
@@ -699,18 +700,18 @@ impl FirstLoads {
 
 struct FirstFrameLoads {
     heli: u32,
-    bank: anyhow::Result<(ssx_assets::sfx_aems::Bank, ssx_assets::sfx_mixer::DecodedRam)>,
-    speech: Option<anyhow::Result<(ssx_assets::sfx::speech::Speech, ssx_assets::sfx::speech::SpeechSetup)>>,
-    lighting: Option<ssx_assets::sfx::speech::game_vars::LightingAudio>,
-    generic: Option<anyhow::Result<Vec<ssx_assets::sfx_game::generic_object::GenericPlacement>>>,
+    bank: anyhow::Result<(ssx_audio::sfx_aems::Bank, ssx_audio::sfx_mixer::DecodedRam)>,
+    speech: Option<anyhow::Result<(ssx_audio::sfx::speech::Speech, ssx_audio::sfx::speech::SpeechSetup)>>,
+    lighting: Option<ssx_audio::sfx::speech::game_vars::LightingAudio>,
+    generic: Option<anyhow::Result<Vec<ssx_audio::sfx_game::generic_object::GenericPlacement>>>,
 }
 
 impl FirstFrameLoads {
     fn load(p: SpeechPending, ride: &RideInputs, drop: Option<u32>) -> Self {
         let heli = drop_audio_helicopter(&p.big_root, ride.event.as_ref());
-        let bank = ssx_assets::sfx::heli::helicopter_bank(&p.big_root, heli).and_then(|name| {
-            let bank = ssx_assets::sfx_aems::Bank::load(&p.big_root, &name)?;
-            let ram = ssx_assets::sfx_mixer::decode_ram_sounds(&bank)?;
+        let bank = ssx_audio::sfx::heli::helicopter_bank(&p.big_root, heli).and_then(|name| {
+            let bank = ssx_audio::sfx_aems::Bank::load(&p.big_root, &name)?;
+            let ram = ssx_audio::sfx_mixer::decode_ram_sounds(&bank)?;
             Ok((bank, ram))
         });
         let speech = p.speech.then(|| {
@@ -730,14 +731,14 @@ impl FirstFrameLoads {
                 tuning: p.tuning,
             }
             .setup();
-            Ok((ssx_assets::sfx::speech::Speech::load(&p.big_root, &setup)?, setup))
+            Ok((ssx_audio::sfx::speech::Speech::load(&p.big_root, &setup)?, setup))
         });
-        let lighting = ssx_assets::sfx::speech::lighting_audio_game_info(&p.big_root)
+        let lighting = ssx_audio::sfx::speech::lighting_audio_game_info(&p.big_root)
             .inspect_err(|e| {
                 warn!("speech: no lighting audio_game_info records ({e:#}): SKY_CONDITION / TIME_OF_DAY 0")
             })
             .ok();
-        let generic = Some(ssx_assets::sfx_game::generic_object::placements(&p.big_root, &p.track_name, drop));
+        let generic = Some(ssx_audio::sfx_game::generic_object::placements(&p.big_root, &p.track_name, drop));
         Self { heli, bank, speech, lighting, generic }
     }
 
@@ -777,8 +778,8 @@ impl IntroLoad {
     fn load(big_root: &Path, ride: &RideInputs) -> Self {
         let def = ride.event.as_ref();
         let drop_warning =
-            def.and_then(|d| ssx_assets::sfx_avalanche::ui_drop_warning(big_root, d.key).ok()).unwrap_or(0);
-        let tutorial = def.is_some_and(|d| ssx_assets::musicbox::TUTORIAL_DROPS.contains(&d.key));
+            def.and_then(|d| ssx_audio::sfx_avalanche::ui_drop_warning(big_root, d.key).ok()).unwrap_or(0);
+        let tutorial = def.is_some_and(|d| ssx_audio::musicbox::TUTORIAL_DROPS.contains(&d.key));
         let scripts: &[String] = def.map_or(&[], |d| &d.scripts);
         let intro =
             crate::audio::sfx_input::IntroAudio::load(big_root, ride.intro.as_ref(), scripts).unwrap_or_else(|e| {
@@ -812,7 +813,7 @@ fn level_game_vars(
     let mut pairs = Vec::new();
     let writer = &mut vars.writer;
     if !ride.hold || ride.paused {
-        let f = ssx_assets::sfx::speech::game_vars::GameVarsIn {
+        let f = ssx_audio::sfx::speech::game_vars::GameVarsIn {
             game_mode: ui.and_then(|u| u.fe.as_ref()).map(|fe| fe.game_mode as i32),
             player: Some(crate::audio::sfx_input::player_game_vars(&ride.state, sim_dt, ride.paused)),
             survival_score: ui.map_or(0, |u| u.values.int(0x6C)),
@@ -863,7 +864,7 @@ fn drive_sfx(
     }
     let generic = loads.as_mut().and_then(|l| l.generic.take()).map(|g| match g {
         Ok(placements) => {
-            let g = ssx_assets::sfx_game::generic_object::GenericObjects::new(&placements, &sfx.objects);
+            let g = ssx_audio::sfx_game::generic_object::GenericObjects::new(&placements, &sfx.objects);
             info!("sfx: {} generic audio component(s), {} active", placements.len(), g.active());
             g
         }
@@ -926,7 +927,7 @@ fn drive_sfx(
         );
     }
     let camera = cameras.iter().next().map(|t| (t.translation().to_array(), (*t.forward()).to_array()));
-    let weather = particles.as_mut().and_then(|p| p.weather()).map(|w| ssx_assets::sfx::speech::game::WeatherMsg {
+    let weather = particles.as_mut().and_then(|p| p.weather()).map(|w| ssx_audio::sfx::speech::game::WeatherMsg {
         wind_speed: w.wind_speed(),
         precipitation: w.precipitation(),
     });
@@ -1093,7 +1094,7 @@ mod tests {
     #[test]
     fn every_step_of_a_frame_reaches_the_audio() {
         let mut m = StepMessages::default();
-        let land = |v| Some(ssx_assets::sfx_game::LandMsg { speed_into_terrain: v, crashed: false });
+        let land = |v| Some(ssx_audio::sfx_game::LandMsg { speed_into_terrain: v, crashed: false });
         m.add(1, |_| race_start(), Some((1, 2)), land(0.25));
         m.add(2, |_| Some(SpeechStep::default()), None, land(0.5));
         let taken = m.take();
@@ -1110,7 +1111,7 @@ mod tests {
     #[test]
     fn a_respawn_starts_afresh() {
         let mut m = StepMessages::default();
-        let land = Some(ssx_assets::sfx_game::LandMsg { speed_into_terrain: 0.25, crashed: false });
+        let land = Some(ssx_audio::sfx_game::LandMsg { speed_into_terrain: 0.25, crashed: false });
         m.add(10, |_| race_start(), Some((3, 4)), land);
         m.add(1, |_| Some(SpeechStep::default()), None, None);
         let taken = m.take();

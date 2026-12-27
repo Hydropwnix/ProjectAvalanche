@@ -391,7 +391,7 @@ pub struct LoadedLevel {
     pub music: Option<crate::audio::music::MusicLevel>,
     pub sfx: Option<crate::audio::sfx::SfxLevel>,
     pub game: game_level::LevelLoad,
-    pub speech_block: Option<ssx_assets::sfx::speech::launch::LaunchBlock>,
+    pub speech_block: Option<ssx_audio::sfx::speech::launch::LaunchBlock>,
 }
 
 enum WorldOp {

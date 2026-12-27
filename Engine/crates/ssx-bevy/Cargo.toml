@@ -18,6 +18,7 @@ scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-sc
 
 [dependencies]
 ssx-assets.workspace = true
+ssx-audio.workspace = true
 ssx-content = { workspace = true, features = ["shader"] }
 ssx-core = { workspace = true, features = ["log"] }
 ssx-files = { workspace = true, features = ["formats"] }

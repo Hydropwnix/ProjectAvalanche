@@ -2,18 +2,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bevy::log::info;
-use ssx_assets::content::audio::{AudioScope, MusicDecision, apply};
-use ssx_assets::musicbox::MusicBox;
+use ssx_audio::content::audio::{AudioScope, MusicDecision, apply};
+use ssx_audio::musicbox::MusicBox;
 use ssx_ui::game::fe::music::LicensedSong;
 
 use super::FrontEndAudio;
 use crate::audio::music::back_log;
+use ssx_audio::AudioContent;
 
 pub struct FrontEndReload {
     plan: Arc<MusicDecision>,
     menu_plan: Arc<MusicDecision>,
-    score: Option<anyhow::Result<ssx_assets::score::ScorePlayer>>,
-    tracks: Vec<(usize, anyhow::Result<ssx_assets::track_override::TrackOverride>)>,
+    score: Option<anyhow::Result<ssx_audio::score::ScorePlayer>>,
+    tracks: Vec<(usize, anyhow::Result<ssx_audio::track_override::TrackOverride>)>,
     pub menu_songs: Option<Vec<LicensedSong>>,
 }
 

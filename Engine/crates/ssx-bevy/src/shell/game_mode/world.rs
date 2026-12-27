@@ -76,17 +76,17 @@ pub(super) fn speech_block(
     big_root: &std::path::Path,
     track: &str,
     character: &str,
-    words: ssx_assets::sfx::speech::launch::CampaignWords,
+    words: ssx_audio::sfx::speech::launch::CampaignWords,
     required: [bool; 7],
     descriptions: [Option<u32>; ssx_ui::game::fe::setup::GEAR_TYPES],
-) -> ssx_assets::sfx::speech::launch::LaunchBlock {
-    use ssx_assets::sfx::speech::launch;
+) -> ssx_audio::sfx::speech::launch::LaunchBlock {
+    use ssx_audio::sfx::speech::launch;
     let infos = launch::gear_audio_infos(big_root)
         .inspect_err(|e| warn!("shell: speech block: no gear audio infos ({e:#})"))
         .unwrap_or_default();
     let gear = descriptions.map(|d| d.and_then(|d| infos.get(&d).copied()).unwrap_or(0));
-    let rider = ssx_assets::sfx::rider_audio_info(big_root, character).map_or(0, |r| r.key);
-    let peak = ssx_assets::sfx::track_audio_info(big_root, track).ok().map(|t| (t.dd_rider, t.dd_gear));
+    let rider = ssx_audio::sfx::rider_audio_info(big_root, character).map_or(0, |r| r.key);
+    let peak = ssx_audio::sfx::track_audio_info(big_root, track).ok().map(|t| (t.dd_rider, t.dd_gear));
     let block = launch::LaunchBlock::new(words, required, gear, rider, peak);
     info!(
         "shell: speech block (0x823F7788): chapter {} drop {}/{} dd {} hold {} gear {:?}",

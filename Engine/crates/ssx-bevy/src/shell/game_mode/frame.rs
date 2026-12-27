@@ -453,7 +453,7 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         }
     }
     if let Some(fe) = ui.fe.as_mut() {
-        let started = ssx_assets::musicbox::opener::take_started();
+        let started = ssx_audio::musicbox::opener::take_started();
         if !started.is_empty() {
             for l in crate::audio::music::opener::mark_profile(&mut fe.profile.mod_state, &started) {
                 fe.note(l);
@@ -483,8 +483,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         audio.set_level_loading(s.loading.is_some());
         if let Some(fe) = ui.fe.as_mut() {
             fe.music.controller_playing = audio.preview_playing();
-            fe.notifications.music_selections(ssx_assets::musicbox::selections());
-            fe.notifications.song = ssx_assets::musicbox::now_playing();
+            fe.notifications.music_selections(ssx_audio::musicbox::selections());
+            fe.notifications.song = ssx_audio::musicbox::now_playing();
             if fe.music.take_switches_changed() {
                 audio.set_song_switches(&fe.music.switches());
             }
@@ -514,7 +514,7 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         }
     }
     if let (Some(audio), Some(fe)) = (f.audio.as_mut(), ui.fe.as_ref()) {
-        let kind = s.launch.as_ref().map_or(1, |l| ssx_assets::sfx_game::event_kind(l.event_type as u32));
+        let kind = s.launch.as_ref().map_or(1, |l| ssx_audio::sfx_game::event_kind(l.event_type as u32));
         let nis = f.ride.as_deref().map_or(0, game_level::nis_state);
         audio.set_setting_67(ui.values.bool(0x67));
         if fe.ava.intro.holds_music() {

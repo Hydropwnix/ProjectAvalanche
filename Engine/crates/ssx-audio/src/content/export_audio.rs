@@ -85,9 +85,14 @@ pub fn export_to(big_root: &Path, id: &ContentId, out_dir: &Path, app_dir: &Path
     let mut rows = Vec::new();
     for path in &written {
         let (size, hash) = ssx_content::hash::hash_file(path).with_context(|| format!("hashing {}", path.display()))?;
-        rows.push(super::export::ExportRow { hash, size, id: id.to_string(), file: path.display().to_string() });
+        rows.push(ssx_assets::export_index::ExportRow {
+            hash,
+            size,
+            id: id.to_string(),
+            file: path.display().to_string(),
+        });
     }
-    super::export::record_exports(app_dir, &rows)?;
+    ssx_assets::export_index::record_exports(app_dir, &rows)?;
     result.map(|()| written)
 }
 

@@ -8,6 +8,7 @@ use crate::sfx_tuna::{CallKind, Tuna};
 
 pub use banks::*;
 pub use mix::*;
+pub use ssx_assets::sfx::{settings, store};
 
 mod banks;
 pub mod frontend;
@@ -19,9 +20,7 @@ pub mod music_pause;
 pub mod nis;
 pub mod output;
 pub mod presentation;
-pub mod settings;
 pub mod speech;
-pub mod store;
 pub mod tricky;
 
 pub const SCRIPT_BUSES: [&str; 8] = [

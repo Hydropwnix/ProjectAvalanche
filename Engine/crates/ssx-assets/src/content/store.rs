@@ -40,7 +40,6 @@ pub struct GameContent {
     tracks: Mutex<BTreeMap<(String, u64, u8), Arc<TrackCell>>>,
     pub(super) presets: super::presets::PresetCache,
     pub(super) levels: super::level::LevelCache,
-    pub(super) audio: super::audio::AudioCache,
     pub riders: super::characters::RiderCache,
     pub(super) m6: super::m6::UiCache,
     pub(super) fmv: super::fmv::FmvCache,
@@ -178,7 +177,6 @@ impl GameContent {
             tracks: Mutex::new(BTreeMap::new()),
             presets: Default::default(),
             levels: Default::default(),
-            audio: Default::default(),
             riders: Default::default(),
             m6: Default::default(),
             fmv: Default::default(),
@@ -254,15 +252,6 @@ impl GameContent {
             && let Ok(p) = super::particles::DiscParticles::index(&self.big_root)
         {
             registry.mount(Layer::Base, 0, Box::new(Shared(Arc::new(p))));
-            report.registry = registry.report();
-        }
-        let (sound, music) = super::audio::provides_audio(&registry);
-        if sound && let Some(s) = self.disc_sounds() {
-            registry.mount(Layer::Base, 0, Box::new(Shared(s)));
-            report.registry = registry.report();
-        }
-        if music && let Some(m) = self.disc_music() {
-            registry.mount(Layer::Base, 0, Box::new(Shared(m)));
             report.registry = registry.report();
         }
         if super::characters::RIDER_KINDS.iter().any(|&k| provides_kind(&registry, k))
@@ -377,7 +366,6 @@ impl GameContent {
     pub(super) fn mount_records(&self, registry: &mut Registry) -> bool {
         use std::sync::atomic::Ordering::AcqRel;
         let particles = self.mount_particles(registry)
-            | self.mount_audio(registry)
             | self.mount_riders(registry)
             | self.mount_m6(registry)
             | self.mount_fmv(registry)
@@ -500,11 +488,11 @@ impl GameContent {
         self.records.as_ref()
     }
 
-    pub(super) fn notice(&self, line: String) {
+    pub fn notice(&self, line: String) {
         self.push(Notice { problem: true, text: line.into() });
     }
 
-    pub(super) fn info(&self, line: String) {
+    pub fn info(&self, line: String) {
         self.push(Notice { problem: false, text: line.into() });
     }
 

@@ -9,6 +9,7 @@ use super::snapshot::{BOT_KEYS, GHOST_KEYS};
 use crate::camera::chase::SpectateTarget;
 use crate::ride::Ride;
 use crate::shell::game_mode::GameUiRes;
+use ssx_audio::AudioContent;
 
 #[derive(Resource, Default)]
 pub(crate) struct OrderState {
@@ -19,7 +20,7 @@ pub(crate) struct OrderState {
     fade_rate: f32,
     fade_colour: u32,
     pub(super) hud: HudSlot,
-    pub(super) music: MusicLoads<ssx_assets::musicbox::LicensedMusic>,
+    pub(super) music: MusicLoads<ssx_audio::musicbox::LicensedMusic>,
     music_place: Option<MusicPlace>,
 }
 
@@ -200,7 +201,7 @@ impl OrderState {
 
 pub(super) struct MusicPlace {
     pub big_root: std::path::PathBuf,
-    pub scope: Option<ssx_assets::content::audio::AudioScope>,
+    pub scope: Option<ssx_audio::content::audio::AudioScope>,
 }
 
 impl OrderState {
@@ -244,7 +245,7 @@ impl OrderState {
 fn spawn_load(
     place: Option<&MusicPlace>,
     id: &ContentId,
-) -> Result<Receiver<Result<ssx_assets::musicbox::LicensedMusic, String>>, String> {
+) -> Result<Receiver<Result<ssx_audio::musicbox::LicensedMusic, String>>, String> {
     let place = place.ok_or("no level music")?;
     let (big, scope, id) = (place.big_root.clone(), place.scope.clone(), id.clone());
     let (tx, rx) = std::sync::mpsc::channel();
@@ -260,9 +261,9 @@ fn spawn_load(
 fn load_song(
     big_root: &std::path::Path,
     id: &ContentId,
-    scope: Option<&ssx_assets::content::audio::AudioScope>,
-) -> Result<ssx_assets::musicbox::LicensedMusic, String> {
-    let mut mb = ssx_assets::musicbox::MusicBox::load(big_root).map_err(|e| format!("{e:#}"))?;
+    scope: Option<&ssx_audio::content::audio::AudioScope>,
+) -> Result<ssx_audio::musicbox::LicensedMusic, String> {
+    let mut mb = ssx_audio::musicbox::MusicBox::load(big_root).map_err(|e| format!("{e:#}"))?;
     let content = ssx_assets::content::GameContent::of(big_root);
     let song = match id.path().strip_prefix("licensed/").filter(|_| id.namespace() == ssx_content::BASE_NAMESPACE) {
         Some(n) => n.parse::<u32>().map_err(|_| format!("{id}: not a licensed song"))?,
@@ -273,7 +274,7 @@ fn load_song(
             let k = plan.music.added.iter().position(|t| t.from.id == *id);
             let k = k.ok_or_else(|| format!("{id}: the level's music plan does not take it"))?;
             let k = u32::try_from(k).map_err(|_| format!("{id}: beyond the MusicBox's ids"))?;
-            ssx_assets::musicbox::FIRST_PACKAGE_SONG.checked_add(k).ok_or_else(|| format!("{id}: beyond the ids"))?
+            ssx_audio::musicbox::FIRST_PACKAGE_SONG.checked_add(k).ok_or_else(|| format!("{id}: beyond the ids"))?
         }
     };
     if mb.song(song).is_none() {
@@ -283,7 +284,7 @@ fn load_song(
     // where it was, with its `Music` slot, so it reads through a slot of its own and the Tricky stinger and song find
     // the pool as without the script; the console's MusicBox has one player (its songs one `Music` slot of three, the
     // Tricky voices the other two) and no scripts.
-    Ok(ssx_assets::musicbox::LicensedMusic::song(mb, song).beside_the_music_pool())
+    Ok(ssx_audio::musicbox::LicensedMusic::song(mb, song).beside_the_music_pool())
 }
 
 pub(super) fn music(mut state: ResMut<OrderState>, music: Option<Res<crate::audio::music::Music>>) {

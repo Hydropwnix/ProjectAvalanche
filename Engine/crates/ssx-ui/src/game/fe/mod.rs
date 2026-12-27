@@ -307,8 +307,8 @@ impl FrontEnd {
             tips: loading::Tips::from_db(&attribdb)?,
             hint_records: hint::Records::from_db(&attribdb)?,
             globe: ssx_assets::career::globe::GlobeData::load(big_root).ok(),
-            audio_defaults: settings::audio_values(&ssx_assets::sfx::settings::AudioSettings::defaults(
-                &ssx_assets::sfx::settings::FeRanges::load(big_root)?,
+            audio_defaults: settings::audio_values(&ssx_audio::sfx::settings::AudioSettings::defaults(
+                &ssx_audio::sfx::settings::FeRanges::load(big_root)?,
             )),
             popups: popup::Popups::load(files),
             scripts: Some(scripts::FeScripts::load(big_root, &[])),

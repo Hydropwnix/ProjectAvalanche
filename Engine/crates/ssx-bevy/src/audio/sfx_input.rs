@@ -1,7 +1,7 @@
-use ssx_assets::music_script::GameMusicState;
-use ssx_assets::sfx_avalanche::AvalancheMsg;
-use ssx_assets::sfx_dsp::sound3d::{Emitter, EmitterTable};
-use ssx_assets::sfx_game::{LandMsg, OxygenTank, RideAudio, SurfaceWeights, Vignettes};
+use ssx_audio::music_script::GameMusicState;
+use ssx_audio::sfx_avalanche::AvalancheMsg;
+use ssx_audio::sfx_dsp::sound3d::{Emitter, EmitterTable};
+use ssx_audio::sfx_game::{LandMsg, OxygenTank, RideAudio, SurfaceWeights, Vignettes};
 use ssx_physics::Quat;
 use ssx_physics::rewind::RewindStep;
 use ssx_physics::rider::{RiderState, World};
@@ -77,7 +77,7 @@ pub fn advise_zones(session: &Session, world: &World) -> [bool; ADVISE_ZONES.len
 }
 
 impl InputTrack {
-    pub fn death_scenario(&self, c: &mut ssx_assets::sfx::speech::game::DeathCauses) {
+    pub fn death_scenario(&self, c: &mut ssx_audio::sfx::speech::game::DeathCauses) {
         c.wingsuit_deployed = self.wingsuit_deployed;
         c.wingsuit_gap = self.advised == Some(Advised::Wingsuit);
         c.ridge = self.advised == Some(Advised::Ridge);
@@ -111,7 +111,7 @@ pub fn land_message(s: &RiderState, speed_into_terrain: f32) -> LandMsg {
 pub fn ground_material(
     s: &RiderState,
     world: &World,
-    objects: &ssx_assets::sfx_game::audio_objects::AudioObjects,
+    objects: &ssx_audio::sfx_game::audio_objects::AudioObjects,
 ) -> i32 {
     let Some(c) = s.contact.as_ref() else { return 0 };
     let Some(a) = world.collision.entity(c.entity).and_then(|e| e.audio) else { return 0 };
@@ -323,9 +323,9 @@ pub struct SpeechStep {
     pub generic: GenericSfx,
 }
 
-use ssx_assets::sfx::speech::game::{CollisionMsg, PassingMsg};
-use ssx_assets::sfx::speech::hazard::Advice;
-use ssx_assets::sfx_game::generic::{GenericLoop, GenericSfxMsg};
+use ssx_audio::sfx::speech::game::{CollisionMsg, PassingMsg};
+use ssx_audio::sfx::speech::hazard::Advice;
+use ssx_audio::sfx_game::generic::{GenericLoop, GenericSfxMsg};
 use ssx_physics::event::MAX_RACERS;
 
 pub type RivalsMade = [Option<(u32, u32)>; MAX_RACERS];
@@ -431,7 +431,7 @@ impl SpeechStep {
         s: &RiderState,
         session: &Session,
         world: &World,
-        objects: &ssx_assets::sfx_game::audio_objects::AudioObjects,
+        objects: &ssx_audio::sfx_game::audio_objects::AudioObjects,
         collision_impact: f32,
         boarders: &mut BoarderTrack,
     ) -> Self {
@@ -493,10 +493,10 @@ impl BoarderTrack {
         s: &RiderState,
         session: &Session,
         world: &World,
-        objects: &ssx_assets::sfx_game::audio_objects::AudioObjects,
+        objects: &ssx_audio::sfx_game::audio_objects::AudioObjects,
         death_timer_end: bool,
     ) -> Vec<CollisionMsg> {
-        use ssx_assets::sfx::speech::game::impact_side;
+        use ssx_audio::sfx::speech::game::impact_side;
         let mut out = Vec::new();
         if self.race_flag(e.race_start, e.event.results, death_timer_end) {
             let v = s.impact.impact_velocity;
@@ -568,7 +568,7 @@ enum RivalStep {
 
 impl RivalAudio {
     fn update(&mut self, kind: u32, gap: f32) -> RivalStep {
-        use ssx_assets::sfx::speech::game::passing_side;
+        use ssx_audio::sfx::speech::game::passing_side;
         match *self {
             RivalAudio::Unmade if kind == 1 => {
                 *self = RivalAudio::Made { last: 0.0 };
@@ -624,7 +624,7 @@ pub struct SpeechTrack {
 }
 
 impl SpeechTrack {
-    pub fn respawn(&mut self, sfx: &mut ssx_assets::sfx::SfxEngine) {
+    pub fn respawn(&mut self, sfx: &mut ssx_audio::sfx::SfxEngine) {
         if let Some(sp) = sfx.speech.as_mut() {
             sp.restart();
             sp.rivals_removed();
@@ -634,15 +634,15 @@ impl SpeechTrack {
 }
 
 pub fn event_kind(session: &Session) -> i32 {
-    session.event.setup.event_type.map_or(6, |t| ssx_assets::sfx_game::event_kind(t as u32))
+    session.event.setup.event_type.map_or(6, |t| ssx_audio::sfx_game::event_kind(t as u32))
 }
 
-pub fn speech_kind(session: &Session) -> ssx_assets::sfx::speech::game::EventKind {
-    ssx_assets::sfx::speech::game::EventKind::from_kind(event_kind(session))
+pub fn speech_kind(session: &Session) -> ssx_audio::sfx::speech::game::EventKind {
+    ssx_audio::sfx::speech::game::EventKind::from_kind(event_kind(session))
 }
 
-pub fn trick_msg(f: &ssx_physics::scoring::BanksFlushed) -> ssx_assets::sfx::speech::game::TrickMsg {
-    ssx_assets::sfx::speech::game::TrickMsg {
+pub fn trick_msg(f: &ssx_physics::scoring::BanksFlushed) -> ssx_audio::sfx::speech::game::TrickMsg {
+    ssx_audio::sfx::speech::game::TrickMsg {
         points_captured: f.is_points_captured,
         bad_landing: f.is_bad_landing,
         air_bank: f.air_bank,
@@ -662,11 +662,11 @@ pub struct SpeechInputs<'a> {
     pub t: f32,
     pub reverse_camera: bool,
     pub game_vars: &'a LevelGameVars,
-    pub weather: Option<ssx_assets::sfx::speech::game::WeatherMsg>,
+    pub weather: Option<ssx_audio::sfx::speech::game::WeatherMsg>,
 }
 
-pub fn player_game_vars(s: &RiderState, sim_dt: f32, paused: bool) -> ssx_assets::sfx::speech::game_vars::PlayerIn {
-    ssx_assets::sfx::speech::game_vars::PlayerIn {
+pub fn player_game_vars(s: &RiderState, sim_dt: f32, paused: bool) -> ssx_audio::sfx::speech::game_vars::PlayerIn {
+    ssx_audio::sfx::speech::game_vars::PlayerIn {
         sim_dt,
         paused,
         in_air: s.bln_in_air(),
@@ -687,11 +687,11 @@ pub struct LevelGameVars {
 pub struct SpeechIn {
     drop_vars: [bool; 3],
     step: SpeechStep,
-    scenario: ssx_assets::sfx::speech::game::DeathCauses,
+    scenario: ssx_audio::sfx::speech::game::DeathCauses,
     crashing: bool,
     finished: bool,
     run_end: Option<ssx_physics::event::RunEnd>,
-    frame: ssx_assets::sfx::speech::game::SpeechFrame,
+    frame: ssx_audio::sfx::speech::game::SpeechFrame,
     reverse_camera: bool,
     game_vars: LevelGameVars,
 }
@@ -708,7 +708,7 @@ impl SpeechIn {
     pub fn read(f: SpeechInputs) -> Self {
         let SpeechInputs { s, world, session, step, input, r, t, reverse_camera, game_vars, weather } = f;
         let d = &world.survival;
-        let mut scenario = ssx_assets::sfx::speech::game::DeathCauses::default();
+        let mut scenario = ssx_audio::sfx::speech::game::DeathCauses::default();
         input.death_scenario(&mut scenario);
         let finished = session.results_job.done();
         let run_end = finished
@@ -721,7 +721,7 @@ impl SpeechIn {
         let course = session.event.setup.course;
         let (distance, length) = (s.score.descent, course.map_or(0.0, |c| c.start_y - c.end_y));
         let m = &r.avalanche;
-        let frame = ssx_assets::sfx::speech::game::SpeechFrame {
+        let frame = ssx_audio::sfx::speech::game::SpeechFrame {
             time: t,
             speed: s.player_speed,
             distance,
@@ -762,13 +762,8 @@ impl SpeechIn {
     }
 }
 
-pub fn drive_speech(
-    sfx: &mut ssx_assets::sfx::SfxEngine,
-    f: &SpeechIn,
-    track: &mut SpeechTrack,
-    log: &mut Vec<String>,
-) {
-    use ssx_assets::sfx::speech::{game::DeathCauses, vars::id};
+pub fn drive_speech(sfx: &mut ssx_audio::sfx::SfxEngine, f: &SpeechIn, track: &mut SpeechTrack, log: &mut Vec<String>) {
+    use ssx_audio::sfx::speech::{game::DeathCauses, vars::id};
     let Some(sp) = sfx.speech.as_mut() else { return };
     let t = f.frame.time;
     if !track.set_up {
@@ -853,13 +848,13 @@ pub fn speech_enabled() -> bool {
 }
 
 pub fn drop_audio_helicopter(big_root: &std::path::Path, def: Option<&ssx_physics::event::EventDef>) -> u32 {
-    use ssx_assets::sfx::speech::{DEFAULT_HELICOPTER, audio_helicopter};
+    use ssx_audio::sfx::speech::{DEFAULT_HELICOPTER, audio_helicopter};
     let heli = def.and_then(|d| d.helicopter(big_root).ok());
     heli.and_then(|c| audio_helicopter(big_root, &c).ok()).unwrap_or(DEFAULT_HELICOPTER)
 }
 
 pub fn speech_pilot(big_root: &std::path::Path, heli: u32) -> anyhow::Result<(i32, String)> {
-    ssx_assets::sfx::speech::helicopter_pilot(big_root, heli)
+    ssx_audio::sfx::speech::helicopter_pilot(big_root, heli)
 }
 
 pub fn speech_code(lang: ssx_ui::game::loc::Language) -> &'static str {
@@ -911,24 +906,24 @@ mod speech_language_tests {
 
 pub struct SpeechDrop<'a> {
     pub big_root: &'a std::path::Path,
-    pub rider: &'a ssx_assets::sfx::RiderAudioInfo,
-    pub track: &'a ssx_assets::sfx::TrackAudioInfo,
+    pub rider: &'a ssx_audio::sfx::RiderAudioInfo,
+    pub track: &'a ssx_audio::sfx::TrackAudioInfo,
     pub pilot: (i32, String),
-    pub kind: ssx_assets::sfx::speech::game::EventKind,
+    pub kind: ssx_audio::sfx::speech::game::EventKind,
     pub drop: Option<u32>,
     pub deadly_descent: bool,
-    pub rng: ssx_assets::sfx::speech::context::SpeechRandom,
-    pub race: ssx_assets::sfx::speech::game::GameInfoRace,
+    pub rng: ssx_audio::sfx::speech::context::SpeechRandom,
+    pub race: ssx_audio::sfx::speech::game::GameInfoRace,
     pub random: ssx_assets::career::random::Source,
     pub lang: SpeechLanguage,
-    pub tuning: ssx_assets::sfx_game::AudioTuning,
+    pub tuning: ssx_audio::sfx_game::AudioTuning,
 }
 
 impl SpeechDrop<'_> {
-    pub fn setup(self) -> ssx_assets::sfx::speech::SpeechSetup {
+    pub fn setup(self) -> ssx_audio::sfx::speech::SpeechSetup {
         let bank = self.rider.speech_name.to_ascii_lowercase();
         let big_root = self.big_root;
-        ssx_assets::sfx::speech::SpeechSetup {
+        ssx_audio::sfx::speech::SpeechSetup {
             lang: self.lang.code().to_string(),
             rider: bank.to_string(),
             rider_id: self.rider.speech_id,
@@ -940,9 +935,7 @@ impl SpeechDrop<'_> {
             rng: self.rng,
             race: self.race,
             random: self.random,
-            drop_info: self
-                .drop
-                .and_then(|k| ssx_assets::sfx::speech::drop_audio_game_info(big_root, k).ok().flatten()),
+            drop_info: self.drop.and_then(|k| ssx_audio::sfx::speech::drop_audio_game_info(big_root, k).ok().flatten()),
             tuning: self.tuning,
         }
     }
@@ -978,13 +971,13 @@ pub fn event_nis_audio_type(big_root: &std::path::Path, scripts: &[String]) -> i
 #[derive(Clone, Debug, Default)]
 pub struct IntroFrame {
     pub nis_message: Option<u8>,
-    pub heli: Option<ssx_assets::sfx::heli::HeliTransform>,
+    pub heli: Option<ssx_audio::sfx::heli::HeliTransform>,
     pub tags: Vec<String>,
 }
 
 struct NisScenes {
     assets: std::sync::Arc<ssx_physics::nis::IntroAssets>,
-    tags: Vec<Vec<ssx_assets::sfx::nis::NisAudioTag>>,
+    tags: Vec<Vec<ssx_audio::sfx::nis::NisAudioTag>>,
 }
 
 impl NisScenes {
@@ -1012,11 +1005,11 @@ impl NisScenes {
         let scenes = i.nis.cabin.iter().map(|c| &c.scene).chain([&i.nis.ready, &i.nis.jump]);
         let tags = scenes
             .map(|scene| {
-                let all = ssx_assets::sfx::nis::nis_audio_tags_in(db, &scene.sequence)?;
+                let all = ssx_audio::sfx::nis::nis_audio_tags_in(db, &scene.sequence)?;
                 Ok(all
                     .into_iter()
                     .filter(|t| {
-                        t.role == ssx_assets::nis::ROLE_CHARACTER1 && t.system == ssx_assets::sfx::nis::ANT_TAGS_SYSTEM
+                        t.role == ssx_assets::nis::ROLE_CHARACTER1 && t.system == ssx_audio::sfx::nis::ANT_TAGS_SYSTEM
                     })
                     .collect())
             })
@@ -1033,7 +1026,7 @@ pub struct IntroAudio {
     tracker: Option<(usize, ssx_physics::tags::TagTracker)>,
     flow: u8,
     reported: (u8, bool),
-    heli: Option<ssx_assets::sfx::heli::HeliTransform>,
+    heli: Option<ssx_audio::sfx::heli::HeliTransform>,
 }
 
 impl IntroAudio {
@@ -1050,7 +1043,7 @@ impl IntroAudio {
         })
     }
 
-    pub fn heli(&self) -> Option<ssx_assets::sfx::heli::HeliTransform> {
+    pub fn heli(&self) -> Option<ssx_audio::sfx::heli::HeliTransform> {
         self.heli
     }
 
@@ -1058,12 +1051,12 @@ impl IntroAudio {
         self.reported
     }
 
-    pub fn tags(&self) -> impl Iterator<Item = &ssx_assets::sfx::nis::NisAudioTag> {
+    pub fn tags(&self) -> impl Iterator<Item = &ssx_audio::sfx::nis::NisAudioTag> {
         self.scenes.iter().flat_map(|s| s.tags.iter().flatten())
     }
 
     pub fn frame(&mut self, s: &RiderState, heli: Option<&ssx_physics::helicopter::Helicopter>) -> IntroFrame {
-        use ssx_assets::sfx::heli::HeliTransform;
+        use ssx_audio::sfx::heli::HeliTransform;
         let intro = s.start.as_ref().and_then(|l| l.intro.as_ref());
         if let Some(i) = intro
             && self.scenes.as_ref().is_none_or(|n| !std::sync::Arc::ptr_eq(&n.assets, &i.assets))
@@ -1189,7 +1182,7 @@ mod tests {
     #[test]
     fn the_generic_sounds_follow_each_scripting_update() {
         use super::generic_messages;
-        use ssx_assets::sfx_game::generic::{GenericLoop, GenericMode};
+        use ssx_audio::sfx_game::generic::{GenericLoop, GenericMode};
         use ssx_physics::executable::Executable;
         let first = [
             post_in(0, "Player1", "genericSfxLoopEvent", "sfxLoopEventType4"),

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::{Assets, Handle, Image, warn};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use ssx_assets::sfx::movie::MovieAudio;
+use ssx_audio::sfx::movie::MovieAudio;
 use ssx_formats::ea_movie::{AudioDecoder, Movie, VideoHeader};
 use ssx_formats::vp6::Decoder;
 

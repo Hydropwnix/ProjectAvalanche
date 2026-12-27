@@ -137,9 +137,9 @@ impl AudioStore {
     }
 }
 
-pub fn in_game_music(songs: &[crate::musicbox::Song]) -> Vec<(u32, u32)> {
-    let disc = |s: &&crate::musicbox::Song| s.id < crate::musicbox::FIRST_PACKAGE_SONG;
-    let mut v: Vec<&crate::musicbox::Song> = songs.iter().filter(disc).filter(|s| s.get("Index").is_some()).collect();
+pub fn in_game_music(songs: &[crate::song_info::Song]) -> Vec<(u32, u32)> {
+    let disc = |s: &&crate::song_info::Song| s.id < crate::song_info::FIRST_PACKAGE_SONG;
+    let mut v: Vec<&crate::song_info::Song> = songs.iter().filter(disc).filter(|s| s.get("Index").is_some()).collect();
     v.sort_by(|a, b| a.get("Index").cmp(&b.get("Index")));
     v.iter().take(IN_GAME_MUSIC).map(|s| (s.id, u32::from(s.unk[2] != 0))).collect()
 }
@@ -147,8 +147,8 @@ pub fn in_game_music(songs: &[crate::musicbox::Song]) -> Vec<(u32, u32)> {
 pub fn load_in_game_music(big_root: &std::path::Path) -> Result<Vec<(u32, u32)>> {
     use anyhow::Context;
     let rel = "data/xenon/audio/music/music_musicboxsonginfo.bin";
-    let path = crate::music::find_file(big_root, rel).with_context(|| format!("{rel} not found"))?;
-    Ok(in_game_music(&crate::musicbox::parse_song_info(&std::fs::read(path)?)?))
+    let path = crate::data_roots::find(big_root, rel).with_context(|| format!("{rel} not found"))?;
+    Ok(in_game_music(&crate::song_info::parse_song_info(&std::fs::read(path)?)?))
 }
 
 impl AudioStore {

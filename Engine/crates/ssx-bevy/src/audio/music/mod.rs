@@ -2,19 +2,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use ssx_assets::content::audio::AudioScope;
-use ssx_assets::music_script::{
+use ssx_audio::content::audio::AudioScope;
+use ssx_audio::music_script::{
     DdMusic, GameMusicState, ObjectiveScript, ScriptRunner, dd_script_name, track_drop_scripts,
 };
-use ssx_assets::musicbox::opener::OpenerChoice;
-use ssx_assets::musicbox::{LicensedMusic, MusicBox, Playlist, RaceType, SongSwitches};
-use ssx_assets::sfx::output::{MixQueue, Output, Scheduling, mix_queue};
-pub use ssx_assets::sfx::output::{discard, stats};
-use ssx_assets::sfx::{MusicSource, OutputMix};
-use ssx_assets::sfx_queue::{self, Receiver, Sender};
+use ssx_audio::musicbox::opener::OpenerChoice;
+use ssx_audio::musicbox::{LicensedMusic, MusicBox, Playlist, RaceType, SongSwitches};
+use ssx_audio::sfx::output::{MixQueue, Output, Scheduling, mix_queue};
+pub use ssx_audio::sfx::output::{discard, stats};
+use ssx_audio::sfx::{MusicSource, OutputMix};
+use ssx_audio::sfx_queue::{self, Receiver, Sender};
 use ssx_content::audio::opener::Marks;
 
 use crate::ride::Ride;
+use ssx_audio::AudioContent;
 
 pub mod device;
 pub mod frontend;
@@ -23,7 +24,7 @@ pub mod opener;
 #[cfg(feature = "scripts")]
 pub(crate) mod script_song;
 
-const RATE: u32 = ssx_assets::pathfinder::SAMPLE_RATE;
+const RATE: u32 = ssx_audio::pathfinder::SAMPLE_RATE;
 
 enum Engine {
     Dd(Box<DdMusic>),
@@ -119,7 +120,7 @@ impl MusicBus {
         let volume = s.volume;
         if let Engine::Licensed(lm) = &mut s.engine {
             lm.set_script_holds(script_holds);
-            lm.render(out, ssx_assets::musicbox::MUSIC_SUBMIX_LEVEL);
+            lm.render(out, ssx_audio::musicbox::MUSIC_SUBMIX_LEVEL);
             for x in out {
                 *x *= volume;
             }
@@ -469,7 +470,7 @@ fn load(
         let mut dd = DdMusic::load(big_root, script.clone(), chapter)?;
         if !plan.music.is_empty() {
             let mut log = Vec::new();
-            ssx_assets::content::audio::apply::apply_project(&mut dd.music, "ssxdd", &plan.music, &mut log);
+            ssx_audio::content::audio::apply::apply_project(&mut dd.music, "ssxdd", &plan.music, &mut log);
             log.iter().for_each(|l| ssx_core::eprintln!("{l}"));
         }
         return Ok((Engine::Dd(Box::new(dd)), Some(script), label, 3, scope, None));
@@ -481,9 +482,9 @@ fn load(
     )
     .cloned();
     let event = def.as_ref().map_or_else(|| "no event".to_string(), |d| d.name.clone());
-    let kind = def.as_ref().map_or(6, |d| d.event_type.map_or(6, |t| ssx_assets::sfx_game::event_kind(t as u32)));
+    let kind = def.as_ref().map_or(6, |d| d.event_type.map_or(6, |t| ssx_audio::sfx_game::event_kind(t as u32)));
     let race = def.as_ref().and_then(|d| RaceType::from_event(d.key, kind));
-    let remix_type = ssx_assets::sfx_game::race_event_type(kind);
+    let remix_type = ssx_audio::sfx_game::race_event_type(kind);
     let mut mb = MusicBox::load(big_root)?;
     mb.apply_switches(song_flags);
     if !plan.music.is_empty() {
@@ -497,7 +498,7 @@ fn load(
                 lm = lm.with_opener(OpenerChoice { marks, map: None }, Some(r));
             }
             let n = LicensedMusic::candidates(&lm.mb, r).iter().filter(|(_, w)| *w > 1).count();
-            let seed = ssx_assets::musicbox::session().lock().map_or(0, |s| s.seed());
+            let seed = ssx_audio::musicbox::session().lock().map_or(0, |s| s.seed());
             (
                 lm,
                 format!("licensed soundtrack ({event} → {r:?}, {n} songs weighed; {off} switched off; seed {seed:#x})"),
@@ -512,9 +513,9 @@ fn load(
 }
 
 pub struct MusicReload {
-    plan: Arc<ssx_assets::content::audio::MusicDecision>,
-    score: Option<anyhow::Result<ssx_assets::score::ScorePlayer>>,
-    tracks: Vec<(usize, anyhow::Result<ssx_assets::track_override::TrackOverride>)>,
+    plan: Arc<ssx_audio::content::audio::MusicDecision>,
+    score: Option<anyhow::Result<ssx_audio::score::ScorePlayer>>,
+    tracks: Vec<(usize, anyhow::Result<ssx_audio::track_override::TrackOverride>)>,
 }
 
 impl Music {
@@ -540,7 +541,7 @@ impl Music {
         let plan = ssx_assets::content::GameContent::of(big_root).music_plan(scope);
         let (mut score, mut tracks) = (None, Vec::new());
         if dd {
-            use ssx_assets::content::audio::apply;
+            use ssx_audio::content::audio::apply;
             score = plan.music.scores.get("ssxdd").map(|t| apply::score(t).map_err(anyhow::Error::msg));
             for ((p, track), t) in &plan.music.tracks {
                 if p == "ssxdd" {
@@ -642,12 +643,12 @@ fn drive_music(
         if respawned {
             // TODO(guess): a respawn = an event restart: the module's stop (vtable +0x20) and the objectives rerun; settle: the restart menu's code (the callers of +0x1C / +0x20).
             dd.module.stop(&mut dd.music.rt);
-            *restart_in = Some(dd.module.stop_frames.max(1) as f32 * ssx_assets::sfx::UPDATE_PERIOD);
+            *restart_in = Some(dd.module.stop_frames.max(1) as f32 * ssx_audio::sfx::UPDATE_PERIOD);
         }
         for _ in 0..frames {
             match restart_in.as_mut() {
                 Some(t) => {
-                    for _ in 0..ssx_assets::music_script::MODULE_FRAMES_PER_STEP {
+                    for _ in 0..ssx_audio::music_script::MODULE_FRAMES_PER_STEP {
                         dd.module.frame(&mut dd.music.rt);
                     }
                     *t -= LOGIC_DT;

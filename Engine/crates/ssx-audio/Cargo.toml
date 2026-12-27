@@ -1,0 +1,24 @@
+[package]
+name = "ssx-audio"
+description = "Project Avalanche's audio: the sound effects engine, speech, DSP, music boxes, pathfinder scores and the content audio decisions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ssx-assets = { path = "../ssx-assets", default-features = false, features = ["pipeline"] }
+ssx-content.workspace = true
+ssx-core.workspace = true
+ssx-formats.workspace = true
+anyhow.workspace = true
+toml.workspace = true
+ssx-lua.workspace = true
+ssx-rules.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

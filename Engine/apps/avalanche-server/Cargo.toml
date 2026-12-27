@@ -15,6 +15,7 @@ name = "avalanche-server"
 path = "src/main.rs"
 
 [dependencies]
+ssx-audio.workspace = true
 ssx-modtool.workspace = true
 ssx-net.workspace = true
 ssx-core = { workspace = true, features = ["log"] }

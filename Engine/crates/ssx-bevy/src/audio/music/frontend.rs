@@ -3,19 +3,20 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use ssx_assets::content::audio::{AudioScope, MusicDecision};
-use ssx_assets::musicbox::{LicensedMusic, MUSIC_SUBMIX_LEVEL, MusicBox, SongSwitches};
-use ssx_assets::sfx::frontend::{
+use ssx_audio::content::audio::{AudioScope, MusicDecision};
+use ssx_audio::musicbox::{LicensedMusic, MUSIC_SUBMIX_LEVEL, MusicBox, SongSwitches};
+use ssx_audio::sfx::frontend::{
     BeatStatus, FlowInputs, FlowState, FrontEndMusic, GlobeWind, HudPause, PostSlot, StateMsg, UiContext, UiSounds,
     post_index,
 };
-use ssx_assets::sfx::movie::MovieAudio;
-use ssx_assets::sfx::music_pause::MusicPause;
-use ssx_assets::sfx::settings::AudioSettings;
-use ssx_assets::sfx::speech::pause::SpeechPause;
-use ssx_assets::sfx::{MusicSource, OutputMix, SfxEngine};
+use ssx_audio::sfx::movie::MovieAudio;
+use ssx_audio::sfx::music_pause::MusicPause;
+use ssx_audio::sfx::settings::AudioSettings;
+use ssx_audio::sfx::speech::pause::SpeechPause;
+use ssx_audio::sfx::{MusicSource, OutputMix, SfxEngine};
 
 use super::{Back, GameAudio, back_log, discard, output};
+use ssx_audio::AudioContent;
 
 mod reload;
 pub use reload::FrontEndReload;
@@ -198,7 +199,7 @@ pub struct FrontEndAudio {
     switches: SongSwitches,
     level_loading: bool,
     big_root: std::path::PathBuf,
-    tuning: ssx_assets::sfx_game::AudioTuning,
+    tuning: ssx_audio::sfx_game::AudioTuning,
 }
 
 pub fn load(big_root: Option<&Path>) -> Option<FrontEndAudioData> {
@@ -214,7 +215,7 @@ pub fn load(big_root: Option<&Path>) -> Option<FrontEndAudioData> {
             return None;
         }
     };
-    engine.set_tuna_projects(&ssx_assets::sfx_tuna::Project::FRONT_END);
+    engine.set_tuna_projects(&ssx_audio::sfx_tuna::Project::FRONT_END);
     let content = ssx_assets::content::GameContent::of(big_root);
     let sounds = content.sound_overrides(None);
     if !sounds.sounds.is_empty() {
@@ -236,7 +237,7 @@ pub fn load(big_root: Option<&Path>) -> Option<FrontEndAudioData> {
         && !plan.music.is_empty()
     {
         let mut log = Vec::new();
-        ssx_assets::content::audio::apply::apply_project(&mut m.music, "ssx_fe", &plan.music, &mut log);
+        ssx_audio::content::audio::apply::apply_project(&mut m.music, "ssx_fe", &plan.music, &mut log);
         log.iter().for_each(|l| ssx_core::eprintln!("{l}"));
     }
     Some(FrontEndAudioData { engine, music, plan, menu_plan, big_root: big_root.to_path_buf() })
@@ -452,10 +453,10 @@ impl FrontEndAudio {
 
     fn reset_pauses(&mut self) {
         self.speech_pause = SpeechPause::default();
-        ssx_assets::musicbox::set_paused(false);
+        ssx_audio::musicbox::set_paused(false);
     }
 
-    pub fn set_unplugged_sounds(&self, sounds: &ssx_assets::sfx_override::SoundOverrides) {
+    pub fn set_unplugged_sounds(&self, sounds: &ssx_audio::sfx_override::SoundOverrides) {
         let sounds = sounds.clone();
         self.post(move |_, side, _| {
             if let Some(e) = side.parked.as_mut() {
@@ -464,7 +465,7 @@ impl FrontEndAudio {
         });
     }
 
-    pub fn hand_over_to_level(&self, goals: [i32; 4], block: Option<ssx_assets::sfx::speech::launch::LaunchBlock>) {
+    pub fn hand_over_to_level(&self, goals: [i32; 4], block: Option<ssx_audio::sfx::speech::launch::LaunchBlock>) {
         self.post(move |m, side, _| {
             let rng = side.parked.as_ref().map(|e| e.aems.rng_state());
             if let Some(sfx) = m.sfx.as_mut() {
@@ -562,7 +563,7 @@ impl FrontEndAudio {
             {
                 let samples = samples.max(1);
                 pv.fade = Some((pv.level / samples as f32, samples));
-                let secs = samples as f32 / ssx_assets::pathfinder::SAMPLE_RATE as f32;
+                let secs = samples as f32 / ssx_audio::pathfinder::SAMPLE_RATE as f32;
                 back_log!(back, info, "music: preview stop ({secs:.1} s fade)");
             }
         });
@@ -574,7 +575,7 @@ impl FrontEndAudio {
 
     pub fn gameplay_start(&mut self) {
         let secs = self.tuning.music_level_start_fade();
-        self.stop_preview_over((secs * ssx_assets::pathfinder::SAMPLE_RATE as f32).round() as u32);
+        self.stop_preview_over((secs * ssx_audio::pathfinder::SAMPLE_RATE as f32).round() as u32);
         let (menu, music) = (self.menu.clone(), self.music.clone());
         self.game.post(move |_, _| {
             if let Ok(mut m) = menu.lock()
@@ -660,7 +661,7 @@ impl FrontEndAudio {
             wind,
             in_level,
         });
-        self.screen_state = ssx_assets::sfx::frontend::screen_state(screen, kind, boot_done, in_level);
+        self.screen_state = ssx_audio::sfx::frontend::screen_state(screen, kind, boot_done, in_level);
         self.last = msg;
         let (music, preview, menu) = (self.music.clone(), self.preview.clone(), self.menu.clone());
         let (plugged, level_loading, verbose, settings) =
@@ -675,7 +676,7 @@ impl FrontEndAudio {
         // under the system's lock (0x82A1AE90) on its game thread in the same frame.
         self.post(move |m, side, back| {
             if movie_ended && let Some(e) = m.sfx.as_mut() {
-                e.set_loop_rate(1.0 / ssx_assets::sfx::UPDATE_PERIOD);
+                e.set_loop_rate(1.0 / ssx_audio::sfx::UPDATE_PERIOD);
             }
             side.ui.frame();
             let level_song = m.music_tail.as_ref().is_some_and(|t| !t.finished());

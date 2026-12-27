@@ -9,7 +9,7 @@ use anyhow::Result;
 use bevy::prelude::{Assets, Handle, Image};
 use ssx_assets::content::GameContent;
 use ssx_assets::content::fmv::Fmv;
-use ssx_assets::sfx::movie::MovieAudio;
+use ssx_audio::sfx::movie::MovieAudio;
 
 use vp6::Vp6Movie;
 pub use vp6::movie_language;

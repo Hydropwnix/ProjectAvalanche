@@ -57,7 +57,7 @@ impl Counts<'_> {
         let sfx_cmd = ms(crate::audio::sfx::stats::COMMAND_NS.swap(0, Relaxed)) / calls;
         let sfx_max = ms(crate::audio::sfx::stats::MAX_NS.swap(0, Relaxed));
         let audio_s =
-            crate::audio::music::stats::FRAMES.swap(0, Relaxed) as f64 / f64::from(ssx_assets::sfx_aems::MIXER_RATE);
+            crate::audio::music::stats::FRAMES.swap(0, Relaxed) as f64 / f64::from(ssx_audio::sfx_aems::MIXER_RATE);
         let load = ms(crate::audio::music::stats::RENDER_NS.swap(0, Relaxed)) / (audio_s * 1000.0).max(1e-9) * 100.0;
         let cpu = ms(crate::audio::music::stats::RENDER_CPU_NS.swap(0, Relaxed)) / (audio_s * 1000.0).max(1e-9) * 100.0;
         let drain = ms(crate::audio::music::stats::DRAIN_NS.swap(0, Relaxed));

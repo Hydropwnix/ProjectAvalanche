@@ -47,7 +47,7 @@ impl SceneWindow {
 
     pub fn close(&mut self, tag: u32, scene: &str, check: String) {
         self.last = Some(tag);
-        let rate = ssx_assets::sfx_aems::MIXER_RATE;
+        let rate = ssx_audio::sfx_aems::MIXER_RATE;
         self.audio = self.audio_from.take().and_then(|from| from.until(AudioCounters::now(), rate));
         self.cpu = self.cpu_from.take().zip(CpuCounters::now()).map(|(from, to)| from.until(to));
         info!(name: WINDOW_CLOSES, "benchmark: scene {scene}: the window closes (frame {tag}): {check}");

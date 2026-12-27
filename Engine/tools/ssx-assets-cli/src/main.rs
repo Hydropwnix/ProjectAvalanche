@@ -604,9 +604,9 @@ fn run() -> Result<()> {
                 }
             }
             let objs = load_track_objects(&big, &track, None)?;
-            let summary = ssx_assets::content::export::track::ObjectsSummary::of(&big, &objs);
+            let summary = ssx_modtool::content::export::track::ObjectsSummary::of(&big, &objs);
             if verbose {
-                for line in ssx_assets::content::export::track::object_lines(&objs) {
+                for line in ssx_modtool::content::export::track::object_lines(&objs) {
                     println!("{line}");
                 }
                 for (idx, ps) in &objs.instances {
@@ -826,7 +826,7 @@ fn run() -> Result<()> {
                 let big = ssx_assets::setup::big_root(&data_dir(data));
                 let files = match id.kind() {
                     ssx_content::Kind::Texture => {
-                        ssx_assets::content::export::export_texture(&big, &id, &out, &app, blocks)?
+                        ssx_modtool::content::export::export_texture(&big, &id, &out, &app, blocks)?
                     }
                     ssx_content::Kind::Character | ssx_content::Kind::Gear | ssx_content::Kind::Board => {
                         let ids = |flag: &str, list: &[String]| {
@@ -838,24 +838,24 @@ fn run() -> Result<()> {
                                 .collect::<Result<Vec<_>>>()
                         };
                         let (wear, clips) = (ids("wear", &wear)?, ids("clips", &clips)?);
-                        let ask = ssx_assets::content::export_rider::RiderExport {
+                        let ask = ssx_modtool::content::export_rider::RiderExport {
                             package: &package,
                             wear: &wear,
                             clips: &clips,
                         };
-                        ssx_assets::content::export_rider::export(&big, &id, &out, &app, &ask)?
+                        ssx_modtool::content::export_rider::export(&big, &id, &out, &app, &ask)?
                     }
-                    ssx_content::Kind::Anim => ssx_assets::content::anims::export::export_anim(&big, &id, &out, &app)?,
+                    ssx_content::Kind::Anim => ssx_modtool::content::anims::export::export_anim(&big, &id, &out, &app)?,
                     ssx_content::Kind::Track => {
                         let dlc = dlc_dir(dlc, Some(&app));
-                        ssx_assets::content::export::track::export(&big, &id, &out, &app, dlc.as_deref())?
+                        ssx_modtool::content::export::track::export(&big, &id, &out, &app, dlc.as_deref())?
                     }
-                    _ => ssx_assets::content::export_records::export_record(&big, &id, &out, &app, &package)?,
+                    _ => ssx_modtool::content::export_records::export_record(&big, &id, &out, &app, &package)?,
                 };
                 for f in &files {
                     println!("{}", f.display());
                 }
-                println!("recorded in {}", app.join(ssx_assets::content::export::EXPORTS_FILE).display());
+                println!("recorded in {}", app.join(ssx_modtool::content::export::EXPORTS_FILE).display());
             }
             ContentCommand::SimId { track, drop, data, policy, no_mods, rows } => {
                 let Some(policy) = ssx_content::policy::ClientMods::parse(&policy) else {

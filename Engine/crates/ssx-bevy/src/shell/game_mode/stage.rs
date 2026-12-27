@@ -567,7 +567,7 @@ impl Shell {
         let song_flags = fe.music.switches();
         let openers = Some(crate::audio::music::opener::marks(&fe.profile.mod_state));
         let block_in = fe.career.event(l.drop).map(|e| {
-            use ssx_assets::sfx::speech::launch;
+            use ssx_audio::sfx::speech::launch;
             let words = launch::campaign_words(&fe.profile, l.drop, e.deadly_descent);
             let required = launch::required_gear(&e.required, e.forced.len());
             let descriptions = l.setup.gear.map(|g| (!g.is_cleared()).then_some(g.description));

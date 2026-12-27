@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use bevy::ecs::system::SystemParam;
 use bevy::log::info;
 use bevy::prelude::{Local, Res, ResMut};
-use ssx_assets::content::audio::SoundDecision;
+use ssx_audio::content::audio::SoundDecision;
 use ssx_content::Kind;
 
 use super::{ContentReload, ReloadState};
@@ -13,6 +13,7 @@ use crate::audio::music::back_log;
 use crate::audio::music::frontend::{FrontEndAudio, FrontEndReload};
 use crate::audio::music::{GameAudio, Music, MusicReload};
 use crate::audio::sfx_input::SpeechLanguage;
+use ssx_audio::AudioContent;
 
 pub(super) struct AudioLoaded {
     level: Arc<SoundDecision>,

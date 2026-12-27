@@ -1,9 +1,10 @@
-use ssx_assets::musicbox::opener::{MapSong, OpenerChoice};
+use ssx_audio::musicbox::opener::{MapSong, OpenerChoice};
 use ssx_content::ContentId;
 use ssx_content::audio::opener::Marks;
 use ssx_content::map::{MusicDraw, MusicPlay};
 
 use super::*;
+use ssx_audio::AudioContent;
 
 pub struct MapMusic<'a> {
     pub map: Option<&'a ContentId>,
@@ -64,9 +65,9 @@ fn load(
         mb.add_packages(&plan.music);
     }
     let event_type = m.event_type;
-    let kind = u32::try_from(event_type).map_or(6, ssx_assets::sfx_game::event_kind);
+    let kind = u32::try_from(event_type).map_or(6, ssx_audio::sfx_game::event_kind);
     let race = draw_of(m.draw, kind);
-    let remix_type = ssx_assets::sfx_game::race_event_type(kind);
+    let remix_type = ssx_audio::sfx_game::race_event_type(kind);
     let drawn = |race: Option<RaceType>| match race {
         Some(r) => format!("the licensed soundtrack ({r:?})"),
         None => "no music (no draw)".to_string(),

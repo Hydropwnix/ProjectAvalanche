@@ -4,14 +4,15 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use ssx_assets::content::GameContent;
-use ssx_assets::content::audio::AudioScope;
-use ssx_assets::content::audio::stream::{FrameSource, MUSIC_RATE, MusicStream, Positioned, file_source};
+use ssx_audio::content::audio::AudioScope;
+use ssx_audio::content::audio::stream::{FrameSource, MUSIC_RATE, MusicStream, Positioned, file_source};
 use ssx_content::ContentId;
 use ssx_content::user::{FileKind, UserFolder, UserId};
 use ssx_script::host::game::state::{MusicOrder, SongId, SongSource, SongView};
 
 use crate::audio::music::GameAudio;
 use crate::audio::music::script_song::{HELD, PLAYING, ScriptSong};
+use ssx_audio::AudioContent;
 
 struct Opened {
     src: Box<dyn FrameSource>,
@@ -314,7 +315,7 @@ fn content_song(content: &std::sync::Arc<GameContent>, id: &ContentId) -> Result
             match plan.music.licensed.get(&n) {
                 Some(t) => file_source(&t.file)?,
                 None => {
-                    let mb = ssx_assets::musicbox::MusicBox::load(content.big_root()).map_err(|e| format!("{e:#}"))?;
+                    let mb = ssx_audio::musicbox::MusicBox::load(content.big_root()).map_err(|e| format!("{e:#}"))?;
                     Box::new(mb.song_frames(n).map_err(|e| format!("{e:#}"))?)
                 }
             }

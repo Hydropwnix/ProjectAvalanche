@@ -348,6 +348,7 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-assets` | the game data: extraction from the disc image and conversion |
 | `crates/ssx-config` | shared settings: port options, `settings.json`, display settings, mod menu records |
 | `crates/ssx-modtool` | the mod tooling split out of `ssx-assets`: package checks, templates, packing, installation and reports |
+| `crates/ssx-audio` | the audio engine and music split out of `ssx-assets`: SFX, speech, DSP, music boxes, pathfinder scores and content audio decisions |
 | `crates/ssx-physics` | the collision world and the rider's physics |
 | `crates/ssx-rules` | the game's rules data for the simulation and the dedicated server: the tracks' vault records, placements, locators and trigger volumes, the riders' tuning, the events and the trick table |
 | `crates/ssx-lua` | a Lua 5.1 implementation for the game's scripts |

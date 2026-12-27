@@ -34,12 +34,12 @@ pub fn catalog_of(content: &GameContent) -> (Catalog, Vec<String>) {
         }
     });
     let disc = || ContentMeta { source: "ssx".to_string(), layer: layer_name(Layer::Base) };
-    if let Some(s) = content.disc_sounds() {
+    if let Some(s) = ssx_audio::content::audio::disc_sounds_of(content) {
         for id in s.by_id.keys() {
             cat.ids.entry(id.clone()).or_insert_with(disc);
         }
     }
-    if let Some(m) = content.disc_music() {
+    if let Some(m) = ssx_audio::content::audio::disc_music_of(content) {
         for id in m.by_id.keys() {
             cat.ids.entry(id.clone()).or_insert_with(disc);
         }

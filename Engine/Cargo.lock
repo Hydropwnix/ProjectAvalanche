@@ -805,6 +805,7 @@ dependencies = [
  "sha2 0.10.9",
  "socket2",
  "ssx-assets",
+ "ssx-audio",
  "ssx-content",
  "ssx-core",
  "ssx-files",
@@ -8948,6 +8949,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx-audio"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "libc",
+ "ssx-assets",
+ "ssx-content",
+ "ssx-core",
+ "ssx-formats",
+ "ssx-lua",
+ "ssx-rules",
+ "toml",
+]
+
+[[package]]
 name = "ssx-bevy"
 version = "0.5.0-dev"
 dependencies = [
@@ -8964,6 +8980,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ssx-assets",
+ "ssx-audio",
  "ssx-content",
  "ssx-core",
  "ssx-discord",
@@ -9146,10 +9163,12 @@ dependencies = [
  "anyhow",
  "cap-fs-ext",
  "cap-std",
+ "glam",
  "png",
  "serde",
  "serde_json",
  "ssx-assets",
+ "ssx-audio",
  "ssx-content",
  "ssx-core",
  "ssx-files",
@@ -9345,6 +9364,7 @@ dependencies = [
  "png",
  "serde_json",
  "ssx-assets",
+ "ssx-audio",
  "ssx-content",
  "ssx-core",
  "ssx-files",
