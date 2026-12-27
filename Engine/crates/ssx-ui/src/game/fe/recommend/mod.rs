@@ -1,3 +1,4 @@
+mod cards;
 mod engine;
 mod events;
 mod feed;
@@ -7,7 +8,8 @@ mod online_tests;
 #[cfg(test)]
 mod tests;
 
-pub use engine::{Candidate, Collector, DropRow, Extra, Likes, Objects, PeakDrop, Rival, gear_key, kind};
+pub use cards::Cards;
+pub use engine::{Candidate, Collector, DropRow, Extra, Layout, Likes, Objects, PeakDrop, Rival, gear_key, kind};
 pub use fill::{fill, title_icon};
 
 use ssx_assets::career::DropType;
@@ -44,7 +46,7 @@ pub struct Recommend {
     pub likes: Likes,
     pub since: crate::game::challenges::Since,
     pub objects: Objects,
-    pub list: Vec<Entry>,
+    pub list: Cards,
     pub flow_drop: u32,
     pub chosen: Option<u32>,
 }
@@ -114,6 +116,7 @@ pub fn explore_peaks(fe: &FrontEnd, values: &UiValues) -> Vec<Vec<PeakDrop>> {
 
 pub fn build(fe: &mut FrontEnd, env: &mut FeEnv, count: usize, mode: i64, filter: u32) {
     clear(fe);
+    fe.recommend.list.reserve(count);
     let all = filter == 0;
     let peaks = if all || mode == 0 { Some(explore_peaks(fe, env.values)) } else { None };
     let users = friend_ids(&fe.friends.lists);
@@ -130,7 +133,7 @@ pub fn build(fe: &mut FrontEnd, env: &mut FeEnv, count: usize, mode: i64, filter
         valid: &valid,
     };
     let mut objects = std::mem::take(&mut fe.recommend.objects);
-    let mut collector = Collector::default();
+    let mut collector = Collector::new(Layout::of(fe.executable));
     if let Some(peaks) = &peaks {
         let peaks = peaks.iter().map(Vec::as_slice);
         engine::explore(peaks, &src, &fe.recommend.likes, &mut collector, &mut objects, &mut GlobalRandom);
@@ -146,14 +149,16 @@ pub fn build(fe: &mut FrontEnd, env: &mut FeEnv, count: usize, mode: i64, filter
     }
     let picks = engine::listed(&collector, &mut objects, count, fe.current_drop, &mut GlobalRandom);
     fe.recommend.objects = objects;
-    let list: Vec<Entry> = picks.iter().map(|c| fill(fe, env.values, env.loc, env.live_events.1, c)).collect();
-    let names: Vec<String> = picks.iter().zip(&list).map(|(c, e)| format!("{} ({:#010x})", e.title, c.drop)).collect();
+    let cards: Vec<Entry> = picks.iter().map(|c| fill(fe, env.values, env.loc, env.live_events.1, c)).collect();
+    let names: Vec<String> = picks.iter().zip(&cards).map(|(c, e)| format!("{} ({:#010x})", e.title, c.drop)).collect();
     fe.note(format!(
         "recommendations (0xCEF464A4 {{{count}, {mode}, {filter}}}): {} — {}",
-        list.len(),
+        cards.len(),
         names.join(", ")
     ));
-    fe.recommend.list = list;
+    for card in cards {
+        fe.recommend.list.push(card);
+    }
 }
 
 fn show(fe: &mut FrontEnd, env: &mut FeEnv, c: &Candidate, e: &Entry) {
@@ -172,8 +177,7 @@ fn show(fe: &mut FrontEnd, env: &mut FeEnv, c: &Candidate, e: &Entry) {
     fe.recommend.flow_drop = c.drop;
 }
 
-pub fn highlight(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) {
-    let Some(id) = fe.recommend.list.get(index).map(|e| e.id) else { return };
+pub fn highlight(fe: &mut FrontEnd, env: &mut FeEnv, index: usize, id: u32) {
     let Some(c) = fe.recommend.objects.get(id).cloned() else {
         fe.note(format!("recommendation {index}: message 0x82549A5E {{{id}}} — no candidate under the id"));
         return;
@@ -184,10 +188,10 @@ pub fn highlight(fe: &mut FrontEnd, env: &mut FeEnv, index: usize) {
     super::postrace::select_drop(fe, env, c.mode, c.drop);
 }
 
-pub fn accept(fe: &mut FrontEnd, env: &mut FeEnv, id: u32) {
+pub fn accept(fe: &mut FrontEnd, env: &mut FeEnv, id: u32) -> bool {
     let Some(c) = fe.recommend.objects.get(id).cloned() else {
         fe.note(format!("recommendation taken: message 0xCC4A7421 {{{id}, 1}} — no candidate under the id"));
-        return;
+        return false;
     };
     let entry = fill(fe, env.values, env.loc, env.live_events.1, &c);
     let screen = match c.mode {
@@ -204,10 +208,11 @@ pub fn accept(fe: &mut FrontEnd, env: &mut FeEnv, id: u32) {
         s.select_drop(c.drop);
     }
     show(fe, env, &c, &entry);
+    screen.is_some()
 }
 
 pub fn clear(fe: &mut FrontEnd) {
-    for e in &fe.recommend.list {
+    for e in fe.recommend.list.iter() {
         fe.recommend.objects.release(e.id);
     }
     fe.recommend.list.clear();

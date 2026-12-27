@@ -6,6 +6,8 @@ use crate::common::{Empty, Invalid, Reason, Validate, check_text, invalid};
 pub const TIMEOUT_MS: u32 = 10_000;
 pub const MAX_CONFIG_STRING_BYTES: usize = 0x10F;
 pub const DLC_WORDS: usize = 24;
+pub const OWN_RUNNING: u32 = 3;
+pub const MAX_OWN_RUNNING: u32 = 9;
 
 define_command! {
     FetchClientConfig: Util "util", 1 "fetchClientConfig",
@@ -41,11 +43,20 @@ pub struct ClientConfig {
     pub bigworld_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub h2h_enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_own_running: Option<u32>,
     pub onlinepass_enabled: Option<bool>,
     pub tuning_update_crc: Option<u32>,
     pub tuning_update_url: Option<String>,
     pub dime_config_url: Option<String>,
     pub dime_description_url: Option<String>,
+}
+
+impl ClientConfig {
+    pub fn own_running(config: Option<&Self>) -> u32 {
+        let sent = config.and_then(|c| c.max_own_running);
+        sent.filter(|n| (1..=MAX_OWN_RUNNING).contains(n)).unwrap_or(OWN_RUNNING)
+    }
 }
 
 // PORT(choice): empty, or an https:// address of at most 0x10F bytes (the field FUN_82462D28 fills): the port fetches

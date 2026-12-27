@@ -179,7 +179,7 @@ fn a_like_names_its_poster_and_a_placed_geotag_too() {
     w.push(post(FRIEND, Some("Alice_W"), 10, WallContent::GeotagPlaced(like)), false);
     let r = w.queue.queued().back().cloned().expect("queued");
     assert_eq!((r.head.kind, r.head.message.as_str()), (0xF, "Alice_W hid a GEOTAG on Test Peak"));
-    assert_eq!((r.head.icon.as_str(), r.data.clone()), (GEOTAG_ICON, Data::GeotagPlaced { drop: DROP }));
+    assert_eq!((r.head.icon.as_str(), r.data.clone()), (GEOTAG_ICON, Data::GeotagPlaced { drop: DROP, marked: false }));
     assert_eq!(w.wall.items(List::Feed)[0].payload, Payload::GeotagPlaced { drop: DropKey(DROP) });
 }
 

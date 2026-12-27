@@ -129,7 +129,8 @@ fn online(cx: &Context<'_>, loc: &mut Localization, entry: &mut Entry, c: &Candi
             entry.title = loc.format("TXT_RECOMMENDATION_LIVEEVENT_TITLE_LARGESTPOT", &[&pot]);
             entry.body = format(loc, "TXT_RECOMMENDATION_LIVEEVENT_DESCRIPTION_LARGESTPOT", &[Str(drop), Int(pool)]);
         }
-        (kind::MOST_USERS, &Extra::Users { players }) => {
+        (kind::MOST_USERS, &Extra::Users { players })
+        | (kind::HEAD_TO_HEAD, &Extra::HeadToHead { members: players }) => {
             let n = Int(i64::from(players));
             entry.title = format(loc, "TXT_RECOMMENDATION_LIVEEVENT_TITLE_MOSTUSERS", std::slice::from_ref(&n));
             entry.body = format(loc, "TXT_RECOMMENDATION_LIVEEVENT_DESCRIPTION_MOSTUSERS", &[Str(drop), n]);

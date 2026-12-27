@@ -397,7 +397,11 @@ impl TutorialManager {
             }
             Effect::ObjectiveMessage { title, body, parameter, .. } => {
                 let title = text(host.loc(), controller, title, Alt::None);
-                let body = with_parameter(&text(host.loc(), controller, body, Alt::None), *parameter);
+                let body_text = text(host.loc(), controller, body, Alt::None);
+                let body = match parameter {
+                    Some(p) => with_parameter(&body_text, *p),
+                    None => body_text,
+                };
                 message(host.values(), title, body);
             }
             Effect::TutorialTrickClear | Effect::ObjectiveMessageHide => self.clear(host.values()),
@@ -545,6 +549,7 @@ mod tests {
         effects: Vec<(String, Effect)>,
         message: ssx_lua::game::objectives::DropMessage,
         ui: BTreeMap<u16, bool>,
+        head_to_head: Option<bool>,
     }
 
     impl ObjectiveWorld for W {
@@ -559,6 +564,9 @@ mod tests {
         }
         fn drop_message(&mut self) -> Option<ssx_lua::game::objectives::DropMessage> {
             Some(self.message.clone())
+        }
+        fn head_to_head_event(&mut self) -> Option<bool> {
+            self.head_to_head
         }
         fn tutorial_tricks(&mut self, _e: &Name) -> Option<bool> {
             let state = self.state.clone();
@@ -691,6 +699,33 @@ EndObjective()
         update(&mut r, &mut w, &mut m, &mut h, 0.0);
         update(&mut r, &mut w, &mut m, &mut h, 0.0);
         assert!(!h.v.bool(id::HUDMESSAGE_IS_ENABLED), "the loop ended: the component back in state 7");
+    }
+
+    #[test]
+    fn a_head_to_head_event_tells_the_rider_to_ready_up() {
+        let ready_loop = ssx_lua::game::bindings::GAME_STATE.iter().position(|n| *n == "BLN_IsNisReadyLoop");
+        let ready_loop = ready_loop.expect("id") as u16;
+        let message = ssx_lua::game::objectives::DropMessage {
+            title: Some("TXT_GOAL".into()),
+            body: Some("TXT_BEAT".into()),
+            parameter: 7,
+            kind: 0,
+        };
+        let mut w = W { message, head_to_head: Some(true), ..W::default() };
+        w.state.insert(ready_loop, GsValue::Bool(true));
+        w.ui.insert(id::READY, true);
+        let script = "BeginObjective(\"M\")\n\tWAIT_ObjectiveMessage(\"Player1\")\nEndObjective()\n";
+        let r = Runner { level_active: true, ..Runner::default() };
+        let (mut r, mut w, rep) = load_batch(r, SetId::Level, &[("m.lua".into(), script.as_bytes().to_vec())], w, None);
+        assert!(rep.problems.is_empty(), "{:?}", rep.problems);
+        let ready = "Heat will start when %1d or more Riders are ready.";
+        let mut h =
+            host(&[("TXT_GOAL", "Goal"), ("TXT_BEAT", "Beat %1d rivals"), ("TXT_H2H_READY_UP_HUD_TUTORIAL", ready)]);
+        let mut m = TutorialManager::default();
+        m.level_start(&mut h.v);
+        update(&mut r, &mut w, &mut m, &mut h, 0.0);
+        assert!(h.v.bool(id::HUDMESSAGE_IS_ENABLED));
+        assert_eq!((h.v.str(id::HUDMESSAGE_TITLE), h.v.str(id::HUDMESSAGE_MESSAGE)), ("Goal", ready));
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub struct Check {
     pub dlc_status: u32,
     pub first: bool,
     pub done: bool,
-    pub job: Option<(super::login::ConnectJob, u64)>,
+    pub job: Option<super::login::ListedConnect>,
 }
 
 impl Check {

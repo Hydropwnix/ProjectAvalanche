@@ -10,7 +10,7 @@ use ssx_ridernet_proto::notifications::{FRAME_HEADER, PUSHED_HEADER, Pushed};
 use ureq::Agent;
 
 use crate::https::{self, Origin, OriginError, Roots};
-use crate::state::{FIRST_WAIT, Link, MAX_WAIT, State};
+use crate::state::{Backoff, FIRST_WAIT, Link, MAX_WAIT, State};
 use crate::token::{AccessToken, TokenError, TokenRequest, TokenSource};
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_millis(10_000);
@@ -33,6 +33,7 @@ pub struct Options {
     pub roots: Roots,
     pub first_wait: Duration,
     pub max_wait: Duration,
+    pub backoff: Backoff,
     pub build: ssx_ridernet_proto::build::ClientBuild,
 }
 
@@ -44,6 +45,7 @@ impl Default for Options {
             roots: None,
             first_wait: FIRST_WAIT,
             max_wait: MAX_WAIT,
+            backoff: Backoff::default(),
             build: ssx_ridernet_proto::build::ClientBuild::Disc,
         }
     }
@@ -248,6 +250,7 @@ struct Shared {
     timeout: Duration,
     tokens: Arc<dyn TokenSource>,
     link: Mutex<Link>,
+    backoff: Backoff,
     transfers: AtomicUsize,
     build: Option<String>,
 }
@@ -281,6 +284,7 @@ impl Client {
             timeout: options.timeout,
             tokens,
             link,
+            backoff: options.backoff,
             transfers: AtomicUsize::new(0),
             build: options.build.header(),
         });
@@ -453,7 +457,7 @@ impl Client {
             self.shared.link().signed_out();
             return refused(Failure::SignedOut);
         }
-        if let Err(since) = self.shared.link().gate(Instant::now()) {
+        if let Err(since) = self.shared.link().gate(self.shared.backoff.now()) {
             return refused(Failure::Offline { since });
         }
         Ok(Arc::new(Slot::new(Spec { method, url, body, max_answer, limit, frame }, decode)))
@@ -540,7 +544,7 @@ fn reach(shared: &Shared, job: &dyn Job) -> Result<Answer, Failure> {
         return Err(Failure::SignedOut);
     }
     shared.link().signed_in();
-    if let Err(since) = shared.link().gate(Instant::now()) {
+    if let Err(since) = shared.link().gate(shared.backoff.now()) {
         return Err(Failure::Offline { since });
     }
     let held = access_token(shared, false, deadline)?;
@@ -692,9 +696,8 @@ fn pushed_length(response: &ureq::http::Response<ureq::Body>, framed: bool) -> R
 }
 
 fn unreachable(shared: &Shared) {
-    let mut spread = [0u8; 8];
-    let spread = getrandom::fill(&mut spread).map_or(0, |()| u64::from_le_bytes(spread));
-    shared.link().unreachable(Instant::now(), spread);
+    let (now, spread) = (shared.backoff.now(), shared.backoff.spread());
+    shared.link().unreachable(now, spread);
 }
 
 fn judge(shared: &Shared, answer: Answer) -> Result<Vec<u8>, Failure> {
@@ -763,6 +766,7 @@ mod tests {
             timeout: REQUEST_TIMEOUT,
             tokens: tokens.clone(),
             link: Mutex::new(Link::new(true)),
+            backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
         };
@@ -793,6 +797,7 @@ mod tests {
             timeout: REQUEST_TIMEOUT,
             tokens: Arc::new(Late),
             link: Mutex::new(Link::new(true)),
+            backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
         };
@@ -827,6 +832,7 @@ mod tests {
             timeout: REQUEST_TIMEOUT,
             tokens: tokens.clone(),
             link: Mutex::new(Link::new(true)),
+            backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
         };

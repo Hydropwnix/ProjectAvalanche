@@ -87,7 +87,16 @@ impl<'a> Cx<'a> {
 }
 
 impl Economy {
-    pub fn new(dime: Dime) -> Self {
+    // PORT(choice): the port has no DIME thread, so the constructor runs the thread's start up to its message
+    // 0xDEA12107 at once (CM+0x14 set). The console started the thread "DIME" here (0x82912920 → 0x8235A380 →
+    // _beginthreadex 0x82881058, created suspended, resumed at 0x8235A6B8); its body 0x829127E0 posted 0xDEA12107 at
+    // 0x82912854, before its first DIME update at 0x829128B8. Every ClearCart the port builds came after that post on
+    // the console as well: DoNotifyDimeStateChange(2) needs state 2's enter (0x829092A8), which only that update
+    // reaches, and the store row's op and the money-pack select buy a record's id, which UpdateContent builds only
+    // through CM+0x14 (0x831317A0). The one ClearCart the console did not order against it, the online pass's purchase
+    // (0x824B3F7C), is not built in the port.
+    pub fn new(mut dime: Dime) -> Self {
+        dime.attach();
         Economy { dime, ..Default::default() }
     }
 

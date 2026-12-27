@@ -144,25 +144,16 @@ fn the_table_holds_a_challenge_per_drop_the_friend_leads_highest_reward_first_an
 fn chunk_six_saves_the_time_ring_and_map_and_loads_them_back_with_the_day_bound() {
     let ring: VecDeque<u32> = [4, 5, 6].into();
     let map: BTreeMap<u32, u32> = [(9, 1), (3, 2)].into();
-    let chunk = save::save(500_000, &ring, &map, 0xDEAD);
+    let chunk = save::save(500_000, &ring, &map);
     assert_eq!(
         chunk,
-        RecommendChunk {
-            online_time: 500_000,
-            liked_drops: vec![4, 5, 6],
-            gear_likes: vec![(3, 2), (9, 1)],
-            unk_skipped: 0xDEAD
-        }
+        RecommendChunk { online_time: 500_000, liked_drops: vec![4, 5, 6], gear_likes: vec![(3, 2), (9, 1)], gap: 0 }
     );
     let later = save::load(&chunk, 500_000 + 2 * DAY_S);
     assert_eq!(later, Loaded { since: Since(500_000), ring: ring.clone(), map: map.clone() });
     assert_eq!(save::load(&chunk, 500_000).since, Since(500_000 - DAY_S));
-    let long = RecommendChunk {
-        online_time: 0,
-        liked_drops: (1..=7).collect(),
-        gear_likes: vec![(1, 1), (1, 8)],
-        unk_skipped: 0,
-    };
+    let long =
+        RecommendChunk { online_time: 0, liked_drops: (1..=7).collect(), gear_likes: vec![(1, 1), (1, 8)], gap: 0 };
     let loaded = save::load(&long, 1);
     assert_eq!(loaded.ring, VecDeque::from([3, 4, 5, 6, 7]));
     assert_eq!(loaded.map, BTreeMap::from([(1, 8)]));
@@ -174,27 +165,21 @@ fn chunk_six_round_trips_through_the_likes() {
     use crate::game::fe::recommend::{Likes, gear_key};
     let time = 1_700_000_000;
     let now = time + 3 * DAY_S;
-    for chunk in [
-        RecommendChunk { online_time: time, liked_drops: Vec::new(), gear_likes: Vec::new(), unk_skipped: 0 },
-        RecommendChunk {
-            online_time: time,
-            liked_drops: vec![7, 8, 9],
-            gear_likes: vec![(2, 0), (0xFFFF_FFFF, 5)],
-            unk_skipped: 0x1234_5678,
-        },
-    ] {
-        let bytes = chunk.write();
-        let parsed = RecommendChunk::parse(&bytes).expect("chunk 6");
+    let words = |w: &[u32]| w.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>();
+    for (gap, rest) in [(0, vec![0, 0]), (0x1234_5678, vec![3, 7, 8, 9, 2, 2, 0, 0xFFFF_FFFF, 5])] {
+        let file = words(&[&[time][..], &rest, &[gap]].concat());
+        let parsed = RecommendChunk::parse(&file).expect("chunk 6");
+        assert_eq!(parsed.gap, gap);
         let loaded = save::load(&parsed, now);
         let likes = Likes { drops: loaded.ring, gear: loaded.map };
-        let again = save::save(loaded.since.0, &likes.drops, &likes.gear, parsed.unk_skipped);
-        assert_eq!(again.write(), bytes);
+        let again = save::save(loaded.since.0, &likes.drops, &likes.gear).write();
+        assert_eq!(again, words(&[&[time][..], &rest, &[0]].concat()), "gap {gap:#x}");
     }
-    let parsed = RecommendChunk { online_time: time, liked_drops: vec![7], gear_likes: Vec::new(), unk_skipped: 0 };
+    let parsed = RecommendChunk { online_time: time, liked_drops: vec![7], gear_likes: Vec::new(), gap: 0 };
     let loaded = save::load(&parsed, now);
     let mut likes = Likes { drops: loaded.ring, gear: loaded.map };
     likes.like(11, &[1]);
-    let next = save::save(now, &likes.drops, &likes.gear, 0);
+    let next = save::save(now, &likes.drops, &likes.gear);
     assert_eq!((next.online_time, next.liked_drops.as_slice()), (now, [7, 11].as_slice()));
     assert_eq!(next.gear_likes, vec![(gear_key(1).expect("a type"), 1)]);
 }

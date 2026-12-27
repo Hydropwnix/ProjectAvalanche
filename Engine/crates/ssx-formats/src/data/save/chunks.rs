@@ -340,7 +340,7 @@ pub struct RecommendChunk {
     pub online_time: u32,
     pub liked_drops: Vec<u32>,
     pub gear_likes: Vec<(u32, u32)>,
-    pub unk_skipped: u32,
+    pub gap: u32,
 }
 
 impl RecommendChunk {
@@ -350,9 +350,9 @@ impl RecommendChunk {
         let n = r.i32()?;
         let liked_drops = if n > 0 { (0..n).map(|_| r.u32()).collect::<Result<_>>()? } else { Vec::new() };
         let gear_likes = pairs(&mut r)?;
-        let unk_skipped = r.u32()?;
+        let gap = r.u32()?;
         done(&r, "recommend")?;
-        Ok(RecommendChunk { online_time, liked_drops, gear_likes, unk_skipped })
+        Ok(RecommendChunk { online_time, liked_drops, gear_likes, gap })
     }
 
     pub fn write(&self) -> Vec<u8> {
@@ -361,7 +361,7 @@ impl RecommendChunk {
         put(&mut out, self.liked_drops.len() as u32);
         self.liked_drops.iter().for_each(|&w| put(&mut out, w));
         put_pairs(&mut out, &self.gear_likes);
-        put(&mut out, self.unk_skipped);
+        put(&mut out, 0);
         out
     }
 }
@@ -545,7 +545,7 @@ mod tests {
         let geo = GeotagChunk::from_sets(&[3, 9], &[4]);
         assert_eq!(GeotagChunk::parse(&geo.write()).unwrap().sets(), (vec![3, 9], vec![4]));
         assert_eq!(geo.write().len(), 16004);
-        let rec = RecommendChunk { online_time: 5, liked_drops: vec![1, 2], gear_likes: vec![(3, 4)], unk_skipped: 0 };
+        let rec = RecommendChunk { online_time: 5, liked_drops: vec![1, 2], gear_likes: vec![(3, 4)], gap: 0 };
         assert_eq!(RecommendChunk::parse(&rec.write()).unwrap(), rec);
         let act = ActivityChunk { hidden_friends: vec![1 << 40], while_out: [1, 2, 3] };
         assert_eq!(ActivityChunk::parse(&act.write()).unwrap(), act);
@@ -613,10 +613,20 @@ mod tests {
     #[test]
     fn the_recommend_ring_count_is_signed() {
         let negative = RecommendChunk::parse(&words(&[100, 0xFFFF_FFFF, 1, 5, 6, 0])).unwrap();
-        let expect = RecommendChunk { online_time: 100, liked_drops: vec![], gear_likes: vec![(5, 6)], unk_skipped: 0 };
+        let expect = RecommendChunk { online_time: 100, liked_drops: vec![], gear_likes: vec![(5, 6)], gap: 0 };
         assert_eq!(negative, expect);
         assert!(RecommendChunk::parse(&words(&[100, 0, 0xFFFF_FFFF, 0])).is_err());
         assert_eq!(RecommendChunk::default().write().len(), 16);
+    }
+
+    #[test]
+    fn the_recommend_gap_is_written_as_zero_whatever_was_read() {
+        for gap in [0xDEAD_BEEF, 1, 0xFFFF_FFFF] {
+            let read = words(&[100, 2, 7, 8, 1, 5, 6, gap]);
+            let chunk = RecommendChunk::parse(&read).unwrap();
+            assert_eq!(chunk.write(), words(&[100, 2, 7, 8, 1, 5, 6, 0]), "gap {gap:#x}");
+        }
+        assert_eq!(RecommendChunk::parse(&words(&[100, 0, 0, 0x1234_5678])).unwrap().write(), words(&[100, 0, 0, 0]));
     }
 
     #[test]

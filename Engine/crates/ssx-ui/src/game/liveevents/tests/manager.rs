@@ -11,6 +11,7 @@ use ssx_ridernet_proto::online::OnlineError;
 use ssx_ridernet_proto::session::SessionUser;
 use ssx_ridernet_proto::testkit::Scripted;
 use ssx_ridernet_proto::useridentification::{UserDataEntry, UserDataResponse};
+use ssx_ridernet_proto::util::OWN_RUNNING;
 use ssx_ridernet_proto::{AccountName, DropKey, Empty, Endpoint, EntityId};
 
 use super::super::cache::Entry;
@@ -620,7 +621,7 @@ fn a_create_keeps_its_limits_and_charges_the_record_fee() {
     let mut own = entry(&record(41, 80, ScoreId::Views, 0, 0, 9000));
     own.name = "me".into();
     m.cache.entries.push(own);
-    w.with(|p| m.create(p, &def));
+    w.with(|p| m.create(p, &def, OWN_RUNNING));
     assert_eq!(m.messages, [Message::CreateResult(3)], "an own event on the drop");
     m.messages.clear();
     let mut answer = record(42, 81, ScoreId::Views, 0, 2000, 9000);
@@ -628,7 +629,7 @@ fn a_create_keeps_its_limits_and_charges_the_record_fee() {
     let response = CreateEventResponse { event: answer, joined: true };
     w.online.answer::<CreateEvent>(&response, 0).expect("scripted");
     m.select(entry(&record(12, 70, ScoreId::Views, 0, 300, 9000)));
-    w.with(|p| m.create(p, &Definition { track: DropKey(81), ..def }));
+    w.with(|p| m.create(p, &Definition { track: DropKey(81), ..def }, OWN_RUNNING));
     assert_eq!(m.create_state, 1);
     w.frames(&mut m, 1);
     assert!(m.messages.contains(&Message::CreateResult(0)));
@@ -640,8 +641,63 @@ fn a_create_keeps_its_limits_and_charges_the_record_fee() {
     third.name = "me".into();
     m.cache.entries.push(third);
     m.messages.clear();
-    w.with(|p| m.create(p, &Definition { track: DropKey(83), ..def }));
+    w.with(|p| m.create(p, &Definition { track: DropKey(83), ..def }, OWN_RUNNING));
     assert_eq!(m.messages, [Message::CreateResult(2)], "three own events");
+}
+
+#[test]
+fn a_create_s_own_limit_is_the_client_config_s() {
+    use super::super::create::Definition;
+    use ssx_ridernet_proto::liveevents::{CreateEvent, CreateEventResponse};
+    use ssx_ridernet_proto::util::ClientConfig;
+    let def = |track: u32| Definition {
+        entry_fee: 0,
+        duration_ms: 3_600_000,
+        track: DropKey(track),
+        kind: 1,
+        max_gear_level: 0,
+        network: Network::Everyone,
+        hide_leaderboard: false,
+        show_leader_ghost: true,
+        winner_takes_all: false,
+        disallow_wingsuit: false,
+        disallow_rewind: false,
+    };
+    let config = |n: Option<u32>| ClientConfig { max_own_running: n, ..ClientConfig::default() };
+    let mut w = World::new();
+    let mut m = LiveEvents::default();
+    for (event, track) in [(41, 80), (42, 81), (43, 82)] {
+        let mut own = entry(&record(event, track, ScoreId::Views, 0, 0, 9000));
+        own.name = "me".into();
+        m.cache.entries.push(own);
+    }
+    m.cache.entries.push(entry(&record(44, 84, ScoreId::Views, 0, 0, 9000)));
+    let three = [None, Some(config(None)), Some(config(Some(0))), Some(config(Some(10))), Some(config(Some(u32::MAX)))];
+    for c in &three {
+        m.messages.clear();
+        let sent = w.online.sent().len();
+        w.with(|p| m.create(p, &def(83), ClientConfig::own_running(c.as_ref())));
+        assert_eq!(m.messages, [Message::CreateResult(2)], "{c:?}");
+        assert_eq!((w.online.sent().len(), m.create_state), (sent, 0), "nothing sent: {c:?}");
+    }
+    let mut answer = record(45, 83, ScoreId::Views, 0, 0, 9000);
+    answer.name = "me".into();
+    w.online.answer::<CreateEvent>(&CreateEventResponse { event: answer, joined: true }, 0).expect("scripted");
+    m.messages.clear();
+    let sent = w.online.sent().len();
+    let four = ClientConfig::own_running(Some(&config(Some(4))));
+    w.with(|p| m.create(p, &def(83), four));
+    assert_eq!(m.create_state, 1);
+    assert!(w.online.sent()[sent..].iter().any(|s| s.path == path::<CreateEvent>()), "the fourth is sent");
+    w.frames(&mut m, 1);
+    assert!(m.messages.contains(&Message::CreateResult(0)), "{:?}", m.messages);
+    let own = m.cache.entries.iter().filter(|e| e.name == "me").count();
+    assert_eq!(own, 4, "the created event in the cache");
+    m.messages.clear();
+    let sent = w.online.sent().len();
+    w.with(|p| m.create(p, &def(85), four));
+    assert_eq!(m.messages, [Message::CreateResult(2)], "four own events");
+    assert_eq!(w.online.sent().len(), sent);
 }
 
 #[test]

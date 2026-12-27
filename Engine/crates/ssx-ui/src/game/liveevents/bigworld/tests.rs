@@ -578,3 +578,27 @@ fn the_level_start_poll_makes_a_missing_entity_again() {
     assert!(sp.entries.iter().all(|e| e.entity_serial == 2), "each made again, a new entity");
     assert!(m.level_start_poll(None), "the answer without a spawner");
 }
+
+fn first_packets(m: &mut super::super::LiveEvents) -> usize {
+    let mut hub = Hub::new();
+    m.bigworld.create(event(), bigd(b"me"), true, m.paused, &hub.table);
+    hub.net.answer::<Join>(&join_response(), 1).unwrap();
+    m.bigworld.frame_at(&mut hub, &NoDirectory, &[], 1000, 0.0);
+    m.bigworld.frame_at(&mut hub, &NoDirectory, &[], 1100, 0.0);
+    m.bigworld.local = Some(local());
+    m.bigworld.frame_at(&mut hub, &NoDirectory, &[], 1116, 0.016);
+    let beat = packet::heartbeat(PLID);
+    opened(&hub).iter().filter(|(kind, body)| *kind == envelope::Kind::Stream && *body != beat).count()
+}
+
+#[test]
+fn the_session_after_a_level_left_in_the_pause_sends_its_packets() {
+    let mut kept = super::super::LiveEvents { bigworld_enabled: true, ..Default::default() };
+    kept.pause();
+    assert_eq!(first_packets(&mut kept), 0, "made paused, as the console's was");
+    let mut m = super::super::LiveEvents { bigworld_enabled: true, ..Default::default() };
+    m.pause();
+    m.level_switched_out();
+    assert!(!m.paused);
+    assert_eq!(first_packets(&mut m), 1, "the position packet of its first tick");
+}

@@ -280,8 +280,11 @@ impl GameUi {
         self.reader.script_stick(x, y);
     }
 
-    pub fn game_input(&mut self, start: bool) {
-        self.fe_call(|fe, env| fe::pause::game_input(fe, env, start));
+    pub fn hud_ready(&mut self) {
+        self.values.set_bool(values::id::READY, true);
+        self.fe_call(fe::pads::hud_ready);
+        self.fe_call(fe::flow::hud_ready);
+        self.fe_call(fe::frame_state::hud_ready);
     }
 
     pub fn pad_connection(&mut self, pad: usize, connected: bool) {

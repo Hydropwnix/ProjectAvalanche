@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ssx_ridernet_proto::liveevents::EventId;
 
@@ -6,7 +6,9 @@ use super::{Data, KIND_PORT, Record};
 use crate::game::fe::flow::{DropScreen, drop_message};
 use crate::game::fe::savemgr::{self, Listener};
 use crate::game::fe::{FeEnv, FrontEnd, screens};
+use crate::game::geocache::track_key;
 use crate::game::liveevents::cache::EventCache;
+use crate::game::liveevents::drops::fe_lookup;
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +31,24 @@ pub struct Gate<'a> {
     pub front_end: bool,
     pub named_flags: &'a mut BTreeSet<u32>,
     pub events: (&'a EventCache, u32),
+    pub geotags: Geotags<'a>,
+}
+
+pub struct Geotags<'a> {
+    pub career: &'a ssx_assets::career::CareerDb,
+    pub quick: &'a BTreeMap<u32, ssx_assets::career::quick_select::QuickSelectDrop>,
+    pub geocache: &'a crate::game::geocache::GeoCache,
+}
+
+impl Geotags<'_> {
+    pub fn friends_on(&self, drop: u32) -> Option<usize> {
+        let handle = fe_lookup(self.career, self.quick, drop);
+        if !handle.valid() {
+            return None;
+        }
+        let track = self.career.drop(handle.word).map_or(0, |d| track_key(&d.track));
+        Some(self.geocache.friends_on_drop(track, handle.word))
+    }
 }
 
 pub fn gate_inputs(fe: &FrontEnd) -> (bool, bool) {
@@ -46,6 +66,7 @@ pub fn execute(fe: &mut FrontEnd, env: &mut FeEnv, r: &Record) -> Executed {
         front_end: fe.frame_state == crate::game::fe::frame_state::FrameState::FrontEnd,
         named_flags: &mut fe.profile.named_flags,
         events: (&*env.live_events.0, env.live_events.1),
+        geotags: Geotags { career: &fe.career, quick: &fe.quick_track.made, geocache: env.geocache },
     };
     let done = match passes(r, &mut gate) {
         Ok(true) => switch(r, &*env.live_events.0),
@@ -93,7 +114,7 @@ pub fn passes(r: &Record, g: &mut Gate) -> Result<bool, &'static str> {
             Ok(live_event_kept(kind, cache.get(*event).map(|e| e.ends_at), now))
         }
         (9 | 0xA, _) => Err("types 9 / 0xA without the live event's +0x348 (only 0x8245B1C0 / 0x824541E8 make them)"),
-        (0xF, Data::GeotagPlaced { .. }) => Ok(true),
+        (0xF, Data::GeotagPlaced { drop, marked }) => Ok(!*marked || g.geotags.friends_on(*drop) != Some(0)),
         (6 | 7, _) => Ok(g.hub_status < 6),
         (0x18, Data::Hint { flag }) => {
             if !g.front_end {
@@ -137,7 +158,7 @@ pub fn switch(r: &Record, events: &EventCache) -> Executed {
         (9, Data::Joined { event, .. }) => generated_drop(events, event.get()),
         (0xA, Data::LiveEvent { event }) => generated_drop(events, *event),
         (9 | 0xA, _) => Executed::Nothing,
-        (0xF, Data::GeotagPlaced { drop }) => Executed::Screen { screen: screens::id::EXPLORE_DROP, drop: *drop },
+        (0xF, Data::GeotagPlaced { drop, .. }) => Executed::Screen { screen: screens::id::EXPLORE_DROP, drop: *drop },
         (0x13, _) => Executed::Nav("go_to_activity_feed_friends"),
         (0x15, _) => Executed::Nav("go_to_activity_feed_badges"),
         _ => Executed::Nothing,

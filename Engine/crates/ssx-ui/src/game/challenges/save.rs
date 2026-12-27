@@ -13,12 +13,12 @@ pub struct Loaded {
     pub map: BTreeMap<u32, u32>,
 }
 
-pub fn save(now: u32, ring: &VecDeque<u32>, map: &BTreeMap<u32, u32>, skipped: u32) -> RecommendChunk {
+pub fn save(now: u32, ring: &VecDeque<u32>, map: &BTreeMap<u32, u32>) -> RecommendChunk {
     RecommendChunk {
         online_time: now,
         liked_drops: ring.iter().copied().collect(),
         gear_likes: map.iter().map(|(&k, &v)| (k, v)).collect(),
-        unk_skipped: skipped,
+        gap: 0,
     }
 }
 

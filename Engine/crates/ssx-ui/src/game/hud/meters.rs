@@ -693,6 +693,7 @@ mod tests {
             gear: slots,
             icons: Default::default(),
             posts: &mut crate::game::hud::NoHandlers,
+            head_to_head: false,
         };
         let mut m = HudMeters::default();
         m.assign(&mut env);

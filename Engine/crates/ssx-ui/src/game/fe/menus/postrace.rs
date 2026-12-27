@@ -4,6 +4,9 @@ use crate::game::fe::{FeEnv, FrontEnd, recommend, screens};
 use crate::game::loc::Localization;
 use crate::game::values::UiValues;
 
+#[cfg(test)]
+mod tests;
+
 pub const OPTIONS: u16 = 0xA5;
 pub const RECOMMENDS_IS_RIVAL: u16 = 0x1C3;
 pub const EXIT_ICON: &str = "assets\\results_Icons\\exit_to_globe.dds";
@@ -15,7 +18,7 @@ pub struct PostRaceMenu {
     pub drop: u32,
     pub panel: i32,
     pub index: usize,
-    pub selected: Option<u32>,
+    pub selected: u32,
     pub chosen: bool,
 }
 
@@ -76,11 +79,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str) {
         }
         "A_GameRecommendation" => {
             fe.post_race.chosen = true;
-            // TODO(guess): with an empty list (every open Explore drop played, no like) +0x98 holds no entry's id
-            // and the port's quit then returns as without a suggestion; the console passes whatever +0x98 holds to
-            // +0x74 (1, id) and its quit (0x82635980) posts 0xCC4A7421 {id, 1} without writing UI 0x1B5; settle: a
-            // console run with every open Explore drop played, A on Recommendation.
-            fe.recommend.chosen = fe.post_race.selected;
+            fe.recommend.chosen = Some(fe.post_race.selected);
             fe.note(format!(
                 "post-race menu: the suggestion taken (FE manager +0x74 {{1, {:?}}})",
                 fe.recommend.chosen
@@ -99,11 +98,12 @@ pub fn next_index(index: usize, len: usize) -> usize {
 
 fn suggestion(fe: &mut FrontEnd, env: &mut FeEnv) {
     let index = fe.post_race.index;
-    // TODO(guess): an empty list shows the panel with no suggestion (no 0x82549A5E); the console reads the id
-    // +0x4CC of entry 0 past the vector's end (0x825D03C8 and 0x825D0468 check no length); settle: a console run with
-    // every open Explore drop played, the Recommendation item highlighted.
-    fe.post_race.selected = fe.recommend.list.get(index).map(|e| e.id);
-    recommend::highlight(fe, env, index);
+    let Some(id) = fe.recommend.list.slot_id(index) else {
+        fe.note(format!("post-race menu: no slot {index} in the list's buffer"));
+        return;
+    };
+    fe.post_race.selected = id;
+    recommend::highlight(fe, env, index, id);
     show_panel(fe, 1);
 }
 
@@ -161,7 +161,11 @@ pub fn items(fe: &FrontEnd, values: &UiValues) -> Vec<Item> {
         out.push(Item::new("TXT_LE_RESULTS_CONTINUE", "A_GameContinue", "A_MenuHighlight", 1));
     }
     if options & 1 != 0 && crate::game::fe::pause::restart_allowed(fe, values) {
-        out.push(Item::new("TXT_LE_RESULTS_RESTART", "A_GameRestartStage", "A_TrackDropHighlighted", 2));
+        let head_to_head = fe.executable.runs_head_to_head()
+            && fe.game_mode == 3
+            && values.bool(crate::game::liveevents::ui::IS_HEAD_TO_HEAD_EVENT);
+        let key = if head_to_head { "TXT_LE_RESULTS_PLAYAGAIN" } else { "TXT_LE_RESULTS_RESTART" };
+        out.push(Item::new(key, "A_GameRestartStage", "A_TrackDropHighlighted", 2));
     }
     if options & 8 != 0 {
         out.push(RECOMMENDATION);

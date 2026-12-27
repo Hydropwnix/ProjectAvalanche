@@ -149,6 +149,15 @@ impl Dime {
         self
     }
 
+    pub fn attach(&mut self) {
+        self.content.attach_dime();
+        self.notes.push(format!(
+            "the DIME thread's start: {:#X} (0x83137170) → the ContentManager's listener 0x83130848: CM+0x14 set \
+             (0x8313092C)",
+            super::content::DIME_ATTACHED
+        ));
+    }
+
     pub fn describe(&mut self, b: usize) -> bool {
         let Some(locale) = descriptions::LOCALES.get(b) else { return false };
         let path = descriptions::path(locale);
@@ -267,7 +276,12 @@ impl Dime {
 
     pub fn clear_cart(&mut self, user: i32) -> CartCleared {
         let cleared = self.content.clear_cart(user);
-        if let Some(slots) = usize::try_from(user).ok().and_then(|u| self.slots.get_mut(u)) {
+        if !self.content.dime {
+            self.notes.push(format!(
+                "ClearCart (0x83130F58) for user {user}: CM+0x14 clear, no DIME call (0x83130F78): {}",
+                cleared.result
+            ));
+        } else if let Some(slots) = usize::try_from(user).ok().and_then(|u| self.slots.get_mut(u)) {
             *slots = 0;
         }
         self.answers.push_back(Answer::CartCleared(cleared));

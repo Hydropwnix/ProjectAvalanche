@@ -314,6 +314,11 @@ fn the_purchase_slots() {
     d.refresh();
     d.clear_cart(1);
     d.purchase(A, 1);
+    let kept = "before DIME is attached ClearCart does not call its slot +0x10 (0x83130F78): the slots stay";
+    assert_eq!(bought(&mut d), [Answer::Purchase { code: 3, id: A }], "{kept}");
+    d.attach();
+    d.clear_cart(1);
+    d.purchase(A, 1);
     assert_eq!(bought(&mut d), [Answer::Purchase { code: 0, id: A }], "ClearCart zeroed them (0x82901344)");
     let mut dlc = Dime::new(Document::parse(doc("").as_bytes()).expect("parsed"), Vec::new());
     dlc.catalogue.entries.iter_mut().filter(|e| e.id == D).for_each(|e| e.installed = true);

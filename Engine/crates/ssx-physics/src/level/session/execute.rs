@@ -374,7 +374,7 @@ impl Session {
         }
         if let Some(b) = self.bots.as_mut() {
             for (bot, r) in b.bots.iter_mut().zip(&self.event.racers) {
-                bot.finish_ms = r.finish_ms;
+                (bot.finish_ms, bot.lead, bot.height_left) = (r.finish_ms, r.descent_lead, r.height_left);
             }
         }
         self.flow.track_finished = self.event.track_finished;

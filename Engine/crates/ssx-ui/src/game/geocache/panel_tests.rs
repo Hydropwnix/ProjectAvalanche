@@ -196,3 +196,26 @@ fn after_collecting_the_panel_counts_what_is_left() {
     g.poll(&mut parts(&mut online, &mut profile, &mut values));
     assert_eq!(panel(&fe, &g, UI_DROP), (1, "1".into()));
 }
+
+#[test]
+fn a_ge_drop_without_its_record_has_the_track_0() {
+    const UNRECORDED_UI_DROP: u32 = 0x0053_5D37;
+    const UNRECORDED_GE_DROP: u32 = 0x79;
+    let (mut online, mut profile, mut values) = (Scripted::new(), Profile::new(), UiValues::new());
+    let mut fe = front_end();
+    fe.career.events.push(event(UNRECORDED_UI_DROP, UNRECORDED_GE_DROP));
+    assert_eq!(drop_ids(&fe.career, UNRECORDED_UI_DROP), (0, UNRECORDED_GE_DROP));
+    assert_eq!(drop_ids(&fe.career, UI_DROP), (track_key(TRACK), GE_DROP), "a drop with its record: its track");
+    assert_eq!(drop_ids(&fe.career, 0x0053_5D38), (0, 0), "no event");
+    assert_ne!(track_key(""), 0, "the empty name's key is another TRID");
+    let mut g = manager(&mut online);
+    let mut zero = tag(41, UNRECORDED_GE_DROP);
+    zero.group.track_key = 0;
+    let mut empty = tag(42, UNRECORDED_GE_DROP);
+    empty.group.track_key = track_key("");
+    answered(&mut online, vec![zero, empty]);
+    g.ask_friends(&mut parts(&mut online, &mut profile, &mut values));
+    g.poll(&mut parts(&mut online, &mut profile, &mut values));
+    assert_eq!(g.friends.len(), 2, "both tags in the friends' list");
+    assert_eq!(panel::friends_geotags(&fe, &g, UNRECORDED_UI_DROP), 1);
+}

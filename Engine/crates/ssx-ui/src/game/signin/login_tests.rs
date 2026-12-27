@@ -1,5 +1,8 @@
 use ssx_ridernet_proto::authentication::Logout;
+use ssx_ridernet_proto::error::{ErrorAnswer, UtilError};
+use ssx_ridernet_proto::online::OnlineError;
 use ssx_ridernet_proto::testkit::Scripted;
+use ssx_ridernet_proto::util::{Setting, SettingKey, SettingsLoadRequest, UserSettingsLoad, UserSettingsSave};
 use ssx_ridernet_proto::{Empty, Endpoint};
 
 use super::login::{self, AccountPopup, ConnectJob, Controller, Ctx, EntitlementJob, Event, Hub, Start, refusal};
@@ -158,8 +161,27 @@ fn the_connect_job_connects_below_8_waits_at_8_and_fetches_above() {
     assert_eq!(job.end(), Some(0), "the answer's status 0 (0x828A8B80)");
 }
 
+#[test]
+fn a_listed_connect_job_starts_at_its_first_tick_and_ends_at_a_later_tick() {
+    let mut hub = Hub::default();
+    let mut job = login::ListedConnect::Made;
+    assert_eq!(hub.state(), hub::INITIALIZED, "made: nothing started");
+    assert_eq!(job.tick(&mut hub), (None, Some(Start::Connect)));
+    assert_eq!(hub.state(), hub::NETWORK_INITIALIZE_TRANSITION, "the start's 6 (0x82C5A4A0)");
+    hub.pump(Link::Connected);
+    assert_eq!(job.tick(&mut hub), (Some(0), None), "the notify at 9 (0x828A8E60), read by the tick after the pump");
+    let mut job = login::ListedConnect::Made;
+    hub.set(hub::AUTHENTICATED, 0);
+    assert_eq!(job.tick(&mut hub), (None, Some(Start::Fetch)), "above 8: FetchClientConfig (0x828A8CC0)");
+    job.answer(Link::Connecting);
+    assert_eq!(job.tick(&mut hub), (None, None));
+    job.answer(Link::Connected);
+    assert_eq!(job.tick(&mut hub), (Some(0), None), "the answer's state 3 (0x828A8B80) ended by the next tick");
+}
+
 struct World {
     hub: Hub,
+    published: Vec<Event>,
     online: Scripted,
     link: Link,
     known: bool,
@@ -173,6 +195,7 @@ impl World {
     fn new(link: Link) -> Self {
         let mut w = World {
             hub: Hub::default(),
+            published: Vec::new(),
             online: Scripted::new(),
             link,
             known: true,
@@ -186,12 +209,28 @@ impl World {
         w
     }
 
-    fn frame<T>(&mut self, step: impl FnOnce(&mut Ctx<'_>, &[Event]) -> T) -> T {
+    fn tick(&mut self, c: &mut Controller) -> Option<u32> {
         self.hub.manager.post();
-        let events = self.hub.component.take_published();
-        self.hub.component.poll_logouts(&mut self.online);
-        self.hub.pump(self.link);
-        let mut cx = Ctx {
+        self.published.clear();
+        let out = c.update(&mut self.ctx());
+        self.pump(&mut [c]);
+        out
+    }
+
+    fn job_frame(&mut self, job: &mut EntitlementJob) -> (Option<u32>, login::Asks) {
+        self.hub.manager.post();
+        let events = std::mem::take(&mut self.published);
+        let out = job.update(&mut self.ctx(), &events);
+        if out.1.connect && self.link != Link::SignedOut {
+            self.link = Link::Connecting;
+        }
+        self.pump(&mut []);
+        job.answer(self.link);
+        out
+    }
+
+    fn ctx(&mut self) -> Ctx<'_> {
+        Ctx {
             online: &mut self.online,
             hub: &mut self.hub,
             link: self.link,
@@ -200,12 +239,30 @@ impl World {
             account_suspended: self.suspended,
             port_popup: self.port_popup,
             privilege: self.privilege,
-        };
-        step(&mut cx, &events)
+        }
+    }
+
+    fn pump(&mut self, controllers: &mut [&mut Controller]) {
+        let events = login::pump(&mut self.ctx(), controllers);
+        self.published = events;
     }
 
     fn logouts(&self) -> usize {
         self.online.sent().iter().filter(|s| s.path == Logout::PATH).count()
+    }
+
+    fn paths(&self) -> Vec<&'static str> {
+        self.online.sent().iter().map(|s| s.path).collect()
+    }
+
+    fn flag(&mut self, saved: bool) {
+        if saved {
+            self.online.answer::<UserSettingsLoad>(&Setting::FirstTimeFlag, 0).expect("scripted");
+        } else {
+            let answer = ErrorAnswer::new(UtilError::UssRecordNotFound, "the account has no such setting");
+            self.online.fail(UserSettingsLoad::PATH, OnlineError::Refused(answer), 0);
+            self.online.answer::<UserSettingsSave>(&Empty::default(), 0).expect("scripted");
+        }
     }
 }
 
@@ -225,16 +282,43 @@ fn until_end(frames: usize, mut step: impl FnMut() -> Option<u32>) -> Vec<Option
 
 fn run_controller(w: &mut World, frames: usize) -> Vec<Option<u32>> {
     let mut c = Controller::default();
-    until_end(frames, || w.frame(|cx, ev| c.update(cx, ev)))
+    until_end(frames, || w.tick(&mut c))
 }
 
 #[test]
-fn the_controller_logs_in_and_ends_with_status_0() {
+fn the_controller_logs_in_reads_the_flag_and_ends_with_status_0() {
     let mut w = World::new(Link::Connected);
-    let ends = run_controller(&mut w, 3);
-    assert_eq!(ends, [None, Some(0), None], "the login sent, then the account known: AUTHENTICATED");
+    w.flag(true);
+    let ends = run_controller(&mut w, 6);
+    assert_eq!(ends, [None, None, None, None, Some(0), None], "{ends:?}");
     assert_eq!(w.hub.state(), hub::AUTHENTICATED);
+    assert_eq!(w.paths(), [UserSettingsLoad::PATH], "the load only: the flag was saved");
+    let load = w.online.sent_request::<UserSettingsLoad>(0).expect("sent").expect("reads");
+    assert_eq!(load, SettingsLoadRequest { key: SettingKey::FirstTimeFlag }, "the key 0x8203FE7C");
     assert_eq!(w.logouts(), 0);
+}
+
+#[test]
+fn a_first_sign_in_saves_the_flag_then_ends_with_status_0() {
+    let mut w = World::new(Link::Connected);
+    w.flag(false);
+    let ends = run_controller(&mut w, 7);
+    assert_eq!(ends, [None, None, None, None, None, Some(0), None], "{ends:?}");
+    assert_eq!(w.paths(), [UserSettingsLoad::PATH, UserSettingsSave::PATH]);
+    let save = w.online.sent_request::<UserSettingsSave>(1).expect("sent").expect("reads");
+    assert_eq!(save, Setting::FirstTimeFlag, "\"0\" (0x8203FE8C)");
+    assert_eq!(w.logouts(), 0);
+    assert_eq!(w.online.in_flight(), 0);
+}
+
+#[test]
+fn a_failed_flag_load_goes_to_the_selector() {
+    let mut w = World::new(Link::Connected);
+    w.online.fail(UserSettingsLoad::PATH, OnlineError::TimedOut, 0);
+    let ends = run_controller(&mut w, 20);
+    let end = ends.iter().position(Option::is_some);
+    assert_eq!((end, ends.iter().flatten().next()), (Some(16), Some(&1)), "{ends:?}");
+    assert_eq!(w.logouts(), 2, "at the exit (0x8252CFE0) and in state 0xD (0x8252EE24)");
 }
 
 #[test]
@@ -243,7 +327,24 @@ fn below_connected_the_controller_ends_with_3_and_one_logout() {
     let ends = run_controller(&mut w, 3);
     assert_eq!(ends, [None, None, Some(3)], "state 0 → 0xC → 0xD (0x8252CDD0, 0x8252EDC0)");
     assert_eq!(w.logouts(), 0, "the connection is down: the logout is not written");
-    assert!(w.hub.component.logout_waiting(), "its job completes at the next tick");
+    assert!(
+        !w.hub.component.logout_waiting(),
+        "its job completed in the same update: the scheduler's tick in the hub's pump runs after the job list"
+    );
+}
+
+#[test]
+fn a_9_in_state_0xc_logs_in_again() {
+    let mut w = World::new(Link::Unreachable);
+    w.flag(true);
+    let mut c = Controller::default();
+    w.hub.manager.post();
+    assert_eq!(c.update(&mut w.ctx()), None, "state 0 below 4: status 3, state 0xC");
+    w.link = Link::Connected;
+    w.pump(&mut [&mut c]);
+    let ends = until_end(5, || w.tick(&mut c));
+    assert_eq!(ends, [None, None, None, Some(0), None], "the login (state 2), 7, 8, 0xD: {ends:?}");
+    assert_eq!(w.hub.state(), hub::AUTHENTICATED);
 }
 
 #[test]
@@ -253,21 +354,26 @@ fn a_failed_login_waits_in_state_9_then_exits_with_two_logouts() {
     w.not_answered = true;
     let ends = run_controller(&mut w, 20);
     let end = ends.iter().position(Option::is_some);
-    assert_eq!((end, ends.iter().flatten().next()), (Some(15), Some(&1)), "{ends:?}");
+    assert_eq!((end, ends.iter().flatten().next()), (Some(14), Some(&1)), "{ends:?}");
     assert_eq!(w.logouts(), 2, "at the exit (0x8252CFE0) and in state 0xD (0x8252EE24)");
-    assert_eq!(w.hub.state(), hub::CONNECTED, "the failed login leaves the user connected");
+    assert_eq!(w.hub.state(), hub::AUTHENTICATE_TRANSITION, "the reply leaves the hub at 10 (0x82C52A80 … 0x82C52A94)");
 }
 
 #[test]
-fn a_refusal_of_kind_5_exits_at_once() {
+fn a_refusal_of_kind_5_exits_at_once_and_unregisters() {
     let mut w = World::new(Link::Connected);
     w.known = false;
     let mut c = Controller::default();
-    assert_eq!(w.frame(|cx, ev| c.update(cx, ev)), None, "the login sent");
+    assert_eq!(w.tick(&mut c), None, "state 0 → 2");
+    assert_eq!(w.tick(&mut c), None, "the login sent");
     w.hub.component.publish_event(Event::Refusal(0x800B_0000));
-    let ends = until_end(5, || w.frame(|cx, ev| c.update(cx, ev)));
-    assert_eq!(ends, [None, None, Some(5), None, None], "the exit, 0xC, 0xD");
+    assert_eq!(w.tick(&mut c), None, "walked: the selector, the exit");
+    assert_eq!(w.logouts(), 1, "the exit's (0x8252CFE0)");
+    w.hub.component.publish_event(Event::Refusal(refusal::PRIVILEGE));
+    let ends = until_end(4, || w.tick(&mut c));
+    assert_eq!(ends, [None, Some(5), None, None], "0xC, 0xD");
     assert_eq!(w.logouts(), 2);
+    assert!(w.hub.component.gate(), "the privilege refusal reached no listener: the gate kept (no slot +0xB0)");
 }
 
 #[test]
@@ -278,16 +384,15 @@ fn a_suspended_account_is_refused_with_auth_err_banned() {
     let mut c = Controller::default();
     let mut seen = Vec::new();
     let ends = until_end(6, || {
-        w.frame(|cx, ev| {
-            seen.extend_from_slice(ev);
-            c.update(cx, ev)
-        })
+        let end = w.tick(&mut c);
+        seen.extend_from_slice(&w.published);
+        end
     });
     assert_eq!(seen, [Event::Refusal(refusal::AUTH_BANNED)]);
     assert_eq!(login::selector_kind(refusal::AUTH_BANNED), 4);
-    assert_eq!(ends, [None, None, None, None, Some(4), None], "{ends:?}");
+    assert_eq!(ends, [None, None, None, Some(4), None, None], "{ends:?}");
     assert_eq!(w.logouts(), 2);
-    assert_eq!(w.hub.state(), hub::CONNECTED, "the refused login leaves the user connected");
+    assert_eq!(w.hub.state(), hub::AUTHENTICATE_TRANSITION, "the refused login leaves the hub at 10");
     assert_eq!(w.hub.component.account_popup, AccountPopup::None, "no popup without the port's layer");
 }
 
@@ -298,36 +403,37 @@ fn a_suspension_waits_for_the_port_popup_then_exits() {
     w.suspended = true;
     w.port_popup = true;
     let mut c = Controller::default();
-    let mut step = |w: &mut World| w.frame(|cx, ev| c.update(cx, ev));
-    for frame in 0..3 {
-        assert_eq!(step(&mut w), None, "frame {frame}");
+    for frame in 0..4 {
+        assert_eq!(w.tick(&mut c), None, "frame {frame}");
     }
     assert_eq!(w.hub.component.account_popup, AccountPopup::Wanted, "asked of the port's layer");
     w.hub.component.account_popup = AccountPopup::Up;
     for frame in 0..5 {
-        assert_eq!(step(&mut w), None, "the popup up: state 10 (frame {frame})");
+        assert_eq!(w.tick(&mut c), None, "the popup up: state 10 (frame {frame})");
     }
     assert_eq!(w.logouts(), 0, "no exit before the OK");
     w.hub.component.account_popup = AccountPopup::Closed;
-    let ends: Vec<_> = (0..3).map(|_| step(&mut w)).collect();
+    let ends: Vec<_> = (0..3).map(|_| w.tick(&mut c)).collect();
     assert_eq!(ends, [None, None, Some(4)], "the exit, 0xC, 0xD");
     assert_eq!(w.logouts(), 2);
     assert_eq!(w.hub.component.account_popup, AccountPopup::None);
 }
 
 #[test]
-fn a_suspension_without_the_session_asks_no_popup() {
+fn a_suspension_whose_session_ends_withdraws_its_popup() {
     let mut w = World::new(Link::Connected);
     w.known = false;
     w.suspended = true;
     w.port_popup = true;
     let mut c = Controller::default();
-    assert_eq!(w.frame(|cx, ev| c.update(cx, ev)), None, "the login sent");
-    assert_eq!(w.frame(|cx, ev| c.update(cx, ev)), None, "the refusal published");
+    assert_eq!(w.tick(&mut c), None, "state 0 → 2");
+    assert_eq!(w.tick(&mut c), None, "the login, its refusal: the popup asked");
+    assert_eq!(w.hub.component.account_popup, AccountPopup::Wanted);
     w.link = Link::SignedOut;
-    let ends = until_end(5, || w.frame(|cx, ev| c.update(cx, ev)));
+    let ends = until_end(5, || w.tick(&mut c));
     assert_eq!(ends, [None, None, Some(2), None, None], "{ends:?}");
     assert_eq!(w.hub.component.account_popup, AccountPopup::None);
+    assert_eq!(w.logouts(), 0, "0xD's logout not written: the connection is down");
 }
 
 #[test]
@@ -335,19 +441,40 @@ fn a_refusal_without_the_session_ends_with_2_and_no_exit() {
     let mut w = World::new(Link::Connected);
     w.known = false;
     let mut c = Controller::default();
-    assert_eq!(w.frame(|cx, ev| c.update(cx, ev)), None, "the login sent");
+    assert_eq!(w.tick(&mut c), None, "state 0 → 2");
+    assert_eq!(w.tick(&mut c), None, "the login sent");
     w.link = Link::SignedOut;
-    let ends = until_end(5, || w.frame(|cx, ev| c.update(cx, ev)));
-    assert_eq!(ends, [None, None, None, Some(2), None], "{ends:?}");
+    let ends = until_end(6, || w.tick(&mut c));
+    assert_eq!(ends, [None, None, Some(2), None, None, None], "{ends:?}");
     assert_eq!(w.logouts(), 0, "0xD's logout not written: the connection is down");
+}
+
+#[test]
+fn a_loss_in_state_8_waits_in_state_9_and_exits_with_3() {
+    let mut w = World::new(Link::Connected);
+    let mut c = Controller::default();
+    for frame in 0..3 {
+        assert_eq!(w.tick(&mut c), None, "0, 2 and 7, the load sent (frame {frame})");
+    }
+    assert_eq!(w.paths(), [UserSettingsLoad::PATH]);
+    w.link = Link::Unreachable;
+    let ends = until_end(16, || w.tick(&mut c));
+    let end = ends.iter().position(Option::is_some);
+    assert_eq!((end, ends.iter().flatten().next()), (Some(13), Some(&3)), "{ends:?}");
+    assert_eq!(w.online.in_flight(), 0, "the load cancelled at the end");
 }
 
 #[test]
 fn a_privilege_refusal_clears_the_gate_and_logs_in_again() {
     let mut w = World::new(Link::Connected);
     w.privilege = false;
-    let ends = run_controller(&mut w, 3);
-    assert_eq!(ends, [None, Some(0), None], "refused, then the login again without the check (0x82532A58)");
+    w.flag(true);
+    let ends = run_controller(&mut w, 6);
+    assert_eq!(
+        ends,
+        [None, None, None, None, Some(0), None],
+        "state 0 → 2, refused and in the pump the login again without the check (0x82532A58), then 7, 8, 0xD"
+    );
     assert!(!w.hub.component.gate(), "slot +0xB0 with 0");
     assert_eq!(w.hub.state(), hub::AUTHENTICATED);
     assert_eq!(w.logouts(), 0);
@@ -357,18 +484,19 @@ fn a_privilege_refusal_clears_the_gate_and_logs_in_again() {
 fn the_entitlement_job_connects_below_4_then_logs_in() {
     let mut w = World::new(Link::Unreachable);
     let mut job = EntitlementJob::default();
-    let (end, asks) = w.frame(|cx, ev| job.update(cx, ev));
+    let (end, asks) = w.job_frame(&mut job);
     assert_eq!((end, asks.connect), (None, true), "state 0 below 4: the connect job (0x828A947C)");
-    w.link = Link::Connecting;
+    assert_eq!(w.link, Link::Connecting, "the check asked for before the pump");
+    assert_eq!(w.hub.state(), hub::CONNECT_TRANSITION, "the start's 6 (0x82C5A4A0), then the pump's 7 and 8");
     let mut n = 0;
     let ends = until_end(6, || {
         n += 1;
         if n == 2 {
             w.link = Link::Connected;
         }
-        w.frame(|cx, ev| job.update(cx, ev).0)
+        w.job_frame(&mut job).0
     });
-    assert_eq!(ends.iter().flatten().collect::<Vec<_>>(), [&0], "{ends:?}");
+    assert_eq!(ends, [None, None, None, None, Some(0), None], "{ends:?}");
     assert_eq!(w.hub.state(), hub::AUTHENTICATED);
     assert_eq!(w.logouts(), 0);
 }
@@ -378,8 +506,8 @@ fn a_privilege_refusal_ends_the_entitlement_job_with_1_and_one_logout() {
     let mut w = World::new(Link::Connected);
     w.privilege = false;
     let mut job = EntitlementJob::default();
-    let ends = until_end(3, || w.frame(|cx, ev| job.update(cx, ev).0));
-    assert_eq!(ends, [None, Some(1), None]);
+    let ends = until_end(4, || w.job_frame(&mut job).0);
+    assert_eq!(ends, [None, None, Some(1), None], "state 0 → 2, the login refused, its refusal walked: state 4");
     assert_eq!(w.logouts(), 1, "state 4 for a non-zero result (0x828A9350)");
 }
 
@@ -388,12 +516,14 @@ fn a_lost_connection_ends_the_entitlement_job_with_2() {
     let mut w = World::new(Link::Connected);
     w.known = false;
     let mut job = EntitlementJob::default();
-    assert_eq!(w.frame(|cx, ev| job.update(cx, ev).0), None);
+    assert_eq!(w.job_frame(&mut job).0, None, "state 0 → 2");
+    assert_eq!(w.job_frame(&mut job).0, None, "the login sent");
     w.link = Link::Unreachable;
+    assert_eq!(w.job_frame(&mut job).0, None, "the pump's fall after the tick");
     assert_eq!(
-        w.frame(|cx, ev| job.update(cx, ev).0),
+        w.job_frame(&mut job).0,
         Some(2),
-        "the pump's fall: the notify's 0x800D0000 (0x828A9138)"
+        "the pump's fall: the notify's 0x800D0000 (0x828A9138), state 4 run by the next tick"
     );
     assert_eq!(w.logouts(), 0, "not written while down");
 }

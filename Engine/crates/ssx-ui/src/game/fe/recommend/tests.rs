@@ -52,8 +52,9 @@ fn offline(events: &EventCache) -> Feed<'_> {
 
 #[test]
 fn weights_and_priorities_are_the_tables() {
-    let w: Vec<f64> = (0..14).map(engine::weight).collect();
-    assert_eq!(w, [0.0, 1.0, 2.0, 1.0, 1.0, 0.0, 3.0, 2.0, 3.0, 1.0, 4.0, 1.0, 1.0, 0.0]);
+    let w: Vec<f64> = (0..13).map(engine::weight).collect();
+    assert_eq!(w, [0.0, 1.0, 2.0, 1.0, 1.0, 0.0, 3.0, 2.0, 3.0, 1.0, 4.0, 1.0, 1.0]);
+    assert_eq!((engine::weight(14), engine::weight(u32::MAX)), (0.0, 0.0), "past the table");
     assert_eq!(engine::priority(&first(1, 0.25)), 0.25);
     let fav = Candidate::new(kind::FAVORITE, 1.0, 1);
     assert_eq!(engine::priority(&fav), 2.0);
@@ -80,8 +81,12 @@ fn a_bucket_keeps_its_best_ten_in_order_ties_first_come() {
 #[test]
 fn a_kind_out_of_the_table_is_not_collected() {
     let (mut c, mut o) = (Collector::default(), Objects::default());
-    c.add(Candidate { kind: 13, ..first(1, 1.0) }, &mut o);
+    c.add(Candidate { kind: kind::HEAD_TO_HEAD, ..first(1, 1.0) }, &mut o);
+    c.add(Candidate { kind: 14, ..first(2, 1.0) }, &mut o);
     assert!(c.draw(10, &mut Script::default()).is_empty());
+    let mut c = Collector::new(engine::Layout::Tu302);
+    c.add(Candidate { kind: 14, ..first(2, 1.0) }, &mut o);
+    assert!(c.is_empty());
 }
 
 #[test]
@@ -343,7 +348,7 @@ mod rival_entry {
         let (mut fe, mut values, mut loc) = front_end();
         let c = fe.recommend.objects.make(rival(0x10, ANNA)).expect("below the cap");
         let stale = Entry { title: "stale".into(), gamertag: "stale".into(), ..fill(&fe, &values, &mut loc, 0, &c) };
-        fe.recommend.list = vec![stale];
+        fe.recommend.list.push(stale);
         let (mut nav, mut rn, mut live) = (Vec::new(), NoRiderNet::default(), Default::default());
         let geocache = crate::game::geocache::GeoCache::new(0);
         let mut env = FeEnv {
@@ -355,12 +360,87 @@ mod rival_entry {
             live_events: (&mut live, 0),
             geocache: &geocache,
         };
-        highlight(&mut fe, &mut env, 0);
+        highlight(&mut fe, &mut env, 0, c.id);
         assert_eq!((values.str(0x1C6), values.str(0xCA), values.str(0xC9)), ("Beat anna", "Beat anna", "anna"));
         assert_eq!(
             (values.str(0xC7), values.long(0xC8), values.bool(0x1C3)),
             ("img://gamerpic://3_anna_0.dds", 11, true)
         );
         assert_eq!(fe.recommend.flow_drop, 0x10);
+    }
+}
+
+mod cards {
+    use crate::game::fe::recommend::{Cards, Entry};
+
+    fn card(id: u32) -> Entry {
+        Entry {
+            id,
+            title: format!("card {id}"),
+            body: String::new(),
+            drop_body: String::new(),
+            title_icon: String::new(),
+            picture: String::new(),
+            friend: 0,
+            gamertag: String::new(),
+        }
+    }
+
+    fn slots(list: &Cards) -> Vec<Option<u32>> {
+        (0..=list.capacity()).map(|i| list.slot_id(i)).collect()
+    }
+
+    #[test]
+    fn the_reserve_makes_the_buffer() {
+        let mut list = Cards::default();
+        assert_eq!((list.len(), list.capacity(), list.slot_id(0)), (0, 0, None));
+        list.reserve(10);
+        assert_eq!((list.len(), list.capacity()), (0, 10));
+        let mut want = vec![Some(0); 10];
+        want.push(None);
+        assert_eq!(slots(&list), want);
+    }
+
+    #[test]
+    fn the_clear_keeps_the_slots() {
+        let mut list = Cards::default();
+        list.reserve(3);
+        list.push(card(7));
+        list.push(card(8));
+        assert_eq!(list.iter().map(|e| e.id).collect::<Vec<_>>(), [7, 8]);
+        list.clear();
+        assert!(list.is_empty() && list.get(0).is_none() && list.iter().next().is_none());
+        assert_eq!(slots(&list), [Some(7), Some(8), Some(0), None]);
+        list.push(card(9));
+        assert_eq!((list.len(), list.get(0).map(|e| e.id)), (1, Some(9)));
+        assert_eq!(slots(&list), [Some(9), Some(8), Some(0), None]);
+    }
+
+    #[test]
+    fn a_larger_reserve_copies_the_cards_only() {
+        let mut list = Cards::default();
+        list.reserve(2);
+        list.push(card(7));
+        list.push(card(8));
+        list.clear();
+        list.push(card(9));
+        list.reserve(2);
+        assert_eq!(slots(&list), [Some(9), Some(8), None]);
+        list.reserve(4);
+        assert_eq!((list.len(), list.capacity()), (1, 4));
+        assert_eq!(slots(&list), [Some(9), Some(0), Some(0), Some(0), None]);
+    }
+
+    #[test]
+    fn an_append_at_the_capacity_doubles_the_buffer() {
+        let mut list = Cards::default();
+        let mut capacities = Vec::new();
+        for id in 1..=5 {
+            list.push(card(id));
+            capacities.push(list.capacity());
+        }
+        assert_eq!(capacities, [1, 2, 4, 4, 8]);
+        assert_eq!(list.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
+        assert_eq!(list.slot_id(5), Some(0));
     }
 }

@@ -1,6 +1,10 @@
 use std::collections::VecDeque;
 
-use ssx_ridernet_proto::{Online, Switch};
+use std::collections::BTreeMap;
+
+use ssx_ridernet_proto::online::{BytesRequest, ConnectionState, Frame, OnlineError, RequestId, Status};
+use ssx_ridernet_proto::util::{Setting, UserSettingsLoad};
+use ssx_ridernet_proto::{Endpoint, Online};
 
 use super::*;
 use crate::game::loc::{Language, Localization};
@@ -12,8 +16,51 @@ use crate::game::values::UiValues;
 const GLOBAL_WALL: &str = "go_to_global_wall_menu";
 
 #[derive(Default)]
+struct Util {
+    next: u64,
+    replies: BTreeMap<RequestId, Result<Vec<u8>, OnlineError>>,
+}
+
+impl Util {
+    fn reply(&mut self, reply: Result<Vec<u8>, OnlineError>) -> RequestId {
+        let id = RequestId::new(self.next);
+        self.next += 1;
+        self.replies.insert(id, reply);
+        id
+    }
+}
+
+impl Online for Util {
+    fn state(&self) -> ConnectionState {
+        ConnectionState::NotSignedIn
+    }
+    fn send(&mut self, path: &'static str, _body: Vec<u8>, _timeout_ms: u32) -> RequestId {
+        let reply = if path == UserSettingsLoad::PATH {
+            ssx_ridernet_proto::encode_response::<UserSettingsLoad>(&Setting::FirstTimeFlag)
+                .map_err(|e| OnlineError::InvalidAnswer(e.to_string()))
+        } else {
+            Err(OnlineError::Offline)
+        };
+        self.reply(reply)
+    }
+    fn send_bytes(&mut self, _request: BytesRequest) -> RequestId {
+        self.reply(Err(OnlineError::Offline))
+    }
+    fn poll(&mut self, id: RequestId) -> Status<Vec<u8>> {
+        Status::Ready(self.replies.remove(&id).unwrap_or(Err(OnlineError::UnknownRequest)))
+    }
+    fn cancel(&mut self, id: RequestId) {
+        self.replies.remove(&id);
+    }
+    fn set_frame(&mut self, _frame: Frame) {}
+    fn take_pushed(&mut self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
+}
+
+#[derive(Default)]
 struct Fake {
-    online: Switch,
+    online: Util,
     session: Option<String>,
     link: Link,
     refuse_begin: Option<SignInFailure>,
@@ -92,8 +139,8 @@ impl Menu {
 
     fn frames_until_raised(&mut self, ridernet: &mut dyn RiderNet, n: usize) -> Vec<String> {
         for _ in 0..n {
-            let fe = Some(&mut self.fe);
-            crate::game::signin::glue::game_frame(&mut self.live, fe, ridernet, &mut self.values, &mut self.loc, 1.0);
+            let fe = &mut self.fe;
+            crate::game::signin::glue::test_frame(&mut self.live, fe, ridernet, &mut self.values, &mut self.loc, 1.0);
             self.call(ridernet, crate::game::signin::reconnect::complete);
             self.call(ridernet, update);
             if !self.nav.is_empty() {
@@ -270,8 +317,8 @@ fn the_gate_posts_the_sign_in_op_once_connected_and_a_failed_op_shows_its_text()
     assert_eq!(menu.fe.signin.state(), Some(8));
     fake.link = Link::Unreachable;
     for _ in 0..3 {
-        let fe = Some(&mut menu.fe);
-        crate::game::signin::glue::game_frame(&mut menu.live, fe, &mut fake, &mut menu.values, &mut menu.loc, 1.0);
+        let fe = &mut menu.fe;
+        crate::game::signin::glue::test_frame(&mut menu.live, fe, &mut fake, &mut menu.values, &mut menu.loc, 1.0);
     }
     assert!(!menu.fe.signin.running());
     fake.link = Link::Connected;
@@ -408,39 +455,18 @@ fn a_restart_and_a_quit_reach_the_live_events_in_game_mode_3() {
     (menu.live.charge, menu.live.charge_latch) = (false, true);
     menu.call(&mut rn, crate::game::fe::menus::pause::do_restart);
     assert_eq!(menu.fe.level_messages, [2]);
-    crate::game::signin::glue::game_frame(
-        &mut menu.live,
-        Some(&mut menu.fe),
-        &mut rn,
-        &mut menu.values,
-        &mut menu.loc,
-        1.0,
-    );
+    crate::game::signin::glue::test_frame(&mut menu.live, &mut menu.fe, &mut rn, &mut menu.values, &mut menu.loc, 1.0);
     assert!(menu.live.charge && !menu.live.charge_latch, "state 2: the latch copied, then cleaned up");
     assert!(menu.fe.level_messages.is_empty());
     menu.live.in_event_level = true;
     menu.call(&mut rn, crate::game::fe::flow::leave_level);
     assert_eq!(menu.fe.level_messages, [5]);
-    crate::game::signin::glue::game_frame(
-        &mut menu.live,
-        Some(&mut menu.fe),
-        &mut rn,
-        &mut menu.values,
-        &mut menu.loc,
-        1.0,
-    );
+    crate::game::signin::glue::test_frame(&mut menu.live, &mut menu.fe, &mut rn, &mut menu.values, &mut menu.loc, 1.0);
     assert!(!menu.live.in_event_level, "state 5: +0x3FC cleared");
     menu.fe.game_mode = 0;
     (menu.live.charge, menu.live.charge_latch) = (false, true);
     menu.call(&mut rn, crate::game::fe::menus::pause::do_restart);
-    crate::game::signin::glue::game_frame(
-        &mut menu.live,
-        Some(&mut menu.fe),
-        &mut rn,
-        &mut menu.values,
-        &mut menu.loc,
-        1.0,
-    );
+    crate::game::signin::glue::test_frame(&mut menu.live, &mut menu.fe, &mut rn, &mut menu.values, &mut menu.loc, 1.0);
     assert!(!menu.live.charge && menu.live.charge_latch && menu.fe.level_messages.is_empty());
 }
 
@@ -465,24 +491,10 @@ fn online_the_post_flags_wait_for_the_results_object_s_end() {
     menu.call(&mut rn, |fe, env| crate::game::fe::flow::results_posted(fe, env, false));
     menu.call(&mut rn, crate::game::fe::flow::results_processed);
     assert!(!menu.values.bool(0x1B2), "not at Results_Process");
-    crate::game::signin::glue::game_frame(
-        &mut menu.live,
-        Some(&mut menu.fe),
-        &mut rn,
-        &mut menu.values,
-        &mut menu.loc,
-        1.0,
-    );
+    crate::game::signin::glue::test_frame(&mut menu.live, &mut menu.fe, &mut rn, &mut menu.values, &mut menu.loc, 1.0);
     assert!(!menu.values.bool(0x1B2), "not before the profile's save ended");
     menu.fe.results_run.as_mut().expect("the object").saved(0);
-    crate::game::signin::glue::game_frame(
-        &mut menu.live,
-        Some(&mut menu.fe),
-        &mut rn,
-        &mut menu.values,
-        &mut menu.loc,
-        1.0,
-    );
+    crate::game::signin::glue::test_frame(&mut menu.live, &mut menu.fe, &mut rn, &mut menu.values, &mut menu.loc, 1.0);
     assert!(menu.fe.results_run.is_none() && menu.values.bool(0x1B2) && menu.values.bool(0x1B3), "outcome 0");
     let off = ReportFacts { live: false, board: true, state: 0 };
     menu.fe.results_run = Some(ResultsRun::posted(results::run_report(facts), 0, false, 2, off));
@@ -490,14 +502,7 @@ fn online_the_post_flags_wait_for_the_results_object_s_end() {
     menu.call(&mut rn, crate::game::fe::flow::results_processed);
     assert!(!menu.values.bool(0x1B2), "offline not at Results_Process either");
     menu.fe.results_run.as_mut().expect("the object").saved(2);
-    crate::game::signin::glue::game_frame(
-        &mut menu.live,
-        Some(&mut menu.fe),
-        &mut rn,
-        &mut menu.values,
-        &mut menu.loc,
-        1.0,
-    );
+    crate::game::signin::glue::test_frame(&mut menu.live, &mut menu.fe, &mut rn, &mut menu.values, &mut menu.loc, 1.0);
     assert!(menu.fe.results_run.is_none() && menu.values.bool(0x1B2) && menu.values.bool(0x1B3), "outcome 1 offline");
     menu.call(&mut rn, |fe, env| crate::game::fe::flow::results_posted(fe, env, false));
     menu.call(&mut rn, crate::game::fe::flow::results_processed);
@@ -522,8 +527,8 @@ fn the_hub_s_status_changes_reach_the_live_events_in_game_mode_3() {
     menu.live.game_state = -1;
     let frames = |menu: &mut Menu, fake: &mut Fake| {
         for _ in 0..2 {
-            let fe = Some(&mut menu.fe);
-            crate::game::signin::glue::game_frame(&mut menu.live, fe, fake, &mut menu.values, &mut menu.loc, 1.0);
+            let fe = &mut menu.fe;
+            crate::game::signin::glue::test_frame(&mut menu.live, fe, fake, &mut menu.values, &mut menu.loc, 1.0);
         }
     };
     frames(&mut menu, &mut fake);

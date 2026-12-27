@@ -56,9 +56,6 @@ impl Launcher {
         } else if let Some(folder) = id.strip_prefix(DLC) {
             self.dlc.set_enabled(&self.dlc_root.clone(), folder, on);
             self.refresh_dlc(ctx);
-        } else if let Some(folder) = id.strip_prefix(TU) {
-            self.tu.set_enabled(folder, on);
-            self.refresh_tu(ctx);
         }
     }
 

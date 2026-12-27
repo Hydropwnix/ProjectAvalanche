@@ -311,6 +311,7 @@ fn util_limits() {
         online_pass_reminder_threshold: Some(u32::MAX),
         bigworld_enabled: Some(false),
         h2h_enabled: Some(false),
+        max_own_running: Some(u32::MAX),
         onlinepass_enabled: Some(false),
         tuning_update_crc: Some(u32::MAX),
         tuning_update_url: Some(format!("https://{}", "\"".repeat(MAX_CONFIG_STRING_BYTES - 8))),
@@ -324,6 +325,30 @@ fn util_limits() {
     assert!(serde_json::from_str::<Setting>(&format!(r#"{{"dlc_key":{:?}}}"#, [0u32; DLC_WORDS + 1])).is_err());
     assert_eq!(Setting::FirstTimeFlag.answers(&SettingsLoadRequest { key: SettingKey::FirstTimeFlag }), Ok(()));
     assert!(Setting::FirstTimeFlag.answers(&SettingsLoadRequest { key: SettingKey::DlcKey }).is_err());
+}
+
+#[test]
+fn the_own_running_limit_is_bounded_and_absent_is_the_console_s_three() {
+    assert_eq!((OWN_RUNNING, MAX_OWN_RUNNING), (3, 9));
+    assert_eq!(ClientConfig::own_running(None), 3, "no answer");
+    assert_eq!(ClientConfig::own_running(Some(&config())), 3, "an answer without the key");
+    let with = |n: u32| ClientConfig { max_own_running: Some(n), ..config() };
+    for n in 1..=MAX_OWN_RUNNING {
+        assert_eq!(ClientConfig::own_running(Some(&with(n))), n);
+        assert_eq!(with(n).validate(), Ok(()));
+    }
+    for hostile in [0, MAX_OWN_RUNNING + 1, 100, i32::MAX as u32, u32::MAX] {
+        assert_eq!(ClientConfig::own_running(Some(&with(hostile))), OWN_RUNNING, "{hostile}");
+        assert_eq!(with(hostile).validate(), Ok(()), "the answer is read, the value taken as 3");
+    }
+    round_trip::<FetchClientConfig>(&Empty {}, &with(4));
+    let written = serde_json::to_string(&config()).expect("written");
+    assert!(!written.contains("max_own_running"), "{written}");
+    let read: ClientConfig = serde_json::from_str(r#"{"max_own_running":4}"#).expect("read");
+    assert_eq!(read.max_own_running, Some(4));
+    for wrong in ["-1", "4294967296", "4.5", "\"4\"", "true"] {
+        assert!(serde_json::from_str::<ClientConfig>(&format!(r#"{{"max_own_running":{wrong}}}"#)).is_err(), "{wrong}");
+    }
 }
 
 #[test]

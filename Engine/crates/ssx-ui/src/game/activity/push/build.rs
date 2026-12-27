@@ -87,7 +87,7 @@ pub fn geotag_placed(p: &mut Parts<'_>, post: &WallPost, g: GenericDrop) -> Opti
     let body = p.loc.format("TXT_GEOCACHEPLACED_NOTIFICATION_BODY", &[poster_name(post), &name]);
     let head =
         Notification { kind: 0xF, id: 0, title, message: record_text(&body, MESSAGE_MAX), icon: GEOTAG_ICON.into() };
-    Some(record(post, head, Data::GeotagPlaced { drop: g.drop.0 }))
+    Some(record(post, head, Data::GeotagPlaced { drop: g.drop.0, marked: false }))
 }
 
 pub fn event_end(p: &mut Parts<'_>, post: &WallPost, f: &LiveEventFinished) -> Record {

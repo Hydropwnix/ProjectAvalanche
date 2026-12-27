@@ -21,7 +21,6 @@ pub const DP_HEADING: &str = "dp_friends_challenge_heading";
 pub const DP_CHALLENGE_INDEX: &str = "dp_friends_challenge_index";
 pub const DP_ONLINE: &str = "dp_friends_online_status";
 pub const DP_LOCKED: &str = "dp_friends_locked_status";
-pub const PAGE_VIEW_MODEL: &str = "activityfeedfriends";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Field {
@@ -32,7 +31,6 @@ pub enum Field {
 #[derive(Clone, Debug, Default)]
 pub struct FriendScreen {
     pub active: bool,
-    pub page: bool,
     pub selected: i32,
     pub max: i32,
     pub unselectable: i32,
@@ -56,14 +54,11 @@ pub fn live(fe: &FrontEnd) -> bool {
     fe.friend_screen.active || fe.friends.signed_in() || fe.friends.lists.friends.is_some()
 }
 
-pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv, view_model: &str) {
+pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     if !live(fe) {
         return;
     }
     fe.friend_screen.active = true;
-    if view_model == PAGE_VIEW_MODEL {
-        fe.friend_screen.page = true;
-    }
     fe.friends.controller = i64::from(env.values.int(crate::game::fe::pads::USER_CONTROLLER_ID));
     challenges::counted(fe, env.values, env.live_events.0, |friends, counts| {
         friends.build_records_with(Some(counts));
@@ -290,7 +285,16 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
     let rows = rows(fe, loc);
     let Some(r) = usize::try_from(fe.friend_screen.selected).ok().and_then(|i| rows.get(i)).cloned() else { return };
     let port = usize::try_from(fe.friend_screen.selected).is_ok_and(|i| i >= fe.friends.records.len());
-    let online = loc.text(if r.online { "TXT_INV_LOGGED_IN" } else { "TXT_ONLINE_STATUS_0" });
+    // PORT(choice): the port's rows (a sent request, "Add a friend") describe themselves with the port's texts and show
+    // no online status: an empty `strOnline`, which the movie writes as it is into `mcFriendInfo`'s and
+    // `mcWallHeader`'s `mcConnectivity` (0x2FD6, 0x3189; nothing else reads it). The page knows no status of a sent
+    // request's player, and "Add a friend" is no player. The console had no such rows (its requests and its adding
+    // were Xbox Live's guide).
+    let online = match (port, r.online) {
+        (true, _) => String::new(),
+        (false, true) => loc.text("TXT_INV_LOGGED_IN"),
+        (false, false) => loc.text("TXT_ONLINE_STATUS_0"),
+    };
     let mut set = |k: &'static str, v: Field| match fe.friend_screen.details.iter_mut().find(|(n, _)| *n == k) {
         Some(slot) => slot.1 = v,
         None => fe.friend_screen.details.push((k, v)),
@@ -307,8 +311,6 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
     set("numChallenges", Field::Number(r.challenges));
     set("numNewChallenges", Field::Number(r.new_challenges));
     if port {
-        // PORT(choice): the port's rows (a sent request, "Add a friend") describe themselves with the port's texts; the
-        // console had no such rows (its requests and its adding were Xbox Live's guide).
         let key = if r.state == STATE_PENDING { "TXT_AVA_FRIENDS_SENT_DESC" } else { "TXT_AVA_FRIENDS_ADD_DESC" };
         set("description", Field::Text(loc.text(key)));
     } else if r.state == STATE_PENDING {

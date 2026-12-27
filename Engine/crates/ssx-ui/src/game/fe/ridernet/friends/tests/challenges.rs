@@ -291,3 +291,31 @@ fn a_friends_running_custom_event_starts_the_global_events_drop_screen() {
     assert_eq!(s.nav, ["close_activity_feed", global_drop]);
     assert_eq!((s.fe.screen, s.fe.game_mode, s.fe.menu_selection, s.fe.globe.drop), (0x11, 3, 2, CUSTOM));
 }
+
+#[test]
+fn a_friends_custom_event_starts_when_ridernet_is_opened_from_the_port_s_menu() {
+    use crate::game::value_names::Registry;
+    assert_eq!((Registry::Tu302.image_id(0xA2), Registry::Tu302.image_id(0xA3)), (Some(0xA6), Some(0xA7)));
+    for registry in [Registry::Disc, Registry::Tu302] {
+        let (mut s, mut fake) = connected();
+        s.values.set_registry(registry);
+        with_custom_event(&mut s);
+        let (explore, events) = (s.values.id("FLOW_ExploreMenuEnabled"), s.values.id("FLOW_GlobalEventsMenuEnabled"));
+        assert_eq!((explore, events), (Some(0xA2), Some(0xA3)), "{registry:?}");
+        s.values.set_bool(0xA2, false);
+        s.values.set_bool(0xA3, false);
+        let done = ssx_assets::career::profile::DropState::Completed;
+        s.fe.profile.drop_states.insert(crate::game::fe::menu::GROUND_TUTORIAL, done);
+        s.call(&mut fake, |fe, env| fe.activate(env, "avahub", "ava_hub"));
+        assert!(s.values.bool(0xA2) && s.values.bool(0xA3), "{registry:?}: the main menu's flow flags");
+        s.call(&mut fake, |fe, env| fe.deactivate(env, "avahub", "ava_hub"));
+        s.call(&mut fake, |fe, env| fe.deactivate(env, "activityfeedfriend", PAGE_VIEW_MODEL));
+        s.call(&mut fake, |fe, env| fe.activate(env, "activityfeedfriend", PAGE_VIEW_MODEL));
+        s.act(&mut fake, "A_ActivityFeedFriendSelectItem", 0.0);
+        let first = &s.fe.friend_screen.challenges[0];
+        assert_eq!((first.kind, first.valid), (3, true), "{registry:?}");
+        s.act(&mut fake, "A_ActivityFeedFriendChallengeSelectItem", 0.0);
+        let started = (s.fe.friend_screen.save_mode, s.fe.friend_screen.challenge_selected);
+        assert_eq!(started, (1, 0), "{registry:?}: the start's save");
+    }
+}

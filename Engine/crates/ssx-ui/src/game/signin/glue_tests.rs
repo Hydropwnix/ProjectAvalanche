@@ -4,6 +4,7 @@ use ssx_ridernet_proto::association::GetLists;
 use ssx_ridernet_proto::liveevents::QueryPublicEvents;
 use ssx_ridernet_proto::stats::GetKeyScopesMap;
 use ssx_ridernet_proto::testkit::Scripted;
+use ssx_ridernet_proto::util::{Setting, UserSettingsLoad};
 use ssx_ridernet_proto::{DropKey, Endpoint, EntityId, OnlineError};
 
 use super::Flags;
@@ -60,6 +61,7 @@ fn run_ops_on(
 ) -> Ran {
     let mut online = Scripted::new();
     for _ in 0..ops {
+        online.answer::<UserSettingsLoad>(&Setting::FirstTimeFlag, 0).expect("scripted");
         online.fail(GetLists::PATH, OnlineError::TimedOut, 0);
         online.fail(GetKeyScopesMap::PATH, OnlineError::TimedOut, 0);
         online.fail(QueryPublicEvents::PATH, OnlineError::TimedOut, 0);
@@ -266,7 +268,11 @@ fn the_feed_s_op_reads_without_a_friend_sync_and_keeps_each_end() {
         s.start_feed(v);
         s.start_feed(v);
     };
-    let ran = run_ops(twice, 2, Creator::Feed, &[(1200, id, Account::Known, Link::Connected)]);
+    let mut signin = SignIn::default();
+    let connected = [(1200, id, Account::Known, Link::Connected)];
+    let first = run_ops_on(&mut signin, |s, v| s.start_feed(v), 1, Creator::Feed, &connected, (false, None));
+    assert_eq!(first.ends, [0], "the game's earlier op");
+    let ran = run_ops_on(&mut signin, twice, 2, Creator::Feed, &connected, (false, None));
     assert_eq!(ran.ends, [0, 0], "both ops' ends");
     let ran = run_ops(twice, 2, Creator::Feed, &[(10, None, Account::NotAnswered, Link::SignedOut)]);
     assert_eq!(ran.ends, [2, 2], "offline (xam 1): step 1's end 2, for each op");

@@ -34,6 +34,7 @@ pub struct HudEnv<'a> {
     pub gear: [bool; 15],
     pub icons: ssx_assets::port_options::ButtonIcons,
     pub posts: &'a mut dyn HudPosts,
+    pub head_to_head: bool,
 }
 
 pub trait HudPosts {
@@ -696,6 +697,7 @@ pub(crate) fn with_hud(names: &[&str], f: impl FnOnce(&mut Ctx, &mut HudEnv)) {
         gear: [false; 15],
         icons: Default::default(),
         posts: &mut NoHandlers,
+        head_to_head: false,
     };
     f(&mut cx, &mut env);
 }

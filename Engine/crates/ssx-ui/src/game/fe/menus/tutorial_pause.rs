@@ -214,13 +214,16 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
     show_next(fe);
 }
 
-pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, provider: bool) {
+pub fn manager_update(fe: &mut FrontEnd) {
     if fe.tutorial_pause.input_choice && fe.tutorial_ui {
         fe.tutorial_pause.input_choice = false;
         fe.note("tutorial input choice: message 0xFCCD4EB8 {2}");
         fe.popup_message(2);
     }
-    if !provider || !fe.tutorial_pause.shown {
+}
+
+pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if !fe.tutorial_pause.shown {
         return;
     }
     if !fe.tutorial_pause.hidden && env.values.bool(crate::game::fe::pause::PAUSE_IS_IN_PAUSE_MENU) {

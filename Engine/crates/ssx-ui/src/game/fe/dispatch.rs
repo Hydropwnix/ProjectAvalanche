@@ -23,7 +23,7 @@ impl FrontEnd {
             "tutorialpausemenu" => tutorial_pause::activate(self),
             "tutorial" => self.tutorial_ui = true,
             "badges" => badges::activate(self),
-            "activityfeedfriend" => ridernet::friends::activate(self, env, view_model),
+            "activityfeedfriend" => ridernet::friends::activate(self, env),
             "credits" => self.publish.push(credits::DP.into()),
             "avakeyboard" => ava::keyboard::activate(self),
             "avahub" => ava::hub::activate(self, env),

@@ -735,6 +735,7 @@ mod tests {
             gear: env.gear,
             icons: env.icons,
             posts,
+            head_to_head: env.head_to_head,
         };
         b.update(cx, &mut env, dt);
     }

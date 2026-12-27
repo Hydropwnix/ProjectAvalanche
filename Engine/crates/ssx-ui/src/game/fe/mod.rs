@@ -14,6 +14,7 @@ mod menus;
 pub mod pads;
 pub mod playtime;
 pub mod progression;
+pub mod quit_back;
 pub mod raceresults;
 pub mod recommend;
 pub mod revived;
@@ -170,6 +171,7 @@ pub struct FrontEnd {
     pub movie: Option<MovieRequest>,
     pub movie_queue: std::collections::VecDeque<MovieRequest>,
     pub movie_skip: i32,
+    pub render: movies::RenderLoop,
     pub movie_stop: bool,
     movie_seen: bool,
     movie_end: bool,
@@ -195,6 +197,8 @@ pub struct FrontEnd {
     switching: bool,
     pub front_end_pads: frame_state::FrontEndPads,
     pub startup_pads: frame_state::PadRecords,
+    pub level_pads: frame_state::PadRecords,
+    pub be_loading: bool,
     pub reader_on: bool,
     pub reader_lock: i32,
     pub movie_frame: i32,
@@ -233,6 +237,7 @@ pub struct FrontEnd {
     pub revived: Vec<revived::Opened>,
     pub recommend: recommend::Recommend,
     pub level_lost: level_lost::LevelLost,
+    pub quit_back: quit_back::QuitBack,
     pub settings: settings::Settings,
     pub unlocks: Vec<unlocks::UnlockItem>,
     pub results_hint_wait: bool,
@@ -450,6 +455,7 @@ impl FrontEnd {
             movie: None,
             movie_queue: Default::default(),
             movie_skip: -1,
+            render: movies::RenderLoop::default(),
             movie_stop: false,
             movie_seen: false,
             movie_end: false,
@@ -475,6 +481,8 @@ impl FrontEnd {
             switching: false,
             front_end_pads: frame_state::FrontEndPads::default(),
             startup_pads: frame_state::PadRecords::default(),
+            level_pads: frame_state::PadRecords::default(),
+            be_loading: false,
             reader_on: true,
             reader_lock: 0,
             movie_frame: 0,
@@ -513,6 +521,7 @@ impl FrontEnd {
             revived: Vec::new(),
             recommend: recommend::Recommend::default(),
             level_lost: level_lost::LevelLost::default(),
+            quit_back: quit_back::QuitBack::default(),
             settings: settings::Settings::default(),
             unlocks: Vec::new(),
             results_hint_wait: false,
@@ -673,6 +682,7 @@ impl FrontEnd {
 
     pub(crate) fn set_screen(&mut self, screen: u32) {
         self.equipment.screen_changes(self.screen, screen);
+        self.quit_back.screen_changes(screen);
         self.screen = screen;
     }
 
@@ -722,7 +732,9 @@ impl FrontEnd {
 
     pub fn update(&mut self, env: &mut FeEnv, dt: f64) {
         let head = self.update_head(env, dt);
+        let head = self.update_head_ops(env, dt, head);
         let head = self.update_head_rest(env, dt, head);
+        self.ride_frame_input(env);
         self.update_providers(env, dt, head);
     }
 
@@ -733,18 +745,56 @@ impl FrontEnd {
         crate::draw::render::set_test_peak_path(globe::test_peak_path(self));
         crate::draw::render::LOADING_SCREEN
             .store(self.screen == screens::id::LOADING, std::sync::atomic::Ordering::Relaxed);
+        if self.level_loading() {
+            self.level_loading_first(env, dt);
+            return UpdateHead { held: self.movie.is_some() };
+        }
         self.globe.advance_free = !self.globe_scene.as_ref().is_some_and(|s| s.entity_busy());
         scripts::update(self, env, dt as f32);
         let held = self.movie.is_some();
-        self.movie_update();
         self.meta_update_first(env, dt);
         UpdateHead { held }
     }
 
+    pub fn update_head_ops(&mut self, env: &mut FeEnv, dt: f64, head: UpdateHead) -> UpdateHead {
+        if self.level_loading() {
+            self.level_loading_ops(env);
+        } else {
+            self.meta_update_ops(env, dt);
+        }
+        head
+    }
+
     pub fn update_head_rest(&mut self, env: &mut FeEnv, dt: f64, head: UpdateHead) -> UpdateHead {
-        self.meta_update_second(env, dt);
+        if !self.level_loading() {
+            self.meta_update_second(env, dt);
+        }
         self.reader_lock = self.input_lock;
         head
+    }
+
+    pub fn ride_frame_input(&mut self, env: &mut FeEnv) {
+        use frame_state::FrameState;
+        let start = match self.frame_state {
+            FrameState::Startup => self.startup_pads.start_pressed(),
+            FrameState::FrontEnd => self.front_end_pads.records.start_pressed(),
+            FrameState::Level if !self.be_loading => {
+                tutorial_pause::manager_update(self);
+                // PORT(choice): while a network session's chat entry or quick chat is open (the port's own chat,
+                // `ava::session::chat`) START is the entry's and does not reach 0x82380D30's pause; the console had no
+                // chat in a level.
+                self.level_pads.start_pressed() && !self.chat_holds_start()
+            }
+            FrameState::Level | FrameState::Loading => return,
+        };
+        pause::game_input(self, env, start);
+    }
+
+    fn chat_holds_start(&self) -> bool {
+        #[cfg(feature = "net")]
+        return ava::session::chat::held(self);
+        #[cfg(not(feature = "net"))]
+        false
     }
 
     pub fn update_providers(&mut self, env: &mut FeEnv, dt: f64, head: UpdateHead) {
@@ -761,9 +811,7 @@ impl FrontEnd {
             loading::update(self, env, dt);
             equipment::update(self, env);
             pause::update(self, env);
-        }
-        tutorial_pause::update(self, env, fe);
-        if fe {
+            tutorial_pause::update(self, env);
             notify::update(self, env);
             music::update(self, env);
             wallmenu::update(self, env);
@@ -781,6 +829,7 @@ impl FrontEnd {
         }
         ava::maps::update(self, env);
         ava::mods::update(self, env);
+        quit_back::update(self, env);
         self.achievements_port_update(env, dt as f32);
         if head.held && self.movie.is_some() {
             self.movie_seen = true;

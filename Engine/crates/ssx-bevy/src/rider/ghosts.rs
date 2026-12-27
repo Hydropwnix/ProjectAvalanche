@@ -8,9 +8,9 @@ use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::{
-    AlphaMode, App, Asset, Assets, ChildOf, Commands, Entity, Handle, Image, IntoScheduleConfigs, Mat4, Mesh, Mesh3d,
-    MeshMaterial3d, Name, Plugin, PostUpdate, Quat, Query, Reflect, Res, ResMut, Resource, Time, Transform, Vec3, Vec4,
-    Visibility, World, info, resource_exists, warn,
+    AlphaMode, App, Asset, Assets, ChildOf, Commands, Entity, FixedUpdate, Handle, Image, IntoScheduleConfigs, Mat4,
+    Mesh, Mesh3d, MeshMaterial3d, Name, Plugin, PostUpdate, Quat, Query, Reflect, Res, ResMut, Resource, Time,
+    Transform, Update, Vec3, Vec4, Visibility, World, info, resource_exists, warn,
 };
 use bevy::render::render_resource::{
     AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, Extent3d, RenderPipelineDescriptor,
@@ -24,12 +24,15 @@ use ssx_assets::ghosts::{
     tint_rgba,
 };
 use ssx_assets::texture_slots::{GHOST_EFFECT, GHOST_TEXTURE};
-use ssx_physics::event::{Course, EventType};
+use ssx_physics::event::{Course, EventState, EventType};
+use ssx_physics::session::bots::{BotClock, CatchUpCurve, catch_up_factor};
 
 use crate::render::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
 use crate::render::hooks::runtime::{self, HookRequest, HookedMaterial, PipelineEntries};
 use crate::render::objects::material::{LDR_FRAME_FORMAT, LDR_PIPELINE_LABEL};
 use crate::rider::anim::{JointRecord, world_records};
+
+mod slot;
 
 const SHADER_PATH: &str = "embedded://ssx_bevy/rider/ghost/ghost.wesl";
 
@@ -225,6 +228,7 @@ pub struct Rival {
     pub label: &'static str,
     pub value: u32,
     pub replay: GhostReplay,
+    pub curve: Option<CatchUpCurve>,
 }
 
 impl Rival {
@@ -347,6 +351,14 @@ fn load(root: &Path, track: &str, drop_key: u32, ride: Option<&crate::ride::Ride
     let hologram = Hologram::load(root, Some(track))?;
     let floats = ssx_assets::rig_anim::float_dofs(root)?;
     let db = AssetDb::load(root, &[ssx_assets::rig_anim::RIG_BUNDLE])?;
+    let requests = ssx_physics::session::bots::explore_requests(def);
+    let curves = match ssx_physics::session::bots::BotData::load(root) {
+        Ok(data) => data.curves,
+        Err(e) => {
+            warn!("ghosts: the catch-up curves not read ({e:#}): every racer's factor is 1");
+            Default::default()
+        }
+    };
     let mut rivals = Vec::new();
     for (k, row) in rows.into_iter().filter(|(k, _)| *k < MEDAL_LABELS.len()) {
         let id = row.ghost_id as u32;
@@ -363,7 +375,8 @@ fn load(root: &Path, track: &str, drop_key: u32, ride: Option<&crate::ride::Ride
                 info!("ghost animation: {p}");
             }
         }
-        rivals.push((Rival { label: MEDAL_LABELS[k], value: row.value(), replay }, anim));
+        let curve = requests.get(k).and_then(|r| curves.get(&r.catchup)).cloned();
+        rivals.push((Rival { label: MEDAL_LABELS[k], value: row.value(), replay, curve }, anim));
     }
     let slot = ssx_physics::spawn::load_drop_starts(root, track)?
         .iter()
@@ -400,6 +413,8 @@ pub fn register(app: &mut App) {
     app.add_plugins(GhostMaterialPlugin)
         .init_resource::<GhostHud>()
         .add_systems(crate::shell::level::LevelStartup, spawn.run_if(resource_exists::<PendingGhosts>))
+        .add_systems(FixedUpdate, step_clocks.after(crate::ride::RideStepSet).run_if(resource_exists::<Ghosts>))
+        .add_systems(Update, step_clocks.after(crate::ride::RideStepSet).run_if(resource_exists::<Ghosts>))
         .add_systems(PostUpdate, update.before(bevy::transform::TransformSystems::Propagate));
     crate::shell::level::scoped::<PendingGhosts>(app);
     crate::shell::level::scoped::<Ghosts>(app);
@@ -451,7 +466,7 @@ pub fn load_level(
     for (r, _) in &loaded.rivals {
         let h = &r.replay.header;
         info!(
-            "ghost {}: {} by {} (build {}, gear {:#x}), value {}, {} samples over {:.2} s",
+            "ghost {}: {} by {} (build {}, gear {:#x}), value {}, {} samples over {:.2} s, {}",
             r.short(),
             r.replay.id,
             h.gamertag,
@@ -459,7 +474,8 @@ pub fn load_level(
             h.gear_flags,
             r.value,
             r.replay.posi.times.len(),
-            r.replay.duration()
+            r.replay.duration(),
+            if r.curve.is_some() { "its catch-up curve" } else { "no catch-up curve (factor 1)" }
         );
     }
     for p in &loaded.hologram.model.problems {
@@ -477,9 +493,20 @@ struct GhostEntity {
     played: f32,
     split_at: [Option<f32>; ssx_physics::event::SPLITS],
     split: i32,
+    slot: slot::Slot,
 }
 
 impl GhostEntity {
+    fn drawn_time(&self, clock: DrawnClock) -> Option<f32> {
+        match clock {
+            DrawnClock::Ride { behind } => {
+                let s = &self.slot;
+                s.running.then(|| (s.clock.seconds - s.advance * behind).max(0.0))
+            }
+            DrawnClock::Shared(t) => Some(t),
+        }
+    }
+
     fn play_to(&mut self, t: f32, course: Option<Course>) {
         if t < self.played {
             self.play = GhostPlayback::running(&self.rival.replay);
@@ -505,19 +532,16 @@ pub struct Ghosts {
     info: GhostRigInfo,
     course: Option<Course>,
     riding: bool,
-    run: GhostRun,
+    feed: slot::FeedState,
+    epoch: Option<f32>,
     slot: Option<(Vec3, Quat)>,
     idle_at: Option<(Vec3, Quat)>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct GhostRun {
-    started: bool,
-    stopped_at: Option<(u64, f32)>,
-    last_steps: u64,
-    epoch: Option<f32>,
-    newest: Option<(u64, f32)>,
-    advance: f32,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DrawnClock {
+    Ride { behind: f32 },
+    Shared(f32),
 }
 
 #[derive(Resource, Default)]
@@ -627,7 +651,8 @@ fn spawn(
         }
         let play = GhostPlayback::running(&rival.replay);
         let (split_at, split) = ([None; ssx_physics::event::SPLITS], -1);
-        list.push(GhostEntity { rival, anim, root, nodes, play, played: 0.0, split_at, split });
+        let slot = slot::Slot::new(&rival.replay);
+        list.push(GhostEntity { rival, anim, root, nodes, play, played: 0.0, split_at, split, slot });
     }
     followed.add("ghost holograms", &hook, drawn);
     commands.insert_resource(Ghosts {
@@ -635,7 +660,8 @@ fn spawn(
         info,
         course: loaded.course,
         riding: loaded.riding,
-        run: GhostRun::default(),
+        feed: slot::FeedState::default(),
+        epoch: None,
         slot: loaded.slot,
         idle_at: None,
     });
@@ -660,64 +686,101 @@ fn ghost_records(
     records
 }
 
-fn ghost_time(g: &mut Ghosts, ride: Option<&crate::ride::Ride>, time: &Time) -> Option<f32> {
+fn ghost_time(g: &mut Ghosts, ride: Option<&crate::ride::Ride>, time: &Time) -> Option<DrawnClock> {
     if let Some(ride) = ride.filter(|_| g.riding) {
         return g.drawn_time(ride);
     }
     if let Some(t) = std::env::var("SSX_GHOST_TIME").ok().and_then(|v| v.parse::<f32>().ok()) {
-        return Some(t);
+        return Some(DrawnClock::Shared(t));
     }
     let now = time.elapsed_secs();
-    let epoch = *g.run.epoch.get_or_insert(now);
+    let epoch = *g.epoch.get_or_insert(now);
     let longest = g.list.iter().map(|e| e.rival.replay.duration()).fold(0.0f32, f32::max);
-    Some((now - epoch) % (longest + 3.0))
+    Some(DrawnClock::Shared((now - epoch) % (longest + 3.0)))
+}
+
+fn step_clocks(ride: Option<Res<crate::ride::Ride>>, ghosts: Option<ResMut<Ghosts>>) {
+    if let (Some(ride), Some(mut ghosts)) = (ride, ghosts) {
+        ghosts.step_clocks(&ride);
+    }
 }
 
 impl Ghosts {
-    pub fn drawn_time(&mut self, ride: &crate::ride::Ride) -> Option<f32> {
+    fn place_idle(&mut self, ride: &crate::ride::Ride) {
+        if self.idle_at.is_none()
+            && let Some((p, q)) = self.slot
+        {
+            self.idle_at = ssx_physics::levelstart::offset_level_start(ride.world(), p).map(|o| (o, q));
+        }
+    }
+
+    fn step_clocks(&mut self, ride: &crate::ride::Ride) {
+        if !self.riding {
+            return;
+        }
+        self.place_idle(ride);
+        let (s, ev) = (&ride.session, &ride.session.event);
+        let x = slot::Execution {
+            steps: ride.steps,
+            now: s.recorder.now(),
+            race_start: s.last_race_start,
+            running: ev.state == EventState::Running,
+            waiting: ev.waiting,
+            rewinding: ride.rewind_backwards,
+            idle: ev.state == EventState::Idle && !ev.clock.running && ev.clock.seconds == 0.0,
+        };
+        match self.feed.take(&x) {
+            slot::Take::Nothing => {}
+            slot::Take::Reset => {
+                for e in &mut self.list {
+                    e.slot = slot::Slot::new(&e.rival.replay);
+                }
+            }
+            slot::Take::Step { dt, race_start, score } => {
+                let idle = self.idle_at.map(|(p, _)| p);
+                let set = &ride.world().triggers;
+                let touches_end = |p: Vec3| {
+                    set.touching(p, ssx_physics::triggers::PLAYER_TOUCH_RADIUS, ssx_physics::triggers::IG_GHOST)
+                        .any(|i| set.volumes[i].name == "end")
+                };
+                let (course, player_y) = (ev.setup.course, ride.state.traj.y);
+                for e in &mut self.list {
+                    let slot = &mut e.slot;
+                    slot.touch(slot.place(idle).is_some_and(touches_end));
+                    slot.feed(&e.rival.replay, e.rival.curve.as_ref(), race_start, dt);
+                    if score {
+                        slot.score(course, slot.place(idle).map(|p| p.y), player_y);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn drawn_time(&mut self, ride: &crate::ride::Ride) -> Option<DrawnClock> {
         if !self.riding {
             return None;
         }
-        let (run, ev) = (&mut self.run, &ride.session.event);
-        let idle = ev.state == ssx_physics::event::EventState::Idle && !ev.clock.running && ev.clock.seconds == 0.0;
-        if ride.steps < run.last_steps || idle {
-            *run = GhostRun::default();
-        }
-        run.last_steps = ride.steps;
-        // TODO(guess): the slot clock's scale (racer+8 vtable +0x68, 0x824B5E50; `FLT_GhostTimeScale` only with `BLN_GhostAvoidGrindCollision`, no writer found) is taken as 1; settle: the interface FUN_82439538 queries and its slot 0x68 for a ghost racer.
-        let newest = if ev.clock.running {
-            (run.started, run.stopped_at) = (true, None);
-            ev.clock.seconds
-        } else if run.started {
-            let (s0, t0) = *run.stopped_at.get_or_insert((ride.steps, ev.clock.seconds));
-            t0 + (ride.steps - s0) as f32 / ssx_physics::SIM_HZ
-        } else {
+        self.step_clocks(ride);
+        if !self.list.iter().any(|e| e.slot.running) {
             return None;
-        };
-        match run.newest {
-            Some((k, _)) if k == ride.steps => {}
-            Some((k, t)) if k < ride.steps => {
-                (run.newest, run.advance) = (Some((ride.steps, newest)), (newest - t) / (ride.steps - k) as f32);
-            }
-            _ => (run.newest, run.advance) = (Some((ride.steps, newest)), 0.0),
         }
         let behind =
             ((ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time) * ssx_physics::SIM_HZ).clamp(0.0, 1.0);
-        Some((newest - run.advance * behind).max(0.0))
+        Some(DrawnClock::Ride { behind })
     }
 
-    pub fn drawn(&mut self, t: Option<f32>) -> Vec<(u64, Vec3)> {
+    pub fn drawn(&mut self, t: Option<DrawnClock>) -> Vec<(u64, Vec3)> {
         if t.is_none()
             && self.riding
             && let Some((at, _)) = self.idle_at
         {
             return self.list.iter().map(|e| (u64::from(e.rival.replay.id), at)).collect();
         }
-        let shown = t.unwrap_or(0.0);
         let course = self.course;
         self.list
             .iter_mut()
             .filter_map(|e| {
+                let shown = t.and_then(|c| e.drawn_time(c)).unwrap_or(0.0);
                 e.play_to(shown, course);
                 let p = e.play.pose(&e.rival.replay).filter(|_| e.play.playing())?.trajectory_position;
                 Some((u64::from(e.rival.replay.id), Vec3::from_array(p)))
@@ -739,10 +802,8 @@ fn update(
     let held = ride.as_deref().is_some_and(|r| r.hold);
     let dt_ticks = if held { 0.0 } else { (time.delta_secs() * 60.0).min(4.0) };
     let g = &mut *ghosts;
-    if g.idle_at.is_none()
-        && let (Some(ride), Some((p, q))) = (ride.as_deref(), g.slot)
-    {
-        g.idle_at = ssx_physics::levelstart::offset_level_start(ride.world(), p).map(|o| (o, q));
+    if let Some(ride) = ride.as_deref() {
+        g.place_idle(ride);
     }
     let course = g.course;
     for e in &mut g.list {
@@ -765,7 +826,7 @@ fn update(
             }
             continue;
         }
-        e.play_to(t.unwrap_or(0.0), course);
+        e.play_to(t.and_then(|c| e.drawn_time(c)).unwrap_or(0.0), course);
         let visible = e.play.playing();
         if let Ok(mut v) = visibility.get_mut(e.root) {
             *v = if visible { Visibility::Inherited } else { Visibility::Hidden };
@@ -782,7 +843,7 @@ fn update(
     hud.line = hud_line(g, t, ride.as_deref());
 }
 
-fn hud_line(g: &Ghosts, t: Option<f32>, ride: Option<&crate::ride::Ride>) -> String {
+fn hud_line(g: &Ghosts, t: Option<DrawnClock>, ride: Option<&crate::ride::Ride>) -> String {
     let course = ride.and_then(|r| r.session.event.setup.course).or(g.course);
     let race = ride.and_then(|r| r.session.event.setup.event_type).is_none_or(EventType::is_race);
     let split = ride.and_then(|r| r.session.event.split_times.last().copied());
@@ -800,10 +861,21 @@ fn hud_line(g: &Ghosts, t: Option<f32>, ride: Option<&crate::ride::Ride>) -> Str
             let gap = split
                 .and_then(|(k, ms)| Some(ms as f32 / 1000.0 - (*e.split_at.get(usize::try_from(k).ok()?)?)?))
                 .map_or(String::new(), |d| format!(" {:+.2} s", d));
-            format!("{} {value} {state}{gap}", r.short())
+            let slot = match t {
+                Some(DrawnClock::Ride { .. }) => {
+                    let s = &e.slot;
+                    format!(" | clock {:.1} s x{:.2} lead {:+.0} m", s.clock.seconds, s.factor, s.lead)
+                }
+                _ => String::new(),
+            };
+            format!("{} {value} {state}{gap}{slot}", r.short())
         })
         .collect();
-    let when = t.map_or("waiting for the start".into(), |t| format!("{t:.1} s"));
+    let when = match t {
+        None => "waiting for the start".into(),
+        Some(DrawnClock::Ride { .. }) => "racing".into(),
+        Some(DrawnClock::Shared(t)) => format!("{t:.1} s"),
+    };
     let split = split.map_or(String::new(), |(k, _)| format!(" | gaps at split #{}, + = behind", k + 1));
     format!("\nGHOSTS ({when}{split}): {}\n", items.join(" | "))
 }

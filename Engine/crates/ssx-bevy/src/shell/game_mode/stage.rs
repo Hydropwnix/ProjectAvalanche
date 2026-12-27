@@ -345,9 +345,8 @@ impl Shell {
             self.save.extras.activity.hidden_friends = fe.friends.save_hidden();
             self.save.extras.activity.while_out = fe.counters.words();
             let likes = &fe.recommend.likes;
-            let skipped = self.save.extras.recommend.unk_skipped;
             let now = ssx_ui::game::signin::glue::hub_clock();
-            self.save.extras.recommend = ssx_ui::game::challenges::save::save(now, &likes.drops, &likes.gear, skipped);
+            self.save.extras.recommend = ssx_ui::game::challenges::save::save(now, &likes.drops, &likes.gear);
             self.save.extras.flow_time = fe.playtime.watch.saved(ssx_ui::game::fe::playtime::time_base());
         }
         if let Some(r) = ride {

@@ -11,14 +11,24 @@ fn record(kind: u32, data: Data) -> Record {
     Record { head: Notification { kind, ..Notification::default() }, data, ..Record::default() }
 }
 
-fn gate<'a>(flags: &'a mut BTreeSet<u32>, cache: &'a EventCache) -> Gate<'a> {
-    Gate { ground_done: true, pass: false, hub_status: 0, front_end: true, named_flags: flags, events: (cache, 0) }
+#[derive(Default)]
+struct Drops {
+    career: ssx_assets::career::CareerDb,
+    quick: std::collections::BTreeMap<u32, ssx_assets::career::quick_select::QuickSelectDrop>,
+    geocache: crate::game::geocache::GeoCache,
+}
+
+fn gate<'a>(flags: &'a mut BTreeSet<u32>, cache: &'a EventCache, drops: &'a Drops) -> Gate<'a> {
+    let geotags = Geotags { career: &drops.career, quick: &drops.quick, geocache: &drops.geocache };
+    let events = (cache, 0);
+    Gate { ground_done: true, pass: false, hub_status: 0, front_end: true, named_flags: flags, events, geotags }
 }
 
 #[test]
 fn the_ground_tutorial_gate() {
     let (mut flags, cache) = (BTreeSet::new(), EventCache::default());
-    let mut g = Gate { ground_done: false, ..gate(&mut flags, &cache) };
+    let drops = Drops::default();
+    let mut g = Gate { ground_done: false, ..gate(&mut flags, &cache, &drops) };
     let like = record(3, Data::Drop { drop: 0x51, mode: 0 });
     assert_eq!(passes(&like, &mut g), Ok(false), "before the ground tutorial");
     for kind in [1, 2, 4, 8, 0xB, 0xD, 0xE, 0x10, 0x11, 0x13, 0x16, 0x17] {
@@ -30,13 +40,15 @@ fn the_ground_tutorial_gate() {
     assert_eq!(passes(&record(KIND_PORT, Data::None), &mut g), Ok(true), "the port's notice");
     g.ground_done = true;
     assert_eq!(passes(&like, &mut g), Ok(true));
-    assert_eq!(passes(&record(0xF, Data::GeotagPlaced { drop: 0x51 }), &mut g), Ok(true), "the byte +0x348 is 0");
+    let placed = record(0xF, Data::GeotagPlaced { drop: 0x51, marked: false });
+    assert_eq!(passes(&placed, &mut g), Ok(true), "the byte +0x348 is 0");
 }
 
 #[test]
 fn the_disconnect_records_by_the_hub_state() {
     let (mut flags, cache) = (BTreeSet::new(), EventCache::default());
-    let mut g = Gate { ground_done: false, ..gate(&mut flags, &cache) };
+    let drops = Drops::default();
+    let mut g = Gate { ground_done: false, ..gate(&mut flags, &cache, &drops) };
     for (state, kept) in [(0, true), (5, true), (6, false), (9, false), (i32::MAX, false), (-1, true), (i32::MIN, true)]
     {
         g.hub_status = state;
@@ -49,7 +61,8 @@ fn the_disconnect_records_by_the_hub_state() {
 #[test]
 fn the_pass_notice_by_the_pass_byte() {
     let (mut flags, cache) = (BTreeSet::new(), EventCache::default());
-    let mut g = gate(&mut flags, &cache);
+    let drops = Drops::default();
+    let mut g = gate(&mut flags, &cache, &drops);
     let notice = record(0xD, Data::None);
     assert_eq!(passes(&notice, &mut g), Ok(true));
     g.pass = true;
@@ -62,8 +75,9 @@ fn the_pass_notice_by_the_pass_byte() {
 #[test]
 fn the_hint_out_of_the_front_end_clears_its_flag() {
     let (mut flags, cache) = (BTreeSet::from([0x11, 0x22]), EventCache::default());
+    let drops = Drops::default();
     let hint = record(0x18, Data::Hint { flag: 0x22 });
-    let mut g = Gate { ground_done: false, ..gate(&mut flags, &cache) };
+    let mut g = Gate { ground_done: false, ..gate(&mut flags, &cache, &drops) };
     assert_eq!(passes(&hint, &mut g), Ok(true));
     assert!(g.named_flags.contains(&0x22), "untouched in the front end");
     g.front_end = false;
@@ -83,14 +97,15 @@ fn the_live_event_records_by_the_time_left() {
     assert!(!live_event_kept(0xA, Some(4_294_968), 0), "the 32-bit product: 704 ms");
     assert!(!live_event_kept(0xA, None, 0), "not in the cache");
     let (mut flags, empty) = (BTreeSet::new(), EventCache::default());
+    let drops = Drops::default();
     let fell = record(0xA, Data::LiveEvent { event: 7 });
-    assert_eq!(passes(&fell, &mut gate(&mut flags, &empty)), Ok(false), "an empty cache: no entry");
-    assert!(passes(&record(0xA, Data::None), &mut gate(&mut flags, &empty)).is_err(), "no builder makes one");
+    assert_eq!(passes(&fell, &mut gate(&mut flags, &empty, &drops)), Ok(false), "an empty cache: no entry");
+    assert!(passes(&record(0xA, Data::None), &mut gate(&mut flags, &empty, &drops)).is_err(), "no builder makes one");
     let mut cache = EventCache::default();
     let mut e = Entry::new(EventId::new(7).expect("an id"));
     e.ends_at = 1_000;
     cache.entries.push(e);
-    let mut g = Gate { events: (&cache, 980), ..gate(&mut flags, &cache) };
+    let mut g = Gate { events: (&cache, 980), ..gate(&mut flags, &cache, &drops) };
     assert_eq!(passes(&fell, &mut g), Ok(true));
     assert_eq!(
         passes(&record(9, Data::Joined { event: EventId::new(7).expect("an id"), unk_sprt: 0 }), &mut g),
@@ -116,6 +131,83 @@ fn the_live_event_records_by_the_time_left() {
     assert_eq!(passes(&fell, &mut g), Ok(false), "the gate first");
 }
 
+fn friend_tag(id: u64, track: u32, drop: u32) -> ssx_ridernet_proto::geocache::GeoCacheData {
+    use ssx_ridernet_proto::geocache::{Flag, GeoCacheData, GeoCacheGroup, GeoCacheId, GeoCacheType};
+    GeoCacheData {
+        id: GeoCacheId::new(id).expect("id"),
+        owner: ssx_ridernet_proto::EntityId::new(id + 100).expect("owner"),
+        owner_name: ssx_ridernet_proto::AccountName::try_from(format!("rider{id}")).expect("name"),
+        collector: None,
+        collector_name: None,
+        group: GeoCacheGroup {
+            kind: GeoCacheType::Normal,
+            track_key: track,
+            drop_id: drop,
+            option_1: 2,
+            option_2: 0,
+            flags: vec![Flag { x: 0.0, y: 0.0, z: 0.0 }],
+            equipment: Some(1),
+        },
+        displayed: 0,
+        created_at: 1_000,
+        collected_at: None,
+        age_s: 60,
+    }
+}
+
+#[test]
+fn the_placed_geotag_by_its_byte_and_the_friends_tags() {
+    use crate::game::geocache::track_key;
+    const EXPLORE: u32 = 0x51;
+    const QUICK: u32 = 0x52;
+    const GE_DROP: u32 = 0x77;
+    const GE_DROP_2: u32 = 0x78;
+    let mut drops = Drops::default();
+    for (key, drop) in [(EXPLORE, GE_DROP), (QUICK, 0)] {
+        let mut e = crate::game::fe::globe::event_record(0, ssx_assets::career::DropType::Explore, 0);
+        (e.key, e.drop) = (key, drop);
+        drops.career.events.push(e);
+    }
+    for key in [GE_DROP, GE_DROP_2] {
+        drops.career.drops.push(ssx_assets::career::data::Drop {
+            key,
+            track: "alps0101".into(),
+            track_key: track_key("alps0101"),
+            peak: String::new(),
+            title: String::new(),
+            selectable: true,
+            difficulty: 0,
+        });
+    }
+    drops.quick.insert(GE_DROP_2, ssx_assets::career::quick_select::QuickSelectDrop { key: QUICK, ge_drop: GE_DROP_2 });
+    let placed = |drop, marked| record(0xF, Data::GeotagPlaced { drop, marked });
+    let (mut flags, cache) = (BTreeSet::new(), EventCache::default());
+    {
+        let mut g = gate(&mut flags, &cache, &drops);
+        assert_eq!(g.geotags.friends_on(EXPLORE), Some(0));
+        assert_eq!(g.geotags.friends_on(0x99), None, "no ui_drop 0x99");
+        for drop in [EXPLORE, QUICK, 0x99, 0] {
+            assert_eq!(passes(&placed(drop, false), &mut g), Ok(true), "{drop:#x}: the byte 0");
+        }
+        assert_eq!(passes(&placed(EXPLORE, true), &mut g), Ok(false), "set, no friends' tag on the drop");
+        assert_eq!(passes(&placed(QUICK, true), &mut g), Ok(false), "set, none on the quick-select drop's ge_drop");
+        assert_eq!(passes(&placed(0x99, true), &mut g), Ok(true), "set, the drop does not parse (0x82459CB0)");
+        assert_eq!(passes(&placed(0, true), &mut g), Ok(true), "set, the drop 0 does not parse");
+    }
+    let alps = track_key("alps0101");
+    drops.geocache.friends = vec![friend_tag(1, track_key("alps0102"), GE_DROP), friend_tag(2, alps, GE_DROP_2)];
+    let mut g = gate(&mut flags, &cache, &drops);
+    assert_eq!(passes(&placed(EXPLORE, true), &mut g), Ok(false), "another track's, another drop's");
+    assert_eq!(passes(&placed(QUICK, true), &mut g), Ok(true), "the quick-select drop's ge_drop has one");
+    drops.geocache.friends.extend([friend_tag(3, alps, GE_DROP), friend_tag(3, alps, GE_DROP)]);
+    let mut g = gate(&mut flags, &cache, &drops);
+    assert_eq!(g.geotags.friends_on(EXPLORE), Some(2), "each copy counted");
+    assert_eq!(passes(&placed(EXPLORE, true), &mut g), Ok(true));
+    g.ground_done = false;
+    assert_eq!(passes(&placed(EXPLORE, true), &mut g), Ok(false), "the gate first");
+    assert_eq!(passes(&placed(EXPLORE, false), &mut g), Ok(false), "the gate first");
+}
+
 #[test]
 fn the_switch_per_type() {
     let none = EventCache::default();
@@ -128,7 +220,9 @@ fn the_switch_per_type() {
     for kind in [6, 0xC, 0xD] {
         assert_eq!(switch(&record(kind, Data::None), &none), Executed::CloseFeed);
     }
-    assert_eq!(switch(&record(0xF, Data::GeotagPlaced { drop: 0x53 }), &none), explore(0x53));
+    for marked in [false, true] {
+        assert_eq!(switch(&record(0xF, Data::GeotagPlaced { drop: 0x53, marked }), &none), explore(0x53));
+    }
     let friend = Data::ExploreRecord { drop: 0x54, board_value: 5, value: 9 };
     assert_eq!(switch(&record(8, friend), &none), explore(0x54), "the friend's record: its DROP");
     assert_eq!(switch(&record(0x13, Data::None), &none), Executed::Nav("go_to_activity_feed_friends"));

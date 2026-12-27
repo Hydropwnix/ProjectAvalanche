@@ -94,6 +94,10 @@ impl InputProvider {
         self.queue.iter().rev().find(|(Input::Button { down, .. }, _)| *down).map(|(_, d)| *d)
     }
 
+    pub fn pressed(&self, buttons: &[Button]) -> bool {
+        self.queue.iter().any(|(Input::Button { button, down }, _)| *down && buttons.contains(button))
+    }
+
     pub fn deliver(&mut self, cx: &mut Ctx) -> usize {
         let mut n = 0;
         for (i, device) in std::mem::take(&mut self.queue) {
@@ -125,5 +129,22 @@ impl InputProvider {
             }
         }
         n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Button, Input, InputProvider, KEYBOARD_DEVICE, SCRIPT_DEVICE};
+
+    #[test]
+    fn pressed_sees_a_queued_press_of_a_named_button() {
+        let mut p = InputProvider::default();
+        let names = [Button::DigitalTwo, Button::Select];
+        assert!(!p.pressed(&names));
+        p.push_from(Input::Button { button: Button::DigitalOne, down: true }, SCRIPT_DEVICE);
+        p.push_from(Input::Button { button: Button::DigitalTwo, down: false }, SCRIPT_DEVICE);
+        assert!(!p.pressed(&names), "another button's press, a release");
+        p.push_from(Input::Button { button: Button::Select, down: true }, KEYBOARD_DEVICE);
+        assert!(p.pressed(&names));
     }
 }

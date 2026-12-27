@@ -596,9 +596,6 @@ impl Host {
         if !ui.press(SCRIPT_DEVICE, b) {
             self.note(format!("press {b:?}: no button of a pad"));
         }
-        if b == Button::Start && self.phase == Phase::Riding {
-            ui.game_input(true);
-        }
     }
 
     fn movies(&mut self, ui: &mut GameUi, dt: f64) {
@@ -633,9 +630,6 @@ impl Host {
         if let Some(paused) = ui.fe.as_mut().filter(|_| !self.external_pause).and_then(|fe| fe.pause_step()) {
             self.note(format!("the game {}", if paused { "pauses" } else { "runs again" }));
             self.paused = paused;
-        }
-        if self.phase == Phase::Riding {
-            ui.game_input(false);
         }
         // PORT(choice): the headless host keeps the profile in memory and writes no save file: the save library's device
         // write it is asked for ends well at once (a game's host writes the file, `ssx-bevy`'s shell).
@@ -717,6 +711,7 @@ impl Host {
                     self.reported = true;
                     self.note("level loaded: the camera's streaming report (0xDAE83AFD {0})".into());
                     ui.fe_call(|fe, _| super::flow::simulation_begins(fe));
+                    ui.hud_ready();
                     ui.fe_call(super::flow::stream_ready);
                 }
                 if self.reported && ui.fe.as_ref().is_some_and(|f| f.screen == super::screens::id::HUD) {

@@ -251,9 +251,22 @@ pub fn quit_return(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
     if !wt && let Some(id) = fe.recommend.chosen.take() {
         fe.note(format!("the quit's return: the suggestion taken → message 0xCC4A7421 {{{id}, 1}}"));
-        super::recommend::accept(fe, env, id);
+        let asked = super::recommend::accept(fe, env, id);
         fe.note("the quit's return: message 0xD65D46E4");
         super::recommend::clear(fe);
+        // PORT(choice): when the accept asked for no screen (no live candidate under the word: the map's lookup
+        // 0x82473A40 misses), B or BACK on the quit's loading screen goes to the ridden drop's screen, Explore's or the
+        // Global Events' by the ride's mode, through the drop message 0x8983A20F {0xE / 0x11, drop} and the globe's
+        // drop focus 0x14649424 as a found suggestion's accept 0x82516448 does (`quit_back`); with the port's layer the
+        // loading screen shows a "Back" prompt (`TXT_BACK`). The user's decision of 2026-12-26: the game never gets
+        // stuck there, and the way out is no setting. The console stays on the loading screen for good: this branch of
+        // 0x82635980 (0x82635BD8…0x82635C54: message 0xCC4A7421 {word, 1}, the FE manager's +0x74 (0, 0), message
+        // 0xD65D46E4, then `b 0x82635C94`) writes no `NAVIGATE_PendingNavigation` (UI 0x1B5), so
+        // `FMMetaManager_Update`'s pending navigation (0x82399B38) posts nothing, and the quitstaging view
+        // (`equipmentloading.gfx`, whose class has no input handler) answers no button.
+        if !asked {
+            super::quit_back::open(fe, drop);
+        }
         return;
     }
     if std::mem::take(&mut fe.change_gear) {

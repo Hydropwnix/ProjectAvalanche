@@ -16,7 +16,7 @@ mod execute;
 pub mod queue;
 pub mod tasks;
 
-pub use execute::{Executed, Gate, flow_saved};
+pub use execute::{Executed, Gate, Geotags, flow_saved};
 
 pub const DP: &str = "dp_notification_data";
 
@@ -77,6 +77,7 @@ pub enum Data {
     },
     GeotagPlaced {
         drop: u32,
+        marked: bool,
     },
     Finished(LiveEventFinished),
     Unk03FF {
@@ -215,7 +216,7 @@ fn selectable(
         }
         (9, _) => return Err("type 9 without the live event's +0x348 (only 0x8245B1C0 makes one)"),
         (0xA, _) => values.bool(FLOW_GLOBAL_EVENTS_MENU_ENABLED),
-        (0xF, Data::GeotagPlaced { .. }) => false,
+        (0xF, Data::GeotagPlaced { marked, .. }) => *marked,
         (6 | 7, _) => screen != crate::game::fe::screens::id::MAIN_MENU,
         _ => true,
     })
@@ -438,6 +439,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
         front_end: fe.frame_state == crate::game::fe::frame_state::FrameState::FrontEnd,
         named_flags: &mut fe.profile.named_flags,
         events: (&*env.live_events.0, env.live_events.1),
+        geotags: Geotags { career: &fe.career, quick: &fe.quick_track.made, geocache: env.geocache },
     };
     let (values, screen, cache, career) = (&*env.values, fe.screen, &*env.live_events.0, &fe.career);
     let mut notes = Vec::new();
@@ -597,6 +599,8 @@ mod tests {
             _ => return None,
         };
         let (mut flags, cache) = (BTreeSet::new(), EventCache::default());
+        let career = ssx_assets::career::CareerDb::default();
+        let (quick, geocache) = (std::collections::BTreeMap::new(), crate::game::geocache::GeoCache::new(0));
         let mut gate = Gate {
             ground_done: true,
             pass: false,
@@ -604,8 +608,8 @@ mod tests {
             front_end: true,
             named_flags: &mut flags,
             events: (&cache, 0),
+            geotags: Geotags { career: &career, quick: &quick, geocache: &geocache },
         };
-        let career = ssx_assets::career::CareerDb::default();
         let select =
             &mut |r: &Record| selectable(r, values, crate::game::fe::screens::id::EXPLORE_DROP, &cache, &career);
         q.publish(all, &mut |r| execute::passes(r, &mut gate), select, &mut Vec::new())
@@ -616,7 +620,7 @@ mod tests {
         let v = UiValues::new();
         let mut q = Notifications { request: 2, ..Notifications::default() };
         let head = |kind| Notification { kind, ..Notification::default() };
-        let placed = Record { data: Data::GeotagPlaced { drop: 0x51 }, ..Record::keyed(head(0xF), 0) };
+        let placed = Record { data: Data::GeotagPlaced { drop: 0x51, marked: false }, ..Record::keyed(head(0xF), 0) };
         q.add(placed, &BTreeSet::new());
         let owner = Record { money: "$12".into(), count: 3, ..Record::keyed(head(0x11), u32::MAX) };
         q.add(owner, &BTreeSet::new());
@@ -663,7 +667,10 @@ mod tests {
         assert_eq!(sel(&joined, &v, EQUIPMENT, &cache, &career), Ok(false), "UI 0xA3 clear (0x82459878)");
         let other = r(9, Data::Joined { event: id(8), unk_sprt: 0 });
         assert_eq!(sel(&other, &v, EQUIPMENT, &cache, &career), Ok(false));
-        assert_eq!(sel(&r(0xF, Data::GeotagPlaced { drop: 0x51 }), &v, EQUIPMENT, &cache, &career), Ok(false));
+        for marked in [false, true] {
+            let placed = r(0xF, Data::GeotagPlaced { drop: 0x51, marked });
+            assert_eq!(sel(&placed, &v, EQUIPMENT, &cache, &career), Ok(marked), "0x82459AA0: the byte returned");
+        }
         for kind in [6, 7] {
             assert_eq!(sel(&r(kind, Data::None), &v, MAIN_MENU, &cache, &career), Ok(false));
             assert_eq!(sel(&r(kind, Data::None), &v, EQUIPMENT, &cache, &career), Ok(true));

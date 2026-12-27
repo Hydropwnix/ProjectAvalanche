@@ -41,7 +41,7 @@ impl Game {
         let mut live = LiveEvents::default();
         for n in 1..=600 {
             let (values, loc) = (&mut self.values, &mut self.loc);
-            super::glue::game_frame(&mut live, Some(&mut self.fe), &mut self.none, values, loc, 1.0 / 60.0);
+            super::glue::test_frame(&mut live, &mut self.fe, &mut self.none, values, loc, 1.0 / 60.0);
             self.call(feed::end);
             if !self.fe.signin.running() {
                 return n;

@@ -52,6 +52,10 @@ impl Executable {
         self.title_update == Some(TITLE_UPDATE_3_02)
     }
 
+    pub fn recommends_head_to_head_events(self) -> bool {
+        self.title_update == Some(TITLE_UPDATE_3_02)
+    }
+
     pub fn registers_game_update_time_stamp(self) -> bool {
         self.title_update == Some(TITLE_UPDATE_3_02)
     }

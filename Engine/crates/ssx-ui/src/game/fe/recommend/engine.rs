@@ -18,11 +18,53 @@ pub mod kind {
     pub const POST: u32 = 10;
     pub const FAVORITE: u32 = 11;
     pub const GEAR: u32 = 12;
+    pub const HEAD_TO_HEAD: u32 = 13;
 }
 
 pub const BUCKETS: usize = 13;
+pub const BUCKETS_302: usize = 14;
 pub const BUCKET_LEN: usize = 10;
 pub const CAPS: [usize; BUCKETS] = [3, 1, 10, 2, 2, 2, 5, 5, 3, 2, 1, 2, 1];
+pub const CAPS_302: [usize; BUCKETS_302] = [3, 1, 10, 2, 2, 2, 2, 5, 5, 3, 2, 1, 2, 1];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    #[default]
+    Disc,
+    Tu302,
+}
+
+impl Layout {
+    pub fn of(executable: ssx_physics::executable::Executable) -> Self {
+        if executable.recommends_head_to_head_events() { Layout::Tu302 } else { Layout::Disc }
+    }
+
+    pub fn number(self, kind: u32) -> Option<usize> {
+        let k = usize::try_from(kind).ok()?;
+        match self {
+            Layout::Disc => (k < BUCKETS).then_some(k),
+            Layout::Tu302 if kind == kind::HEAD_TO_HEAD => Some(5),
+            Layout::Tu302 if k < 5 => Some(k),
+            Layout::Tu302 => (k < BUCKETS).then_some(k + 1),
+        }
+    }
+
+    fn caps(self) -> &'static [usize] {
+        match self {
+            Layout::Disc => &CAPS,
+            Layout::Tu302 => &CAPS_302,
+        }
+    }
+
+    pub fn event_kinds(self) -> &'static [u32] {
+        use kind::{AFFORDABLE, FRIENDS_JOINED, HEAD_TO_HEAD, LARGEST_POT, MOST_USERS, STANDING};
+        match self {
+            Layout::Disc => &[LARGEST_POT, MOST_USERS, AFFORDABLE, STANDING, FRIENDS_JOINED],
+            Layout::Tu302 => &[LARGEST_POT, MOST_USERS, HEAD_TO_HEAD, AFFORDABLE, STANDING, FRIENDS_JOINED],
+        }
+    }
+}
+
 pub const GEAR_TYPES: usize = 7;
 pub const LIKED: usize = 5;
 
@@ -50,6 +92,9 @@ pub enum Extra {
     },
     Fee {
         fee: i32,
+    },
+    HeadToHead {
+        members: u32,
     },
     Standing {
         pool: i64,
@@ -161,7 +206,7 @@ impl Objects {
 pub fn weight(kind: u32) -> f64 {
     match kind {
         1 | 3 | 4 | 9 | 11 | 12 => 1.0,
-        2 | 7 => 2.0,
+        2 | 7 | kind::HEAD_TO_HEAD => 2.0,
         6 | 8 => 3.0,
         10 => 4.0,
         _ => 0.0,
@@ -185,12 +230,28 @@ fn sort(v: &mut [Candidate]) {
 
 #[derive(Clone, Debug, Default)]
 pub struct Collector {
-    buckets: [Vec<Candidate>; BUCKETS],
+    layout: Layout,
+    buckets: [Vec<Candidate>; BUCKETS_302],
 }
 
 impl Collector {
+    pub fn new(layout: Layout) -> Self {
+        Collector { layout, ..Collector::default() }
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    fn laid_out(&self) -> &[Vec<Candidate>] {
+        match self.layout {
+            Layout::Disc => &self.buckets[..BUCKETS],
+            Layout::Tu302 => &self.buckets,
+        }
+    }
+
     pub fn add(&mut self, c: Candidate, objects: &mut Objects) {
-        let Some(bucket) = usize::try_from(c.kind).ok().and_then(|k| self.buckets.get_mut(k)) else { return };
+        let Some(bucket) = self.layout.number(c.kind).and_then(|k| self.buckets.get_mut(k)) else { return };
         if bucket.len() >= BUCKET_LEN {
             match bucket.last() {
                 Some(last) if priority(last) < priority(&c) => {
@@ -209,11 +270,11 @@ impl Collector {
     }
 
     pub fn bucket(&self, kind: u32) -> &[Candidate] {
-        usize::try_from(kind).ok().and_then(|k| self.buckets.get(k)).map_or(&[], Vec::as_slice)
+        self.layout.number(kind).and_then(|k| self.buckets.get(k)).map_or(&[], Vec::as_slice)
     }
 
     pub fn len(&self) -> usize {
-        self.buckets.iter().map(Vec::len).sum()
+        self.laid_out().iter().map(Vec::len).sum()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -223,7 +284,7 @@ impl Collector {
     pub fn best(&self) -> Option<&Candidate> {
         let mut best: Option<&Candidate> = None;
         let mut high = -1.0f32;
-        for c in self.buckets.iter().filter_map(|b| b.first()) {
+        for c in self.laid_out().iter().filter_map(|b| b.first()) {
             let p = priority(c);
             if p > high {
                 best = Some(c);
@@ -234,8 +295,9 @@ impl Collector {
     }
 
     pub fn draw(&self, n: usize, rng: &mut impl GameRandom) -> Vec<Candidate> {
+        let caps = self.layout.caps().iter();
         let mut pool: Vec<Candidate> =
-            self.buckets.iter().zip(CAPS).flat_map(|(b, cap)| b.iter().take(cap).cloned()).collect();
+            self.laid_out().iter().zip(caps).flat_map(|(b, &cap)| b.iter().take(cap).cloned()).collect();
         let mut out = Vec::with_capacity(n.min(pool.len()));
         for _ in 0..n.min(pool.len()) {
             let i = rng.below(pool.len() as u32) as usize;

@@ -16,6 +16,28 @@ impl FrontEnd {
         }
         savemgr::package_update(self, env, dt as f32);
         savemgr::update(self, env);
+    }
+
+    pub(super) fn level_loading_first(&mut self, env: &mut FeEnv, dt: f64) {
+        if !self.fader_by_ride {
+            self.fader.step(dt as f32);
+        }
+        user::server_activity(self, env);
+        while self.live_event_saves > 0 {
+            self.live_event_saves -= 1;
+            savemgr::live_event_save(self, env);
+        }
+        savemgr::package_update(self, env, dt as f32);
+        savemgr::update(self, env);
+    }
+
+    pub(super) fn level_loading_ops(&mut self, env: &mut FeEnv) {
+        crate::game::signin::feed::end(self, env);
+        crate::game::signin::reconnect::complete(self, env);
+        flow::prepare_job_step(self);
+    }
+
+    pub(super) fn meta_update_ops(&mut self, env: &mut FeEnv, dt: f64) {
         crate::game::signin::feed::end(self, env);
         crate::game::signin::reconnect::complete(self, env);
         flow::prepare_job_step(self);

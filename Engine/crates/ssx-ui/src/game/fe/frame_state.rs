@@ -126,9 +126,19 @@ impl FrontEnd {
     pub fn switch_frame_state(&mut self, to: FrameState) {
         self.frame_state_request = None;
         switch_pads(self.frame_state, to, &mut self.reader_on, &mut self.front_end_pads);
+        if to == FrameState::Level {
+            self.level_pads = PadRecords::default();
+            self.be_loading = true;
+        }
         self.note(format!("the frame state: {:?} → {to:?}", self.frame_state));
         self.frame_state = to;
         self.switching = true;
+        self.render.switching = true;
+    }
+
+    pub fn switch_update(&mut self, dt: f64) {
+        self.time += dt;
+        self.updates += 1;
     }
 
     pub fn request_frame_state(&mut self, to: FrameState) {
@@ -147,6 +157,26 @@ impl FrontEnd {
             self.switch_frame_state(to);
         }
         std::mem::take(&mut self.switching)
+    }
+
+    pub fn online_manager_first(&self) -> bool {
+        match self.frame_state {
+            FrameState::Startup | FrameState::FrontEnd => true,
+            FrameState::Level => !self.be_loading,
+            FrameState::Loading => false,
+        }
+    }
+
+    pub fn online_manager_after(&self) -> bool {
+        self.level_loading()
+    }
+
+    pub fn level_loading(&self) -> bool {
+        self.frame_state == FrameState::Level && self.be_loading
+    }
+
+    pub fn cache_ticks(&self) -> bool {
+        self.frame_state != FrameState::Level
     }
 
     pub fn reader_reads(&self) -> bool {
@@ -197,6 +227,15 @@ impl PadRecords {
             Vec::new()
         };
         StepOut { reader_on: true, skips, clear_pads: false }
+    }
+
+    pub fn level_step(&mut self, polled: &[PadValues; DEVICES], active: Option<usize>, now: u32) {
+        fill(&mut self.records, polled, active);
+        edges(&mut self.records, &mut self.prev, now);
+    }
+
+    pub fn start_pressed(&self) -> bool {
+        self.records.iter().any(|r| r.pressed & START != 0)
     }
 }
 
@@ -284,7 +323,13 @@ pub fn step(fe: &mut FrontEnd, polled: &[PadValues; DEVICES]) -> bool {
             fe.reader_on = out.reader_on;
             out
         }
-        FrameState::Loading | FrameState::Level => return false,
+        FrameState::Level => {
+            if !fe.be_loading {
+                fe.level_pads.level_step(polled, active, now);
+            }
+            return false;
+        }
+        FrameState::Loading => return false,
     };
     for pressed in &out.skips {
         fe.note(format!("{:?}: a movie's skip on {pressed:#x} (0x823F94F0)", fe.frame_state));
@@ -304,6 +349,12 @@ pub fn step(fe: &mut FrontEnd, polled: &[PadValues; DEVICES]) -> bool {
         }
     }
     out.clear_pads
+}
+
+pub fn hud_ready(fe: &mut FrontEnd, _env: &mut super::FeEnv) {
+    if std::mem::take(&mut fe.be_loading) {
+        fe.note("0xF19EE57A → 0x823D1070: the level's frame state past its loading branch (+0x21 clear)");
+    }
 }
 
 #[cfg(test)]

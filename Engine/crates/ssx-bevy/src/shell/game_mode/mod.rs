@@ -562,10 +562,16 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         Ok(None) => "tuner: off (no tuner pack: 10 levels)".to_string(),
         Err(e) => format!("ERROR: tuner: not used ({e:#}): 10 levels"),
     };
-    let tu = a
-        .tu_root
-        .as_ref()
-        .map(|root| ssx_assets::content::GameContent::of(&a.big_root).mount_title_update(root, &a.big_root));
+    let tu_root = a.tu_root.clone().unwrap_or_else(|| {
+        ssx_assets::content::title_update::root(&ssx_assets::setup::app_dir().join(ssx_assets::content::dlc::DLC_DIR))
+    });
+    let tu = ssx_assets::content::GameContent::of(&a.big_root).mount_title_update(&tu_root, &a.big_root);
+    if let Err(why) = ssx_assets::content::title_update::require_3_02(&tu.set) {
+        anyhow::bail!(
+            "{why}. The port always runs as SSX's title update 3.02 and needs its files: install it with the launcher \
+             (Play offers the download), or name the folder of the installed updates with --tu-root"
+        );
+    }
     // PORT(choice): when a mounted package brings records (Mount Eddie's objects and materials), the disc's record
     // names (`DiscRecords::names`: every vault of the disc read and its names recovered, once a session) are worked
     // out on a thread of their own from here on; the first level's load did it on its loading thread, where alps0101's
@@ -799,15 +805,12 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         }
         None => info!("dlc: off (--dlc-root names the installed packages)"),
     });
-    app.add_systems(Startup, move || match &tu {
-        Some(report) => {
-            for line in &report.notes {
-                let text = ssx_core::text::Text::from(line.clone());
-                let problem = line.contains("skipped") || line.contains("not ready");
-                if problem { warn!("{text}") } else { info!("{text}") }
-            }
+    app.add_systems(Startup, move || {
+        for line in &tu.notes {
+            let text = ssx_core::text::Text::from(line.clone());
+            let problem = line.contains("skipped") || line.contains("not ready");
+            if problem { warn!("{text}") } else { info!("{text}") }
         }
-        None => info!("title update: off (--tu-root names the installed updates)"),
     });
     app.add_systems(Startup, move || match &globe_note {
         Some(Ok(line)) => info!("globe assets: {line}"),

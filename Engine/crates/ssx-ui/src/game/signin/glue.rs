@@ -88,7 +88,7 @@ enum Wait {
     Login(Controller),
     ShortLogin(EntitlementJob),
     Lists,
-    Boards(BoardFetch),
+    Boards { fetch: BoardFetch, ended: Option<bool> },
     Sync(Box<SyncOp>),
 }
 
@@ -96,6 +96,7 @@ struct Running {
     creator: Creator,
     op: SignInOp,
     wait: Wait,
+    appended: bool,
 }
 
 #[derive(Default)]
@@ -105,6 +106,7 @@ pub struct SignIn {
     posted: VecDeque<(StateChanged, Received)>,
     ops: Vec<Running>,
     boards_running: Option<BoardFetch>,
+    published: Vec<Event>,
     boot_check: Option<Check>,
     boot_check_end: Option<u32>,
     ended: VecDeque<(Creator, End)>,
@@ -161,7 +163,7 @@ impl SignIn {
         }
         self.notes.push(format!("the online sign-in op 0x824B21B0 made by {creator:?}: {flags:?}"));
         self.hub.component.slot_b0(false);
-        self.ops.push(Running { creator, op: SignInOp::new(flags), wait: Wait::None });
+        self.ops.push(Running { creator, op: SignInOp::new(flags), wait: Wait::None, appended: false });
     }
 
     pub fn start_sign_in_message(&mut self, values: &mut UiValues) {
@@ -254,22 +256,15 @@ impl SignIn {
 
 fn step_check(
     check: &mut Check,
-    p: &mut Parts<'_>,
     hub: &mut Hub,
-    connect: &mut bool,
     drop_db: &mut bool,
     store: &mut Vec<check::Store>,
     notes: &mut Vec<String>,
 ) -> Option<u32> {
     match check.step(hub.manager.state()) {
         Some(check::Request::Config { byte }) => {
-            let (job, cursor, start) = login::start_connect(hub);
-            *connect |= start != login::Start::Wait;
-            check.job = Some((job, cursor));
-            notes.push(format!(
-                "the check's connect job (0x824AE878, byte {byte}): {start:?} at hub state {}",
-                hub.state()
-            ));
+            check.job = Some(login::ListedConnect::Made);
+            notes.push(format!("the check's connect job made (0x824AE878 → 0x8289D2B0, byte {byte})"));
         }
         // PORT(choice): the catalogue load (0x824AEA48 → 0x8249BE40) runs whole within this step: the loader's read of
         // `dimecfg.xml`, DIME's pass and its store events reach the store's handler 0x8249DC30 before the check's next
@@ -305,58 +300,121 @@ fn step_check(
         Some(check::Request::End { result }) => return Some(result),
         None => {}
     }
-    if check.state == 1
-        && let Some((job, cursor)) = check.job.as_mut()
-    {
-        for t in hub.notifies(cursor) {
-            job.notify(t);
-        }
-        job.poll(p.link);
-        if let Some(reason) = job.end() {
-            check.job = None;
-            check.on_config(reason);
-            notes.push(format!("the check's connect job ended: {reason}"));
-        }
-    }
     None
+}
+
+fn tick_check_connect(check: &mut Check, hub: &mut Hub, connect: &mut bool, notes: &mut Vec<String>) {
+    let Some(job) = check.job.as_mut() else { return };
+    let (end, start) = job.tick(hub);
+    if let Some(start) = start {
+        *connect |= start != login::Start::Wait;
+        notes
+            .push(format!("the check's connect job's first tick (0x828A8D50): {start:?} at hub state {}", hub.state()));
+    }
+    if let Some(reason) = end {
+        check.job = None;
+        check.on_config(reason);
+        notes.push(format!("the check's connect job ended: {reason} (0x824AE7B8)"));
+    }
+}
+
+fn answer_check_connect(check: &mut Check, link: Link) {
+    if let Some(job) = check.job.as_mut() {
+        job.answer(link);
+    }
 }
 
 impl SignIn {
     pub fn frame(&mut self, p: &mut Parts<'_>) {
+        self.online_update(p);
+        self.op_pass(p);
+    }
+
+    pub fn online_update(&mut self, p: &mut Parts<'_>) {
+        self.job_ticks(p);
+        self.pump(p);
+    }
+
+    pub fn pump(&mut self, p: &mut Parts<'_>) {
+        let mut controllers: Vec<&mut Controller> = self
+            .ops
+            .iter_mut()
+            .filter_map(|run| match &mut run.wait {
+                Wait::Login(controller) => Some(controller),
+                _ => None,
+            })
+            .collect();
+        let events = login::pump(&mut Self::ctx(&mut self.hub, p), &mut controllers);
+        self.published.extend(events);
         if p.head_to_head {
             self.h2h_byte.answer(p.h2h_enabled);
         }
-        self.post_ring();
-        let events = self.hub.component.take_published();
-        self.hub.component.poll_logouts(p.online);
-        self.hub.pump(p.link);
+        self.answers(p);
         if p.link == Link::SignedOut && p.wall.in_flight() {
             p.wall.cancel(p.online);
-        }
-        if let Some(check) = self.boot_check.as_mut()
-            && let Some(result) = step_check(
-                check,
-                p,
-                &mut self.hub,
-                &mut self.connect,
-                &mut self.drop_db,
-                &mut self.store,
-                &mut self.notes,
-            )
-        {
-            self.notes.push(format!("the sign-in job's check ended: {result} (0x824ACDD8: the job's state on)"));
-            self.boot_check = None;
-            self.boot_check_end = Some(result);
         }
         if let Some(fetch) = self.boards_running.as_mut()
             && fetch.update(p.online, p.boards).is_some()
         {
             self.boards_running = None;
         }
+        p.wall.poll(p.online);
+        self.notes.append(&mut self.hub.component.notes);
+    }
+
+    pub fn job_ticks(&mut self, p: &mut Parts<'_>) {
+        self.post_ring();
+        let events = std::mem::take(&mut self.published);
+        if let Some(check) = self.boot_check.as_mut() {
+            tick_check_connect(check, &mut self.hub, &mut self.connect, &mut self.notes);
+        }
         let mut ops = std::mem::take(&mut self.ops);
         for run in &mut ops {
-            let requests = self.poll(run, p, &events);
+            if let Some(requests) = self.tick(run, p, &events) {
+                run.wait = Wait::None;
+                self.perform(run, requests, p);
+            }
+        }
+        self.ops = ops;
+        self.notes.append(&mut self.hub.component.notes);
+    }
+
+    fn answers(&mut self, p: &mut Parts<'_>) {
+        if let Some(check) = self.boot_check.as_mut() {
+            answer_check_connect(check, p.link);
+        }
+        for run in &mut self.ops {
+            match &mut run.wait {
+                Wait::Check(check) => answer_check_connect(check, p.link),
+                Wait::ShortLogin(job) => job.answer(p.link),
+                Wait::Boards { fetch, ended } if ended.is_none() => {
+                    if let Some(end) = fetch.update(p.online, p.boards) {
+                        self.notes.push(format!("the op's board read ended: {}", end.is_ok()));
+                        *ended = Some(end.is_ok());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn op_pass(&mut self, p: &mut Parts<'_>) {
+        if let Some(check) = self.boot_check.as_mut()
+            && let Some(result) = step_check(check, &mut self.hub, &mut self.drop_db, &mut self.store, &mut self.notes)
+        {
+            self.notes.push(format!("the sign-in job's check ended: {result} (0x824ACDD8: the job's state on)"));
+            self.boot_check = None;
+            self.boot_check_end = Some(result);
+        }
+        let mut ops = std::mem::take(&mut self.ops);
+        let mut appended = VecDeque::new();
+        for (k, run) in ops.iter_mut().enumerate() {
+            run.appended = false;
+            let requests = self.poll(run, p);
             self.perform(run, requests, p);
+            if std::mem::take(&mut run.appended) {
+                appended.push_back(k);
+            }
             if run.op.done {
                 p.values.set_int(TRANSITION_STATE, 3);
                 self.busy = Some(false);
@@ -365,9 +423,16 @@ impl SignIn {
                 }
             }
         }
+        while let Some(k) = appended.pop_front() {
+            let run = &mut ops[k];
+            let requests = self.poll(run, p);
+            self.perform(run, requests, p);
+            if std::mem::take(&mut run.appended) {
+                appended.push_back(k);
+            }
+        }
         ops.retain(|r| !r.op.done);
         self.ops = ops;
-        p.wall.poll(p.online);
         self.notes.append(&mut self.hub.component.notes);
     }
 
@@ -418,47 +483,51 @@ impl SignIn {
         self.busy.take()
     }
 
-    fn poll(&mut self, run: &mut Running, p: &mut Parts<'_>, events: &[Event]) -> Vec<Request> {
+    fn tick(&mut self, run: &mut Running, p: &mut Parts<'_>, events: &[Event]) -> Option<Vec<Request>> {
         let i = self.inputs(p);
-        let requests = match &mut run.wait {
-            Wait::None => return run.op.update(&i),
+        match &mut run.wait {
+            Wait::None | Wait::Sync(_) => None,
             Wait::Check(check) => {
-                let (connect, drop_db, store) = (&mut self.connect, &mut self.drop_db, &mut self.store);
-                match step_check(check, p, &mut self.hub, connect, drop_db, store, &mut self.notes) {
-                    Some(result) => run.op.on_check(result, &i),
-                    None => return Vec::new(),
-                }
+                tick_check_connect(check, &mut self.hub, &mut self.connect, &mut self.notes);
+                None
             }
             Wait::Login(controller) => {
                 let mut cx = Self::ctx(&mut self.hub, p);
-                match controller.update(&mut cx, events) {
-                    None => return Vec::new(),
-                    // PORT(choice): the controller's login done (its `XboxLogin` and the persona steps are the port's
-                    // session and its account's ask, `login::Ctx::login_answer`) ends with status 0 and its word +0x880
-                    // at the start value 1 (0x8252CDBC), as the port's login runs none of the controller's handlers
-                    // that write 2, 3 or 4 (0x825364B4, 0x825316AC, 0x82531FE8, 0x82535874, 0x82536708).
-                    Some(0) => run.op.on_login(0, 1, &i),
-                    Some(status) => run.op.on_login(status, 0, &i),
+                match controller.update(&mut cx)? {
+                    // PORT(choice): the controller's login done (its `XboxLogin` and the account's read are the port's
+                    // session and its account's ask, `login::Ctx::login_reply`; the flag's load or save ends it in
+                    // state 0xD, 0x82532D4C / 0x82532DE8) ends with status 0 and its word +0x880 at the start value 1
+                    // (0x8252CDBC), as the port's login runs none of the controller's handlers that write 2, 3 or 4
+                    // (0x825364B4, 0x825316AC, 0x82531FE8, 0x82535874, 0x82536708).
+                    0 => Some(run.op.on_login(0, 1, &i)),
+                    status => Some(run.op.on_login(status, 0, &i)),
                 }
             }
             Wait::ShortLogin(job) => {
                 let mut cx = Self::ctx(&mut self.hub, p);
                 let (end, asks) = job.update(&mut cx, events);
                 self.connect |= asks.connect;
-                match end {
+                end.map(|result| run.op.on_short_login(result, &i))
+            }
+            Wait::Lists => (p.friends.sign_in_ended() || p.link == Link::SignedOut).then(|| run.op.on_lists(&i)),
+            Wait::Boards { ended: Some(_), .. } => Some(run.op.on_boards(&i)),
+            Wait::Boards { ended: None, .. } => None,
+        }
+    }
+
+    fn poll(&mut self, run: &mut Running, p: &mut Parts<'_>) -> Vec<Request> {
+        let i = self.inputs(p);
+        let requests = match &mut run.wait {
+            Wait::None | Wait::Login(_) | Wait::ShortLogin(_) | Wait::Lists | Wait::Boards { .. } => {
+                return run.op.update(&i);
+            }
+            Wait::Check(check) => {
+                let (drop_db, store) = (&mut self.drop_db, &mut self.store);
+                match step_check(check, &mut self.hub, drop_db, store, &mut self.notes) {
+                    Some(result) => run.op.on_check(result, &i),
                     None => return Vec::new(),
-                    Some(result) => run.op.on_short_login(result, &i),
                 }
             }
-            Wait::Lists if p.friends.sign_in_ended() || p.link == Link::SignedOut => run.op.on_lists(&i),
-            Wait::Lists => return Vec::new(),
-            Wait::Boards(fetch) => match fetch.update(p.online, p.boards) {
-                Some(end) => {
-                    self.notes.push(format!("the op's board read ended: {}", end.is_ok()));
-                    run.op.on_boards(&i)
-                }
-                None => return Vec::new(),
-            },
             Wait::Sync(sync) => {
                 let mut reader = Reader {
                     online: &mut *p.online,
@@ -506,6 +575,7 @@ impl SignIn {
                 Request::Check(flags) => {
                     self.checks = self.checks.saturating_add(1);
                     run.wait = Wait::Check(Check::new(flags, self.checks == 1));
+                    run.appended = true;
                     Vec::new()
                 }
                 Request::Login => {
@@ -534,7 +604,7 @@ impl SignIn {
                     let entities = board_entities(&p.friends.lists, p.own);
                     match BoardFetch::start(p.online, p.explore_drops, &entities) {
                         Ok(fetch) if wait => {
-                            run.wait = Wait::Boards(fetch);
+                            run.wait = Wait::Boards { fetch, ended: None };
                             Vec::new()
                         }
                         Ok(fetch) => {
@@ -555,6 +625,7 @@ impl SignIn {
                 }
                 Request::Sync => {
                     run.wait = Wait::Sync(Box::new(SyncOp::start(p.wall)));
+                    run.appended = true;
                     if p.head_to_head {
                         p.wall.request_game_updates(p.online, p.locale);
                     }
@@ -584,102 +655,142 @@ impl SignIn {
     }
 }
 
-pub fn game_frame(
-    live: &mut crate::game::liveevents::LiveEvents,
-    fe: Option<&mut crate::game::fe::FrontEnd>,
+type LiveEvents = crate::game::liveevents::LiveEvents;
+type FrontEnd = crate::game::fe::FrontEnd;
+type Localization = crate::game::loc::Localization;
+
+pub struct FrameParts<'a> {
+    pub live: &'a mut LiveEvents,
+    pub fe: &'a mut FrontEnd,
+    pub ridernet: &'a mut dyn crate::game::ridernet::RiderNet,
+    pub values: &'a mut UiValues,
+    pub loc: &'a mut Localization,
+}
+
+pub trait FrameHost {
+    fn parts(&mut self) -> Option<FrameParts<'_>>;
+    fn posts(&mut self);
+}
+
+pub fn game_frame(host: &mut dyn FrameHost, dt: f32) {
+    let Some(p) = host.parts() else { return };
+    level_messages(p.live, p.fe, p.ridernet, p.values, p.loc);
+    p.live.advance(dt);
+    online_update(p.live, p.fe, p.ridernet, p.values, p.loc, dt);
+    part_out(host);
+    let Some(p) = host.parts() else { return };
+    op_processor_pass(p.live, p.fe, p.ridernet, p.values, p.loc, dt);
+    part_out(host);
+    let Some(p) = host.parts() else { return };
+    cache_tick(p.live, p.fe, p.ridernet, p.values, p.loc, dt);
+    part_out(host);
+}
+
+fn part_out(host: &mut dyn FrameHost) {
+    if let Some(p) = host.parts() {
+        crate::game::liveevents::front::answers(p.live, p.fe, p.ridernet, p.values, p.loc);
+    }
+    host.posts();
+    if let Some(p) = host.parts() {
+        take_messages(p.live, p.fe, p.loc);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_frame(
+    live: &mut LiveEvents,
+    fe: &mut FrontEnd,
     ridernet: &mut dyn crate::game::ridernet::RiderNet,
     values: &mut UiValues,
-    loc: &mut crate::game::loc::Localization,
+    loc: &mut Localization,
     dt: f32,
 ) {
-    let Some(fe) = fe else { return };
-    let frame = live_frame(live, fe, ridernet, values, loc, dt);
-    let changed = live.messages.iter().filter(|m| **m == crate::game::liveevents::Message::DataChanged).count();
-    if changed > 0 {
-        let text = loc.text("TXT_MAINMENU_SPONSOREDEVENT");
-        for _ in 0..changed {
-            fe.feed.sponsored.data_changed(&live.cache, &text);
+    struct Viewless<'a>(FrameParts<'a>);
+    impl FrameHost for Viewless<'_> {
+        fn parts(&mut self) -> Option<FrameParts<'_>> {
+            let p = &mut self.0;
+            Some(FrameParts {
+                live: &mut *p.live,
+                fe: &mut *p.fe,
+                ridernet: &mut *p.ridernet,
+                values: &mut *p.values,
+                loc: &mut *p.loc,
+            })
         }
+        fn posts(&mut self) {}
     }
-    online_frame(live, fe, ridernet, values, loc, frame);
+    game_frame(&mut Viewless(FrameParts { live, fe, ridernet, values, loc }), dt);
 }
 
-pub struct Frame {
-    log: Vec<String>,
-    explore_drops: Vec<DropKey>,
-    link: Link,
-    account: crate::game::ridernet::Account,
-    pass: bool,
-    h2h_enabled: Option<bool>,
-    me: Option<ssx_ridernet_proto::session::SessionUser>,
-    notifications: Notifications,
-}
-
-pub fn live_frame(
-    live: &mut crate::game::liveevents::LiveEvents,
-    fe: &mut crate::game::fe::FrontEnd,
+pub fn level_messages(
+    live: &mut LiveEvents,
+    fe: &mut FrontEnd,
     ridernet: &mut dyn crate::game::ridernet::RiderNet,
     values: &mut UiValues,
-    loc: &mut crate::game::loc::Localization,
+    loc: &mut Localization,
+) {
+    let states = std::mem::take(&mut fe.level_messages);
+    if states.is_empty() {
+        return;
+    }
+    crate::game::liveevents::front::with_parts(fe, ridernet, values, loc, |p| {
+        for state in states {
+            live.gameplay_state(p, state);
+        }
+    });
+}
+
+pub fn online_update(
+    live: &mut LiveEvents,
+    fe: &mut FrontEnd,
+    ridernet: &mut dyn crate::game::ridernet::RiderNet,
+    values: &mut UiValues,
+    loc: &mut Localization,
     dt: f32,
-) -> Frame {
-    let mut log = Vec::new();
-    let mut explore_drops: Vec<DropKey> = fe
-        .career
-        .events
-        .iter()
-        .filter(|e| e.drop_type == ssx_assets::career::DropType::Explore && e.drop != 0)
-        .map(|e| DropKey(e.key))
-        .collect();
-    explore_drops.sort();
-    explore_drops.dedup();
+) {
     let link = ridernet.link();
-    let account = ridernet.account();
-    let pass = crate::game::activity::online_pass(ridernet.client_config());
-    let h2h_enabled = ridernet.client_config().and_then(|c| c.h2h_enabled);
+    let posted = fe.signin.post();
+    deliver(live, fe, ridernet, values, loc, link, posted);
+    let mut log = Vec::new();
     live.bigworld_enabled = ridernet.client_config().and_then(|c| c.bigworld_enabled).unwrap_or(false);
     live.bigworld.gear = fe.launch.as_ref().map_or(0, |l| crate::game::liveevents::bigworld::gear_bits(&l.setup));
     let told = std::mem::take(&mut fe.friends.told);
     live.bigworld.frame(ridernet, &fe.friends, &told, dt);
     log.append(&mut live.bigworld.notes);
-    let me = ridernet.me().cloned();
-    let notifications = ridernet.notifications().clone();
-    let level_messages = std::mem::take(&mut fe.level_messages);
-    {
-        let mut parts = crate::game::liveevents::Parts {
-            online: ridernet.online(),
-            values: &mut *values,
-            profile: &mut fe.profile,
-            notifications: &notifications,
-            me: me.as_ref(),
-            now: hub_clock(),
-            drops: &mut crate::game::liveevents::drops::FeDrops {
-                career: &mut fe.career,
-                rules: &mut fe.rules,
-                counter: &mut fe.quick_track.counter,
-                quick: &fe.quick_track.made,
-                class: &fe.ui_drops,
-            },
-            loc: &mut *loc,
-            event_mode: fe.game_mode == 3,
-            friends: &fe.friends,
-            wall: &mut fe.feed,
-        };
-        for state in level_messages {
-            live.gameplay_state(&mut parts, state);
-        }
-        live.frame(&mut parts, dt);
-    }
     fe.locker.retain_mut(|group| {
         group.update(ridernet.online());
         group.failed().is_none()
     });
+    with_signin(live, fe, ridernet, values, loc, |signin, parts| signin.job_ticks(parts));
+    if fe.signin.take_connect() {
+        ridernet.connect();
+    }
+    with_signin(live, fe, ridernet, values, loc, |signin, parts| signin.pump(parts));
     fe.record_posts.retain_mut(|post| {
         post.update(ridernet.online());
         let Some(end) = post.end() else { return true };
         log.push(format!("0x824534E8: the record's wall post ended: {end:?}"));
         false
     });
+    crate::game::liveevents::front::with_parts(fe, ridernet, values, loc, |p| live.online_update(p));
+    log.append(&mut fe.signin.notes);
+    for note in log {
+        fe.note(note);
+    }
+}
+
+pub fn op_processor_pass(
+    live: &mut LiveEvents,
+    fe: &mut FrontEnd,
+    ridernet: &mut dyn crate::game::ridernet::RiderNet,
+    values: &mut UiValues,
+    loc: &mut Localization,
+    dt: f32,
+) {
+    let mut log = Vec::new();
+    let link = ridernet.link();
+    let notifications = ridernet.notifications().clone();
+    let me = ridernet.me().cloned();
     if let Some(run) = fe.results_run.as_mut()
         && let Some(outcome) = run.update(ridernet.online(), &notifications, live_bit(link), fe.signin.status(), dt)
     {
@@ -714,27 +825,61 @@ pub fn live_frame(
     }
     let state = fe.signin.status();
     crate::game::records::restart::frame(fe, ridernet.online(), state, &mut log);
-    crate::game::liveevents::front::answers(live, fe, ridernet, values, loc);
-    Frame { log, explore_drops, link, account, pass, h2h_enabled, me, notifications }
+    with_signin(live, fe, ridernet, values, loc, |signin, parts| signin.op_pass(parts));
+    if let Some(byte) = fe.signin.take_h2h_copy() {
+        values.set_int(crate::game::liveevents::ui::IS_HEAD_TO_HEAD_ENABLED, i32::from(byte));
+    }
+    if let Some(on) = fe.signin.take_busy() {
+        fe.busy.set_signing_in(values, loc, on);
+    }
+    if fe.signin.take_drop_db() {
+        crate::game::drop_db::check_rebuild(fe, &live.cache);
+    }
+    let changed = fe.signin.session_changed(link);
+    if changed {
+        // PORT(choice): the port's session starting or ending (a sign-in from the game, the launcher's sign-out,
+        // another account) runs 0x82393A18 for UI 0x229's user, as the user's Xbox Live sign-in information changed; on
+        // the console a profile's sign-out was the system's, which restarted the game.
+        super::status::refresh_user(fe, values, link);
+    }
+    let mut store = crate::game::economy::Cx::of(values, &*ridernet, loc);
+    crate::game::economy::session(fe, &live.cache, &mut store, link, changed);
+    for write in fe.signin.take_store() {
+        match write {
+            check::Store::Load => crate::game::economy::load(fe, &live.cache, &mut store, live_bit(link)),
+            check::Store::LoadDue => fe.economy.load_due = true,
+            check::Store::DlcArmed => {
+                fe.economy.dlc_armed = true;
+                fe.note("the check's DLC callback 0x824AE7D0: store +0x50 set (0x824AE7DC)");
+            }
+        }
+    }
+    log.append(&mut fe.signin.notes);
+    for note in log {
+        fe.note(note);
+    }
 }
 
-pub fn online_frame(
-    live: &mut crate::game::liveevents::LiveEvents,
-    fe: &mut crate::game::fe::FrontEnd,
+pub fn cache_tick(
+    live: &mut LiveEvents,
+    fe: &mut FrontEnd,
     ridernet: &mut dyn crate::game::ridernet::RiderNet,
     values: &mut UiValues,
-    loc: &mut crate::game::loc::Localization,
-    frame: Frame,
+    loc: &mut Localization,
+    dt: f32,
 ) {
-    let Frame { mut log, explore_drops, link, account, pass, h2h_enabled, me, notifications } = frame;
+    if crate::game::liveevents::front::cache_tick(live, fe, ridernet, values, loc, dt).is_some() {
+        fe.note("0x7DEE556B → 0x824F16F8: the drop database rebuilt (0x824A0C98), 0x82578260");
+    }
+}
+
+pub fn take_messages(live: &mut LiveEvents, fe: &mut FrontEnd, loc: &mut Localization) {
     fe.live_request = live.request_state();
+    let mut log = Vec::new();
     let mut brackets = Vec::new();
     for message in live.messages.drain(..) {
         if matches!(message, crate::game::liveevents::Message::Save) {
             fe.live_event_saves = fe.live_event_saves.saturating_add(1);
-        }
-        if crate::game::drop_db::live_message(fe, &live.cache, &message) {
-            log.push("0x7DEE556B → 0x824F16F8: the drop database rebuilt (0x824A0C98), 0x82578260".into());
         }
         if let crate::game::liveevents::Message::BracketFell { event, to, .. } = message {
             brackets.push((event.get(), to));
@@ -745,8 +890,39 @@ pub fn online_frame(
         }
     }
     log.append(&mut live.notes);
-    let posted = fe.signin.post();
-    deliver(live, fe, ridernet, values, loc, link, posted);
+    for (event, bracket) in brackets {
+        crate::game::fe::notify::post_bracket(fe, loc, event, bracket);
+    }
+    log.append(&mut fe.signin.notes);
+    log.append(&mut fe.feed.notes);
+    for note in log {
+        fe.note(note);
+    }
+}
+
+fn with_signin<R>(
+    live: &mut LiveEvents,
+    fe: &mut FrontEnd,
+    ridernet: &mut dyn crate::game::ridernet::RiderNet,
+    values: &mut UiValues,
+    loc: &Localization,
+    f: impl FnOnce(&mut SignIn, &mut Parts<'_>) -> R,
+) -> R {
+    let mut explore_drops: Vec<DropKey> = fe
+        .career
+        .events
+        .iter()
+        .filter(|e| e.drop_type == ssx_assets::career::DropType::Explore && e.drop != 0)
+        .map(|e| DropKey(e.key))
+        .collect();
+    explore_drops.sort();
+    explore_drops.dedup();
+    let link = ridernet.link();
+    let account = ridernet.account();
+    let pass = crate::game::activity::online_pass(ridernet.client_config());
+    let h2h_enabled = ridernet.client_config().and_then(|c| c.h2h_enabled);
+    let me = ridernet.me().cloned();
+    let notifications = ridernet.notifications().clone();
     let career = &fe.career;
     let known_drop = |d: DropKey| career.event(d.0).is_some_and(|e| e.drop != 0);
     let timed_drop = |d: DropKey| career.event(d.0).is_some_and(|e| matches!(e.event_type, 5..=7));
@@ -771,52 +947,44 @@ pub fn online_frame(
         profile: &mut fe.profile,
         known_drop: &known_drop,
         timed_drop: &timed_drop,
-        values: &mut *values,
+        values,
         store: crate::game::activity::equipment::Store {
             inventory: &mut fe.equipment.inv,
             career,
             now_ms: (fe.time * 1000.0) as i64,
         },
     };
-    fe.signin.frame(&mut parts);
-    if let Some(byte) = fe.signin.take_h2h_copy() {
-        values.set_int(crate::game::liveevents::ui::IS_HEAD_TO_HEAD_ENABLED, i32::from(byte));
+    f(&mut fe.signin, &mut parts)
+}
+
+impl crate::game::GameUi {
+    pub(crate) fn live_level_messages(&mut self) {
+        let Some(fe) = self.fe.as_mut() else { return };
+        level_messages(&mut self.live_events, fe, self.ridernet.get(), &mut self.values, &mut self.loc);
     }
-    if let Some(on) = fe.signin.take_busy() {
-        fe.busy.set_signing_in(values, loc, on);
+
+    pub(crate) fn online_manager_update(&mut self, dt: f64) {
+        let Some(fe) = self.fe.as_mut() else { return };
+        let (live, values, loc) = (&mut self.live_events, &mut self.values, &mut self.loc);
+        online_update(live, fe, self.ridernet.get(), values, loc, dt as f32);
+        self.live_out();
     }
-    if fe.signin.take_connect() {
-        ridernet.connect();
+
+    pub(crate) fn op_processor_pass(&mut self, dt: f64) {
+        let Some(fe) = self.fe.as_mut() else { return };
+        let (live, values, loc) = (&mut self.live_events, &mut self.values, &mut self.loc);
+        op_processor_pass(live, fe, self.ridernet.get(), values, loc, dt as f32);
+        self.live_out();
     }
-    if fe.signin.take_drop_db() {
-        crate::game::drop_db::check_rebuild(fe, &live.cache);
+
+    pub(crate) fn cache_tick(&mut self, dt: f64) {
+        let Some(fe) = self.fe.as_mut() else { return };
+        cache_tick(&mut self.live_events, fe, self.ridernet.get(), &mut self.values, &mut self.loc, dt as f32);
+        self.live_out();
     }
-    let changed = fe.signin.session_changed(link);
-    if changed {
-        // PORT(choice): the port's session starting or ending (a sign-in from the game, the launcher's sign-out, another
-        // account) runs 0x82393A18 for UI 0x229's user, as the user's Xbox Live sign-in information changed; on the
-        // console a profile's sign-out was the system's, which restarted the game.
-        super::status::refresh_user(fe, values, link);
-    }
-    let mut store = crate::game::economy::Cx::of(values, &*ridernet, loc);
-    crate::game::economy::session(fe, &live.cache, &mut store, link, changed);
-    for write in fe.signin.take_store() {
-        match write {
-            check::Store::Load => crate::game::economy::load(fe, &live.cache, &mut store, live_bit(link)),
-            check::Store::LoadDue => fe.economy.load_due = true,
-            check::Store::DlcArmed => {
-                fe.economy.dlc_armed = true;
-                fe.note("the check's DLC callback 0x824AE7D0: store +0x50 set (0x824AE7DC)");
-            }
-        }
-    }
-    for (event, bracket) in brackets {
-        crate::game::fe::notify::post_bracket(fe, loc, event, bracket);
-    }
-    log.append(&mut fe.signin.notes);
-    log.append(&mut fe.feed.notes);
-    for note in log {
-        fe.note(note);
+
+    fn live_out(&mut self) {
+        part_out(self);
     }
 }
 

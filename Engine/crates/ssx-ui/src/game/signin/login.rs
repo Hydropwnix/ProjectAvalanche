@@ -1,11 +1,15 @@
 use std::collections::VecDeque;
 
 use ssx_ridernet_proto::authentication::Logout;
+use ssx_ridernet_proto::error::UtilError;
 use ssx_ridernet_proto::online::{self, Pending};
+use ssx_ridernet_proto::util::{Setting, SettingKey, SettingsLoadRequest, UserSettingsLoad, UserSettingsSave};
 use ssx_ridernet_proto::{Empty, Online, Status};
 
 use super::online::{ERR_NETWORK_INIT, Transition, hub};
 use crate::game::ridernet::Link;
+
+const REQUEST_NOT_WRITTEN: u32 = 0x8002_0000;
 
 pub mod refusal {
     pub const USER_STATE: u32 = 0x8006_0000;
@@ -98,9 +102,7 @@ impl UserComponent {
 
     pub fn on_hub(&mut self, t: Transition) {
         if t.old >= hub::CONNECTED && t.new < hub::CONNECTED {
-            if std::mem::take(&mut self.login_in_flight) {
-                self.published.push(Event::Refusal(refusal::SERVER_DISCONNECT));
-            }
+            self.login_in_flight = false;
             self.reset_login_data();
             self.notes.push(format!("the hub fell {} → {}: the login data reset (0x82C55F00), gate set", t.old, t.new));
         }
@@ -302,6 +304,36 @@ pub fn start_connect(hub: &mut Hub) -> (ConnectJob, u64, Start) {
     (job, cursor, start)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListedConnect {
+    Made,
+    Running(ConnectJob, u64),
+}
+
+impl ListedConnect {
+    pub fn tick(&mut self, hub: &mut Hub) -> (Option<u32>, Option<Start>) {
+        match self {
+            ListedConnect::Made => {
+                let (job, cursor, start) = start_connect(hub);
+                *self = ListedConnect::Running(job, cursor);
+                (None, Some(start))
+            }
+            ListedConnect::Running(job, cursor) => {
+                for t in hub.notifies(cursor) {
+                    job.notify(t);
+                }
+                (job.end(), None)
+            }
+        }
+    }
+
+    pub fn answer(&mut self, link: Link) {
+        if let ListedConnect::Running(job, _) = self {
+            job.poll(link);
+        }
+    }
+}
+
 pub fn selector_kind(value: u32) -> u32 {
     match value {
         0x0013_0001 | 0x0029_0001 | 0x002B_0001 | 0x0020_0001 | 0x002C_0001 => 4,
@@ -340,32 +372,31 @@ impl Ctx<'_> {
     }
 
     // PORT(choice): the `XboxLogin` request (component 1, command 0xAA) and its answer are the port's session and the
-    // ask of its account (`/v1/session`): the login succeeds once the account is known on a connected link; an ask that
-    // ended without it is a failed login that leaves the user connected (a login response's error, the connect
-    // transition table's state-9 rows), its listeners told the port's failure (the controller's selector gives it the kind 1 of an error it does
-    // not name, 0x8253226C). The console's login was Blaze's, over Xbox Live.
-    fn login_answer(&mut self) -> Option<bool> {
-        if !self.hub.component.login_in_flight || self.hub.state() != hub::AUTHENTICATE_TRANSITION {
+    // ask of its account (`/v1/session`): the login succeeds once the account is known on a connected link; a suspended
+    // account is the refusal AUTH_ERR_BANNED (0x002B0001), an ask that ended without the account the port's failure
+    // (the controller's selector gives it the kind 1 of an error it does not name, 0x8253226C). The console's login was
+    // Blaze's, over Xbox Live.
+    pub fn login_reply(&mut self) -> Option<Event> {
+        if !self.hub.component.login_in_flight
+            || self.hub.state() != hub::AUTHENTICATE_TRANSITION
+            || self.link != Link::Connected
+        {
             return None;
         }
-        if self.link == Link::Connected && self.account_known {
-            self.hub.component.login_in_flight = false;
+        let refusal = if self.account_known {
+            None
+        } else if self.account_suspended {
+            Some(Event::Refusal(refusal::AUTH_BANNED))
+        } else if self.account_not_answered {
+            Some(Event::AccountNotAnswered)
+        } else {
+            return None;
+        };
+        self.hub.component.login_in_flight = false;
+        if refusal.is_none() {
             self.hub.set(hub::AUTHENTICATED, 0);
-            return Some(true);
         }
-        if self.link == Link::Connected && self.account_suspended {
-            self.hub.component.login_in_flight = false;
-            self.hub.set(hub::CONNECTED, 0);
-            self.hub.component.publish_event(Event::Refusal(refusal::AUTH_BANNED));
-            return Some(false);
-        }
-        if self.link == Link::Connected && self.account_not_answered {
-            self.hub.component.login_in_flight = false;
-            self.hub.set(hub::CONNECTED, 0);
-            self.hub.component.publish_event(Event::AccountNotAnswered);
-            return Some(false);
-        }
-        None
+        refusal
     }
 
     pub fn logout(&mut self) {
@@ -378,81 +409,79 @@ impl Ctx<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Controller {
     phase: CPhase,
+    registered: Option<u64>,
+    popup_kind: Option<u32>,
+    request: Option<FlagRequest>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum FlagRequest {
+    Load(Pending<UserSettingsLoad>),
+    Save(Pending<UserSettingsSave>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CPhase {
     Start,
-    Waiting,
+    Login,
+    Sent,
+    Account,
+    FirstTime,
     Delay { kind: u32, count: i32 },
-    Popup { kind: u32 },
+    Popup,
     Ending { status: u32, at_d: bool },
 }
 
 impl Default for Controller {
     fn default() -> Self {
-        Controller { phase: CPhase::Start }
+        Controller { phase: CPhase::Start, registered: None, popup_kind: None, request: None }
     }
 }
 
 impl Controller {
-    pub fn update(&mut self, cx: &mut Ctx<'_>, events: &[Event]) -> Option<u32> {
+    pub fn update(&mut self, cx: &mut Ctx<'_>) -> Option<u32> {
+        if self.registered.is_some()
+            && cx.hub.component.account_popup == AccountPopup::Closed
+            && let Some(kind) = self.popup_kind.take()
+        {
+            cx.hub.component.account_popup = AccountPopup::None;
+            self.exit(cx, kind);
+            return None;
+        }
         match self.phase {
             CPhase::Start => {
-                if cx.hub.manager.state() < super::CONNECTED {
-                    self.phase = CPhase::Ending { status: 3, at_d: false };
+                self.registered = Some(cx.hub.register());
+                self.phase = if cx.hub.manager.state() < super::CONNECTED {
+                    CPhase::Ending { status: 3, at_d: false }
                 } else {
-                    // PORT(choice): state 2 (0x8252F350) sends the login without its first post: the disc's EA sign-in
-                    // screens are not built (the user's decision of 2026-12-23; `nav::REFUSED`). On the console it
-                    // posted 0xC9F7C7E2 (0x8252F370) first, whose flow handler 0x82598160 is GoToScreen(0x13)
-                    // `go_to_ssx_login`: `ssxgame.nav`'s SSXBootLogin / SSXReconnectLogin with the `loginbanner` view,
-                    // inside which the error screen of `Controller::exit` lives.
-                    cx.login();
-                    self.phase = CPhase::Waiting;
-                }
+                    CPhase::Login
+                };
                 None
             }
-            CPhase::Waiting => {
-                for event in events {
-                    match *event {
-                        Event::Refusal(refusal::PRIVILEGE) => {
-                            cx.hub.component.slot_b0(false);
-                            cx.hub.component.notes.push("the controller: privilege refused, the gate cleared".into());
-                            cx.login();
-                        }
-                        Event::Refusal(refusal::AUTH_BANNED) if cx.port_popup && cx.account_suspended => {
-                            return self.popup(cx, selector_kind(refusal::AUTH_BANNED));
-                        }
-                        Event::Refusal(value) => return self.refused(cx, selector_kind(value)),
-                        Event::AccountNotAnswered => return self.refused(cx, selector_kind(0)),
-                    }
-                }
-                match cx.login_answer() {
-                    Some(true) => Some(0),
-                    Some(false) | None => None,
-                }
+            CPhase::Login => {
+                // PORT(choice): state 2 (0x8252F350) sends the login without its first post: the disc's EA sign-in
+                // screens are not built (the user's decision of 2026-12-23; `nav::REFUSED`). On the console it posted
+                // 0xC9F7C7E2 (0x8252F370) first, whose flow handler 0x82598160 is GoToScreen(0x13) `go_to_ssx_login`:
+                // `ssxgame.nav`'s SSXBootLogin / SSXReconnectLogin with the `loginbanner` view, inside which the error
+                // screen of `Controller::exit` lives.
+                cx.login();
+                self.phase = CPhase::Sent;
+                None
             }
+            CPhase::Sent | CPhase::Account | CPhase::FirstTime | CPhase::Popup => None,
             CPhase::Delay { kind, count } => {
                 let count = count - 1;
                 if count >= 0 {
                     self.phase = CPhase::Delay { kind, count };
-                    return None;
-                }
-                if super::status::xam_state(cx.link) != 2 {
+                } else if super::status::xam_state(cx.link) != 2 {
                     self.phase = CPhase::Ending { status: 2, at_d: false };
-                    return None;
+                } else {
+                    self.exit(cx, kind);
                 }
-                self.exit(cx, kind)
-            }
-            CPhase::Popup { kind } => {
-                if cx.hub.component.account_popup != AccountPopup::Closed {
-                    return None;
-                }
-                cx.hub.component.account_popup = AccountPopup::None;
-                self.exit(cx, kind)
+                None
             }
             CPhase::Ending { status, at_d: false } => {
                 self.phase = CPhase::Ending { status, at_d: true };
@@ -467,21 +496,149 @@ impl Controller {
                 if status != 0 {
                     cx.logout();
                 }
+                self.registered = None;
+                if cx.hub.component.account_popup == AccountPopup::Wanted {
+                    cx.hub.component.account_popup = AccountPopup::None;
+                }
+                // PORT(choice): the flag's request still in flight ends with the controller: the port cancels it. On
+                // the console its job outlived the controller: the job keeps the controller's address as its owner
+                // (job+0x10, 0x82527C54) for the callback, and the controller's base destructor 0x828A1538 only
+                // unregisters from the hub (0x828A1588 `bl 0x82bef338`).
+                if let Some(request) = self.request.take() {
+                    request.cancel(cx.online);
+                }
                 Some(status)
             }
         }
     }
 
-    fn refused(&mut self, cx: &mut Ctx<'_>, kind: u32) -> Option<u32> {
+    pub fn listen(&mut self, cx: &mut Ctx<'_>, event: Event) {
+        if self.registered.is_none() {
+            return;
+        }
+        match event {
+            Event::Refusal(refusal::PRIVILEGE) => {
+                cx.hub.component.slot_b0(false);
+                cx.hub.component.notes.push("the controller: privilege refused, the gate cleared".into());
+                cx.login();
+            }
+            Event::Refusal(refusal::AUTH_BANNED) if cx.port_popup && cx.account_suspended => {
+                self.popup(cx, selector_kind(refusal::AUTH_BANNED));
+            }
+            Event::Refusal(value) => self.refused(cx, selector_kind(value)),
+            Event::AccountNotAnswered => self.refused(cx, selector_kind(0)),
+        }
+    }
+
+    pub fn notified(&mut self, cx: &mut Ctx<'_>) {
+        let Some(mut cursor) = self.registered else { return };
+        let transitions = cx.hub.notifies(&mut cursor);
+        self.registered = Some(cursor);
+        for t in transitions {
+            if self.registered.is_none() {
+                return;
+            }
+            if t.error != 0 {
+                self.refused(cx, selector_kind(t.error));
+            } else if t.new == hub::CONNECTED {
+                self.phase = CPhase::Login;
+            } else if t.new == hub::AUTHENTICATED {
+                self.phase = CPhase::Account;
+                cx.hub.component.notes.push("the controller's notify at 11: state 7, the account's read".into());
+            }
+        }
+    }
+
+    pub fn answers(&mut self, cx: &mut Ctx<'_>) {
+        match self.request {
+            Some(FlagRequest::Load(pending)) => {
+                if let Status::Ready(answer) = pending.poll(cx.online) {
+                    self.request = None;
+                    self.loaded(cx, answer.map_err(|e| crate::game::activity::sync::status(&e)));
+                }
+            }
+            Some(FlagRequest::Save(pending)) => {
+                if let Status::Ready(answer) = pending.poll(cx.online) {
+                    self.request = None;
+                    self.saved(cx, answer.map(|_| ()).map_err(|e| crate::game::activity::sync::status(&e)));
+                }
+            }
+            None => {}
+        }
+        if self.phase == CPhase::Account && cx.link == Link::Connected && cx.account_known {
+            self.account_read(cx);
+        }
+    }
+
+    // PORT(choice): the account's read, `Authentication::getAccount` (command 30, sent by sub-object 9's 0x82C4E790
+    // through the component's slot +0x64), is the port's session: answered at the hub's pump after the notify while
+    // the link is connected and the session's account known. Blaze's account commands belong to the session the port's
+    // sign-in replaces; the answer's values reach nothing the PC runs (+0xA24 / +0xA25 the account screens' handlers,
+    // +0x94C / +0x94D only the component's slot +0x120, whose callers were not found). A loss ends the wait without an
+    // answer (the hub's fall reaches the notify); the console's request ended then with the connection's error.
+    fn account_read(&mut self, cx: &mut Ctx<'_>) {
+        self.phase = CPhase::FirstTime;
+        cx.hub.component.notes.push("the controller: the account read, state 8, the FirstTimeFlag load".into());
+        match online::send::<UserSettingsLoad>(cx.online, &SettingsLoadRequest { key: SettingKey::FirstTimeFlag }) {
+            Ok(pending) => self.request = Some(FlagRequest::Load(pending)),
+            Err(e) => {
+                cx.hub.component.notes.push(format!("the FirstTimeFlag load not written: {e}"));
+                self.loaded(cx, Err(REQUEST_NOT_WRITTEN));
+            }
+        }
+    }
+
+    fn loaded(&mut self, cx: &mut Ctx<'_>, answer: Result<Setting, u32>) {
+        match answer {
+            Ok(Setting::FirstTimeFlag) => {
+                cx.hub.component.notes.push("the controller: FirstTimeFlag \"0\", state 0xD with status 0".into());
+                self.phase = CPhase::Ending { status: 0, at_d: true };
+            }
+            Ok(Setting::DlcKey(_)) => self.first_time(cx),
+            Err(code) if code == UtilError::UssRecordNotFound.blaze_code() => self.first_time(cx),
+            Err(code) => self.refused(cx, selector_kind(code)),
+        }
+    }
+
+    // PORT(choice): the flow's screens and `updateAccount` are not built and its end, the save of `FirstTimeFlag` = "0",
+    // runs at once: the port's account is made and kept on the account server in the browser (the disc's EA account
+    // screens are not built, the user's decision of 2026-12-23), so a port account comes to the game set up. On the
+    // console 0x82532AD8 sent `Authentication::getLegalDocsInfo` (command 242, 0x82532C68), showed the terms and the
+    // account's options, sent `updateAccount` and on its answer 0 saved the flag.
+    fn first_time(&mut self, cx: &mut Ctx<'_>) {
+        cx.hub.component.notes.push("the controller: no FirstTimeFlag, the first-time flow's save of \"0\"".into());
+        match online::send::<UserSettingsSave>(cx.online, &Setting::FirstTimeFlag) {
+            Ok(pending) => self.request = Some(FlagRequest::Save(pending)),
+            Err(e) => {
+                cx.hub.component.notes.push(format!("the FirstTimeFlag save not written: {e}"));
+                self.saved(cx, Err(REQUEST_NOT_WRITTEN));
+            }
+        }
+    }
+
+    fn saved(&mut self, cx: &mut Ctx<'_>, answer: Result<(), u32>) {
+        if self.phase != CPhase::FirstTime {
+            cx.hub.component.notes.push("the controller: the FirstTimeFlag save answered in another state".into());
+            self.exit(cx, 1);
+            return;
+        }
+        match answer {
+            Ok(()) => {
+                cx.hub.component.notes.push("the controller: FirstTimeFlag saved, state 0xD with status 0".into());
+                self.phase = CPhase::Ending { status: 0, at_d: true };
+            }
+            Err(code) => self.refused(cx, selector_kind(code)),
+        }
+    }
+
+    fn refused(&mut self, cx: &mut Ctx<'_>, kind: u32) {
         if super::status::xam_state(cx.link) != 2 {
             self.phase = CPhase::Ending { status: 2, at_d: false };
-            return None;
-        }
-        if kind == 3 || kind == 1 {
+        } else if kind == 3 || kind == 1 {
             self.phase = CPhase::Delay { kind, count: 10 };
-            return None;
+        } else {
+            self.exit(cx, kind);
         }
-        self.exit(cx, kind)
     }
 
     // PORT(choice): a suspended account's refusal opens the port's own popup in the place of the disc's `loginerror`
@@ -489,14 +646,14 @@ impl Controller {
     // the suspension's reason and end beside it (the user's decision of 2026-12-25); its OK is the screen's one row
     // `A_OnlineLoginErrorExitLogin` (message 0x46BABF35, handler 0x8252D148), which ran the exit 0x8252CF88. The other
     // refusals keep [`Self::exit`]'s button that runs at once.
-    fn popup(&mut self, cx: &mut Ctx<'_>, kind: u32) -> Option<u32> {
+    fn popup(&mut self, cx: &mut Ctx<'_>, kind: u32) {
         if super::status::xam_state(cx.link) != 2 {
             self.phase = CPhase::Ending { status: 2, at_d: false };
-            return None;
+            return;
         }
         cx.hub.component.account_popup = AccountPopup::Wanted;
-        self.phase = CPhase::Popup { kind };
-        None
+        self.popup_kind = Some(kind);
+        self.phase = CPhase::Popup;
     }
 
     // PORT(choice): the popup's one button runs at once: its screen `loginerror` is one of the disc's EA sign-in
@@ -508,11 +665,46 @@ impl Controller {
     // 0x825AFDA0) showed the text with one row, `A_OnlineLoginErrorExitLogin` (Retry and Cancel need UI 0x206 /
     // 0x207, empty here), whose message 0x46BABF35 (0x825B1420, handler 0x8252D148) ran this exit 0x8252CF88. The
     // player then saw the op's end text, as the port shows it (`super::failure_text` in UI 0x99).
-    fn exit(&mut self, cx: &mut Ctx<'_>, status: u32) -> Option<u32> {
+    fn exit(&mut self, cx: &mut Ctx<'_>, status: u32) {
         cx.logout();
+        self.registered = None;
+        self.popup_kind = None;
         self.phase = CPhase::Ending { status, at_d: false };
-        None
     }
+}
+
+impl FlagRequest {
+    fn cancel(self, online: &mut dyn Online) {
+        match self {
+            FlagRequest::Load(pending) => pending.cancel(online),
+            FlagRequest::Save(pending) => pending.cancel(online),
+        }
+    }
+}
+
+pub fn pump(cx: &mut Ctx<'_>, controllers: &mut [&mut Controller]) -> Vec<Event> {
+    let mut events = cx.hub.component.take_published();
+    cx.hub.component.poll_logouts(cx.online);
+    for c in controllers.iter_mut() {
+        for &event in &events {
+            c.listen(cx, event);
+        }
+    }
+    cx.hub.pump(cx.link);
+    for c in controllers.iter_mut() {
+        c.notified(cx);
+        c.answers(cx);
+    }
+    if let Some(event) = cx.login_reply() {
+        for c in controllers.iter_mut() {
+            c.listen(cx, event);
+        }
+        events.push(event);
+    }
+    for c in controllers.iter_mut() {
+        c.notified(cx);
+    }
+    events
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -554,58 +746,55 @@ impl EntitlementJob {
 
     pub fn update(&mut self, cx: &mut Ctx<'_>, events: &[Event]) -> (Option<u32>, Asks) {
         let mut asks = Asks::default();
-        loop {
-            match self.phase {
-                EPhase::Start if cx.hub.manager.state() < super::CONNECTED => {
-                    let (job, cursor, start) = start_connect(cx.hub);
-                    asks.connect = start != Start::Wait;
-                    self.phase = EPhase::Connecting(job, cursor);
-                    return (None, asks);
+        match self.phase {
+            EPhase::Start if cx.hub.manager.state() < super::CONNECTED => {
+                let (job, cursor, start) = start_connect(cx.hub);
+                asks.connect = start != Start::Wait;
+                self.phase = EPhase::Connecting(job, cursor);
+            }
+            EPhase::Start => self.phase = EPhase::Login,
+            EPhase::Connecting(mut job, mut cursor) => {
+                for t in cx.hub.notifies(&mut cursor) {
+                    job.notify(t);
                 }
-                EPhase::Start => self.phase = EPhase::Login,
-                EPhase::Connecting(mut job, mut cursor) => {
-                    for t in cx.hub.notifies(&mut cursor) {
-                        job.notify(t);
-                    }
-                    job.poll(cx.link);
-                    self.phase = match job.end() {
-                        None => EPhase::Connecting(job, cursor),
-                        Some(0) => EPhase::Login,
-                        Some(reason) => EPhase::Ended(reason),
-                    };
-                    if matches!(self.phase, EPhase::Connecting(..)) {
-                        return (None, asks);
-                    }
-                }
-                EPhase::Login => {
-                    self.cursor = cx.hub.register();
-                    cx.login();
-                    self.phase = EPhase::Waiting;
-                    return (None, asks);
-                }
-                EPhase::Waiting => {
-                    let result = self.notified(cx).or_else(|| {
-                        events.first().map(|e| match *e {
-                            Event::Refusal(value) => by_value(value),
-                            Event::AccountNotAnswered => 1,
-                        })
-                    });
-                    let result = result.or_else(|| {
-                        cx.login_answer();
-                        self.notified(cx)
-                    });
-                    match result {
-                        Some(result) => self.phase = EPhase::Ended(result),
-                        None => return (None, asks),
-                    }
-                }
-                EPhase::Ended(result) => {
-                    if result != 0 {
-                        cx.logout();
-                    }
-                    return (Some(result), asks);
+                self.phase = match job.end() {
+                    None => EPhase::Connecting(job, cursor),
+                    Some(0) => EPhase::Login,
+                    Some(reason) => EPhase::Ended(reason),
+                };
+            }
+            EPhase::Login => {
+                self.cursor = cx.hub.register();
+                cx.login();
+                self.phase = EPhase::Waiting;
+            }
+            EPhase::Waiting => {
+                let result = self.notified(cx).or_else(|| {
+                    events.first().map(|e| match *e {
+                        Event::Refusal(value) => by_value(value),
+                        Event::AccountNotAnswered => 1,
+                    })
+                });
+                if let Some(result) = result {
+                    self.phase = EPhase::Ended(result);
+                    return (Some(Self::state_4(cx, result)), asks);
                 }
             }
+            EPhase::Ended(result) => return (Some(Self::state_4(cx, result)), asks),
+        }
+        (None, asks)
+    }
+
+    fn state_4(cx: &mut Ctx<'_>, result: u32) -> u32 {
+        if result != 0 {
+            cx.logout();
+        }
+        result
+    }
+
+    pub fn answer(&mut self, link: Link) {
+        if let EPhase::Connecting(job, _) = &mut self.phase {
+            job.poll(link);
         }
     }
 }

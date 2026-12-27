@@ -196,6 +196,8 @@ fn the_live_event_records_on_the_cleanup() {
         q.add(bracket_record(&mut loc, event, 1), &none);
     }
     let mut flags = BTreeSet::new();
+    let career = ssx_assets::career::CareerDb::default();
+    let (quick, geocache) = (std::collections::BTreeMap::new(), crate::game::geocache::GeoCache::new(0));
     let mut gate = super::super::Gate {
         ground_done: true,
         pass: false,
@@ -203,6 +205,7 @@ fn the_live_event_records_on_the_cleanup() {
         front_end: true,
         named_flags: &mut flags,
         events: (&cache, 975),
+        geotags: super::super::Geotags { career: &career, quick: &quick, geocache: &geocache },
     };
     let verdicts: Vec<_> = q.queued().iter().map(|r| super::super::execute::passes(r, &mut gate)).collect();
     assert_eq!(

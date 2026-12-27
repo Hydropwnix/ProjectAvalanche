@@ -184,7 +184,7 @@ fn update(fe: &mut FrontEnd, values: &mut UiValues) {
     let mut nav = Vec::new();
     let mut ridernet = crate::game::ridernet::NoRiderNet::default();
     let mut live = crate::game::liveevents::LiveEvents::default();
-    crate::game::signin::glue::game_frame(&mut live, Some(&mut *fe), &mut ridernet, values, &mut loc, 1.0 / 30.0);
+    crate::game::signin::glue::test_frame(&mut live, fe, &mut ridernet, values, &mut loc, 1.0 / 30.0);
     let mut cache = EventCache::default();
     let mut env = FeEnv {
         values,
@@ -305,8 +305,7 @@ fn a_rebuild_after_a_live_event_s_drop_arrives_gives_it_a_node_and_the_names() {
     fe.career.runtime_events.push(g);
     assert!(!nodes(&fe).drops.contains_key(&0x52), "no node before the rebuild");
     let cache = cache_on(0x52);
-    let message = crate::game::liveevents::Message::DataChanged;
-    assert!(super::live_message(&mut fe, &cache, &message));
+    assert_eq!(controller_rebuild(&mut fe, &cache), Some(0));
     let map = nodes(&fe);
     assert_eq!(map.drops.get(&0x52).map(|d| (d.peak, d.drop_type, d.custom_status)), Some((PEAK, 3, 2)));
     assert_eq!((map.ranges[&RANGE].icon.as_str(), map.peaks[&PEAK].icon.as_str()), ("icon.png", "icon.png"));
@@ -315,4 +314,146 @@ fn a_rebuild_after_a_live_event_s_drop_arrives_gives_it_a_node_and_the_names() {
     scene.set_widescreen(false);
     assert_eq!(scene.nodes.peaks[&PEAK].icon, "icon.png");
     assert!(scene.nodes.drops.contains_key(&0x52));
+}
+
+#[test]
+fn the_tick_s_data_changed_rebuilds_inside_its_post() {
+    use crate::game::liveevents::cache::Entry;
+    use crate::game::signin::glue::{FrameHost, FrameParts, game_frame};
+    struct Watch<'a> {
+        parts: FrameParts<'a>,
+        seen: Option<(bool, DropState)>,
+    }
+    impl FrameHost for Watch<'_> {
+        fn parts(&mut self) -> Option<FrameParts<'_>> {
+            let p = &mut self.parts;
+            Some(FrameParts {
+                live: &mut *p.live,
+                fe: &mut *p.fe,
+                ridernet: &mut *p.ridernet,
+                values: &mut *p.values,
+                loc: &mut *p.loc,
+            })
+        }
+        fn posts(&mut self) {
+            let fe = &*self.parts.fe;
+            self.seen = Some((fe.drop_db.record(GENERATED).is_some(), fe.profile.drop_state(FLAGGED)));
+        }
+    }
+    let mut fe = flagged_front_end();
+    fe.scene_made = true;
+    let mut live = crate::game::liveevents::LiveEvents::default();
+    live.cache.entries.push(Entry::new(ssx_ridernet_proto::liveevents::EventId::new(31).expect("an id")));
+    let (mut values, mut loc) = (UiValues::new(), Localization::empty(Language::English));
+    let mut ridernet = crate::game::ridernet::NoRiderNet::default();
+    let mut w = Watch {
+        parts: FrameParts { live: &mut live, fe: &mut fe, ridernet: &mut ridernet, values: &mut values, loc: &mut loc },
+        seen: None,
+    };
+    game_frame(&mut w, 1.0 / 30.0);
+    assert_eq!(w.seen, Some((true, DropState::Unlocked)), "the record and the unlock before the posts");
+    let rebuilt =
+        |l: &&String| l.ends_with("] 0x7DEE556B → 0x824F16F8: the drop database rebuilt (0x824A0C98), 0x82578260");
+    assert_eq!(fe.log.iter().filter(rebuilt).count(), 1, "{:#?}", fe.log);
+    assert!(fe.log.iter().any(|l| l.ends_with("] live events: DataChanged")));
+    assert!(live.cache.entries.is_empty());
+    let mut ridernet = crate::game::ridernet::NoRiderNet::default();
+    let mut w = Watch {
+        parts: FrameParts { live: &mut live, fe: &mut fe, ridernet: &mut ridernet, values: &mut values, loc: &mut loc },
+        seen: None,
+    };
+    game_frame(&mut w, 1.0 / 30.0);
+    assert_eq!(fe.log.iter().filter(rebuilt).count(), 1);
+}
+
+#[test]
+fn a_create_s_answer_reaches_the_rebuild_in_its_frame() {
+    use crate::game::liveevents::create::Definition;
+    use crate::game::liveevents::drops::STATUS_CUSTOM;
+    use crate::game::liveevents::{LiveEvents, Message, front};
+    use crate::game::ridernet::{Link, RiderNet, Session, SignInFailure};
+    use ssx_ridernet_proto::DropKey;
+    use ssx_ridernet_proto::liveevents::{
+        CreateEvent, CreateEventResponse, EventData, EventId, EventSettings, Network, ScoreId, SortOrder, WinCondition,
+    };
+    use ssx_ridernet_proto::testkit::Scripted;
+    use ssx_ridernet_proto::util::OWN_RUNNING;
+    struct Net(Scripted);
+    impl RiderNet for Net {
+        fn online(&mut self) -> &mut dyn ssx_ridernet_proto::Online {
+            &mut self.0
+        }
+        fn entered(&mut self) -> Session {
+            Session::NotSignedIn
+        }
+        fn can_sign_in(&self) -> bool {
+            false
+        }
+        fn begin_sign_in(&mut self) -> Result<(), SignInFailure> {
+            Ok(())
+        }
+        fn poll_sign_in(&mut self) -> Option<Result<Session, SignInFailure>> {
+            None
+        }
+        fn cancel_sign_in(&mut self) {}
+        fn link(&self) -> Link {
+            Link::SignedOut
+        }
+        fn connect(&mut self) {}
+        fn frame(&mut self) {}
+    }
+    const TRACK: u32 = 0x53;
+    let mut c = career(&[(UNFLAGGED, PEAK, DropType::Campaign, 0)]);
+    let mut track = record(TRACK, 9, DropType::Custom, 2, STATUS_CUSTOM);
+    track.peak_ref = PEAK;
+    c.events.push(track);
+    let mut fe = FrontEnd::without_data(c);
+    fe.scene_made = true;
+    let id = EventId::new(42).expect("an id");
+    let event = EventData {
+        event: id,
+        name: String::new(),
+        settings: EventSettings::default(),
+        win: WinCondition { score: ScoreId::Views, sort: SortOrder::Descending },
+        track: DropKey(TRACK),
+        duration_ms: 3_600_000,
+        ride_cost: 0,
+        entry_fee: 0,
+        unk_matt: 0,
+        presentation: "p".into(),
+        max_gear_level: 0,
+        network: Network::Everyone,
+        pool: 0,
+        players: 1,
+        ends_at: u32::MAX,
+        countdown_speed: None,
+        h2h_members: None,
+    };
+    let mut online = Scripted::new();
+    online.answer::<CreateEvent>(&CreateEventResponse { event, joined: false }, 0).expect("scripted");
+    let mut rn = Net(online);
+    let (mut values, mut loc) = (UiValues::new(), Localization::empty(Language::English));
+    let mut live = LiveEvents::default();
+    let def = Definition {
+        entry_fee: 0,
+        duration_ms: 3_600_000,
+        track: DropKey(TRACK),
+        kind: 1,
+        max_gear_level: 0,
+        network: Network::Everyone,
+        hide_leaderboard: false,
+        show_leader_ghost: false,
+        winner_takes_all: false,
+        disallow_wingsuit: false,
+        disallow_rewind: false,
+    };
+    front::with_parts(&mut fe, &mut rn, &mut values, &mut loc, |p| live.create(p, &def, OWN_RUNNING));
+    assert_eq!(live.create_state, 1, "{:?}", live.notes);
+    let rebuilt = front::frame(&mut live, &mut fe, &mut rn, &mut values, &mut loc, 1.0 / 30.0);
+    assert!(live.messages.contains(&Message::CreateResult(0)), "{:?}", live.messages);
+    let generated = live.cache.get(id).map(|e| e.drop.key()).expect("the entry inserted");
+    assert!(generated != 0 && generated != TRACK, "the maker's drop: {generated:#x}");
+    assert!(live.messages.contains(&Message::DataChanged), "the answer's frame posts it: {:?}", live.messages);
+    assert_eq!(rebuilt, Some(0), "the globe entity's rebuild in the answer's frame");
+    assert!(fe.drop_db.record(generated).is_some(), "the created event's drop has its record");
 }

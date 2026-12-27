@@ -45,6 +45,10 @@ pub fn frame(
     g.delete_tombstones(p, |eid| EventId::new(eid).is_some_and(|e| events.get(e).is_some()));
     if let Some(records) = g.recount.take() {
         crate::game::fe::globe::recount_friends(fe, &records);
+        let set = fe.notifications.mark_placed();
+        if set > 0 {
+            fe.note(format!("geocache: the friends' answer set {set} placed geotag notices' byte +0x348 (0x82451B50)"));
+        }
     }
     fe.load_latches.drop_asked = g.drop_asked();
     for (item, xp) in std::mem::take(&mut g.spent) {
