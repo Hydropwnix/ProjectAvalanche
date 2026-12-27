@@ -8982,6 +8982,7 @@ dependencies = [
  "serde_json",
  "ssx-assets",
  "ssx-audio",
+ "ssx-bevy-audio",
  "ssx-bevy-core",
  "ssx-bevy-render",
  "ssx-bevy-ui",
@@ -9006,6 +9007,25 @@ dependencies = [
  "wgpu-naga-bridge",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "ssx-bevy-audio"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "chrono",
+ "cpal",
+ "ssx-assets",
+ "ssx-audio",
+ "ssx-bevy-core",
+ "ssx-content",
+ "ssx-core",
+ "ssx-formats",
+ "ssx-physics",
+ "ssx-script",
+ "ssx-ui",
 ]
 
 [[package]]

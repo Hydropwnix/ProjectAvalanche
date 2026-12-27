@@ -7,7 +7,7 @@ use ssx_audio::musicbox::MusicBox;
 use ssx_ui::game::fe::music::LicensedSong;
 
 use super::FrontEndAudio;
-use crate::audio::music::back_log;
+use crate::back_log;
 use ssx_audio::AudioContent;
 
 pub struct FrontEndReload {

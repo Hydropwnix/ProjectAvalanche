@@ -10,6 +10,7 @@ members = [
     "crates/ssx-gfx",
     "crates/ssx-audio",
     "crates/ssx-bevy-core",
+    "crates/ssx-bevy-audio",
     "crates/ssx-bevy-render",
     "crates/ssx-bevy-ui",
     "crates/ssx-bevy-net",

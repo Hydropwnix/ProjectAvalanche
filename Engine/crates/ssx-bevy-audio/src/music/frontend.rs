@@ -15,7 +15,8 @@ use ssx_audio::sfx::settings::AudioSettings;
 use ssx_audio::sfx::speech::pause::SpeechPause;
 use ssx_audio::sfx::{MusicSource, OutputMix, SfxEngine};
 
-use super::{Back, GameAudio, back_log, discard, output};
+use super::{Back, GameAudio, discard, output};
+use crate::back_log;
 use ssx_audio::AudioContent;
 
 mod reload;

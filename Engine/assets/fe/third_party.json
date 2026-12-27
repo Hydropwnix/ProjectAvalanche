@@ -5994,6 +5994,10 @@
    "reason": "a package of this workspace"
   },
   {
+   "package": "ssx-bevy-audio 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
    "package": "ssx-bevy-core 0.5.0-dev",
    "reason": "a package of this workspace"
   },

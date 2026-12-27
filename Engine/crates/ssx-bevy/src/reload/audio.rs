@@ -9,11 +9,11 @@ use ssx_audio::content::audio::SoundDecision;
 use ssx_content::Kind;
 
 use super::{ContentReload, ReloadState};
-use crate::audio::music::back_log;
 use crate::audio::music::frontend::{FrontEndAudio, FrontEndReload};
 use crate::audio::music::{GameAudio, Music, MusicReload};
 use crate::audio::sfx_input::SpeechLanguage;
 use ssx_audio::AudioContent;
+use ssx_bevy_audio::back_log;
 
 pub(super) struct AudioLoaded {
     level: Arc<SoundDecision>,

@@ -812,6 +812,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     crate::audio::music::register(&mut app);
     crate::audio::sfx::register(&mut app);
     fe_audio::register(&mut app);
+    crate::audio_bridge::register(&mut app);
     game_level::register(&mut app);
     let test_run = a.benchmark.is_some()
         || !a.script.is_empty()

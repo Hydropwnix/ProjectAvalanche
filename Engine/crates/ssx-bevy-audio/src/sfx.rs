@@ -8,13 +8,14 @@ use ssx_audio::sfx::{RiderAudioInfo, SfxEngine, TrackAudioInfo, rider_audio_info
 use ssx_audio::sfx_avalanche::AvalancheSounds;
 use ssx_audio::sfx_game::{EnvironmentSounds, RiderSounds};
 
-use crate::audio::music::{GameAudio, discard, output};
-use crate::audio::sfx_input::{
+use crate::music::{GameAudio, discard, output};
+use crate::sfx_input::{
     FrameEvents, InputTrack, RiderPose, SpeechDrop, SpeechIn, SpeechInputs, SpeechLanguage, SpeechTrack, drive_speech,
     drop_audio_helicopter, ended_by_death, reverb_zones, ride_audio, rider_emitters, speech_enabled, speech_pilot,
 };
-use crate::ride::Ride;
 use ssx_audio::AudioContent;
+
+use super::{RideAudioView, SfxDrive, SfxUi};
 
 #[derive(Resource)]
 pub struct Sfx {
@@ -25,7 +26,7 @@ pub struct Sfx {
     tag_log: bool,
     pending: Option<FirstLoads>,
     speech_time: f32,
-    intro: Option<crate::audio::sfx_input::IntroAudio>,
+    intro: Option<crate::sfx_input::IntroAudio>,
     big_root: std::path::PathBuf,
     geotags_seen: usize,
     event_key: Option<u32>,
@@ -54,19 +55,19 @@ struct RideSide {
     verbose: bool,
     speech_log: bool,
     profile_t: f32,
-    foot: crate::audio::foot_sounds::FootSounds,
+    foot: crate::foot_sounds::FootSounds,
 }
 
 struct AudioFrame {
     r: ssx_audio::sfx_game::RideAudio,
     paused: bool,
     events: Vec<String>,
-    foot: Option<crate::audio::foot_sounds::FootFrame>,
+    foot: Option<crate::foot_sounds::FootFrame>,
     geotags: usize,
     race_start: bool,
     speech: SpeechIn,
     nis_message: Option<u8>,
-    generic: crate::audio::sfx_input::GenericSfx,
+    generic: crate::sfx_input::GenericSfx,
     heli: Option<ssx_audio::sfx::heli::HeliTransform>,
     camera: Option<([f32; 3], [f32; 3])>,
     rider_position: [f32; 3],
@@ -140,7 +141,7 @@ impl RideSide {
             }
         }
         if f.geotags > 0 {
-            let (crc, name) = crate::audio::sfx_input::GEOTAG_COLLECTED;
+            let (crc, name) = crate::sfx_input::GEOTAG_COLLECTED;
             match engine.aems.resolve(crc, name) {
                 Some(key) => {
                     for _ in 0..f.geotags {
@@ -236,12 +237,12 @@ impl RideSide {
 
 #[derive(Default)]
 struct Carried {
-    speech: Option<crate::audio::sfx_input::SpeechStep>,
+    speech: Option<crate::sfx_input::SpeechStep>,
     trick_update: Option<(i32, i32)>,
     rider_dead: bool,
     lands: Vec<ssx_audio::sfx_game::LandMsg>,
     geotags: usize,
-    intro: std::collections::VecDeque<crate::audio::sfx_input::IntroFrame>,
+    intro: std::collections::VecDeque<crate::sfx_input::IntroFrame>,
 }
 
 const INTRO_FRAMES_HELD: usize = 30;
@@ -253,10 +254,7 @@ const INTRO_FRAMES_HELD: usize = 30;
 // frames a new one joins the newest (its tags appended, a message only where it had none, the newest helicopter).
 // The console runs one audio frame per game frame (0x8236E098 → 0x83084DC0 → 0x83088418) after its simulation step,
 // so nothing waits there.
-fn hold_intro_frame(
-    q: &mut std::collections::VecDeque<crate::audio::sfx_input::IntroFrame>,
-    f: crate::audio::sfx_input::IntroFrame,
-) {
+fn hold_intro_frame(q: &mut std::collections::VecDeque<crate::sfx_input::IntroFrame>, f: crate::sfx_input::IntroFrame) {
     let full = q.len() >= INTRO_FRAMES_HELD;
     match q.back_mut() {
         Some(last) if full => {
@@ -302,35 +300,32 @@ pub fn register(app: &mut App) {
     if app.world().contains_resource::<SfxRegistered>() {
         return;
     }
-    let sfx = resource_exists::<Sfx>;
     app.insert_resource(SfxRegistered)
         .init_resource::<SpeechRng>()
         .init_resource::<SpeechRace>()
         .init_resource::<SpeechGameVars>()
-        .init_resource::<StepMessages>()
-        .add_systems(FixedUpdate, gather_step_messages.after(crate::ride::RideStepSet).run_if(sfx))
-        .add_systems(Update, (gather_step_messages.after(crate::ride::RideStepSet), drive_sfx).chain().run_if(sfx));
+        .init_resource::<StepMessages>();
 }
 
 #[derive(Resource)]
 struct SfxRegistered;
 
 #[derive(Resource, Default)]
-struct StepMessages {
+pub struct StepMessages {
     through: u64,
     steps: u32,
-    speech: Option<crate::audio::sfx_input::SpeechStep>,
+    speech: Option<crate::sfx_input::SpeechStep>,
     rider_dead: bool,
     trick_update: Option<(i32, i32)>,
     lands: Vec<ssx_audio::sfx_game::LandMsg>,
-    boarders: crate::audio::sfx_input::BoarderTrack,
+    boarders: crate::sfx_input::BoarderTrack,
 }
 
 impl StepMessages {
     fn add(
         &mut self,
         steps: u64,
-        step: impl FnOnce(&mut crate::audio::sfx_input::BoarderTrack) -> Option<crate::audio::sfx_input::SpeechStep>,
+        step: impl FnOnce(&mut crate::sfx_input::BoarderTrack) -> Option<crate::sfx_input::SpeechStep>,
         trick_update: Option<(i32, i32)>,
         land: Option<ssx_audio::sfx_game::LandMsg>,
     ) {
@@ -345,27 +340,24 @@ impl StepMessages {
         self.lands.extend(land);
         let Some(step) = step(&mut self.boarders) else { return };
         self.rider_dead |= step.rider_dead.is_some();
-        self.speech = crate::audio::sfx_input::SpeechStep::merge(self.speech, Some(step));
+        self.speech = crate::sfx_input::SpeechStep::merge(self.speech, Some(step));
         self.trick_update = trick_update.or(self.trick_update);
+    }
+
+    pub fn gather(&mut self, ride: &RideAudioView, sfx: &Sfx) {
+        let step = |boarders: &mut crate::sfx_input::BoarderTrack| {
+            let (s, session, world) = (ride.state, ride.session, ride.world);
+            let (objects, impact) = (&sfx.objects, sfx.collision_impact);
+            ride.last_exec.map(|e| crate::sfx_input::SpeechStep::new(e, s, session, world, objects, impact, boarders))
+        };
+        let trick_update = ride.state.score.trick_update.map(|r| (r.kind as i32, r.interaction));
+        let land = ride.last_exec.and_then(|e| e.rider_land).map(|v| crate::sfx_input::land_message(ride.state, v));
+        self.add(ride.steps, step, trick_update, land);
     }
 
     fn take(&mut self) -> Self {
         std::mem::replace(self, Self { through: self.through, boarders: self.boarders, ..Self::default() })
     }
-}
-
-fn gather_step_messages(ride: Option<Res<Ride>>, sfx: Res<Sfx>, mut messages: ResMut<StepMessages>) {
-    let Some(ride) = ride else { return };
-    let step = |boarders: &mut crate::audio::sfx_input::BoarderTrack| {
-        let (s, session, world) = (&ride.state, &ride.session, ride.world());
-        let (objects, impact) = (&sfx.objects, sfx.collision_impact);
-        ride.last_exec
-            .as_ref()
-            .map(|e| crate::audio::sfx_input::SpeechStep::new(e, s, session, world, objects, impact, boarders))
-    };
-    let trick_update = ride.state.score.trick_update.map(|r| (r.kind as i32, r.interaction));
-    let land = ride.last_exec.and_then(|e| e.rider_land).map(|v| crate::audio::sfx_input::land_message(&ride.state, v));
-    messages.add(ride.steps, step, trick_update, land);
 }
 
 #[derive(Resource)]
@@ -375,7 +367,7 @@ struct SpeechRng(SpeechRandom);
 struct SpeechRace(ssx_audio::sfx::speech::game::GameInfoRace);
 
 #[derive(Resource, Default)]
-struct SpeechGameVars {
+pub struct SpeechGameVars {
     writer: ssx_audio::sfx::speech::game_vars::GameVars,
     lighting: ssx_audio::sfx::speech::game_vars::LightingAudio,
 }
@@ -394,6 +386,12 @@ pub fn load_level(
     screenshot: bool,
 ) -> Option<SfxLevel> {
     load_level_event(big_root, track, character, SfxLaunch::default(), lang, screenshot)
+}
+
+impl SfxLevel {
+    pub fn ride_inputs(&self, ride: &RideAudioView) -> RideInputs {
+        RideInputs::of(ride, self.event_key)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -525,7 +523,7 @@ fn speech_pending(world: &mut World, l: &SfxLevel, deadly_descent: bool) -> Spee
 pub fn start_first_loads(
     world: &mut World,
     level: Option<&mut SfxLevel>,
-    ride: Option<&Ride>,
+    ride: Option<&RideAudioView>,
     remix_event_type: Option<i32>,
     drop: Option<u32>,
 ) {
@@ -534,12 +532,12 @@ pub fn start_first_loads(
     l.first = Some(FirstLoads::start(pending, RideInputs::of(ride, l.event_key), drop));
 }
 
-pub fn start_level(world: &mut World, level: Option<SfxLevel>) {
+pub fn start_level(world: &mut World, level: Option<SfxLevel>, ride: Option<RideInputs>) {
     let Some(mut l) = level else { return };
-    if let Some(s) = world.get_resource::<crate::audio::music::frontend::AudioSettingsRes>() {
+    if let Some(s) = world.get_resource::<crate::music::frontend::AudioSettingsRes>() {
         l.engine.apply_settings(&s.0);
     }
-    let deadly_descent = world.get_resource::<crate::audio::music::RemixEventType>().is_some_and(|r| r.0 == 3);
+    let deadly_descent = world.get_resource::<crate::music::RemixEventType>().is_some_and(|r| r.0 == 3);
     let first = match l.first.take() {
         Some(first) => Ok(first),
         None => Err(speech_pending(world, &l, deadly_descent)),
@@ -558,9 +556,9 @@ pub fn start_level(world: &mut World, level: Option<SfxLevel>) {
     let pending = Some(match first {
         Ok(first) => first,
         Err(pending) => {
-            let drop = world.get_resource::<crate::audio::music::AudioDrop>().and_then(|d| d.0);
-            match world.get_resource::<Ride>() {
-                Some(ride) => FirstLoads::start(pending, RideInputs::of(ride, l.event_key), drop),
+            let drop = world.get_resource::<crate::music::AudioDrop>().and_then(|d| d.0);
+            match ride {
+                Some(ride) => FirstLoads::start(pending, ride, drop),
                 None => FirstLoads::Waiting(Box::new(pending)),
             }
         }
@@ -594,7 +592,7 @@ impl Sfx {
 }
 
 pub fn end_level(world: &mut World) {
-    if !world.contains_resource::<crate::audio::music::frontend::FrontEndAudio>()
+    if !world.contains_resource::<crate::music::frontend::FrontEndAudio>()
         && let Some(g) = world.get_resource::<GameAudio>()
     {
         g.post(|m, _| discard(m.sfx.take()));
@@ -606,7 +604,7 @@ pub fn insert(app: &mut App, big_root: Option<&Path>, track: &str, character: &s
     let lang = app.world().get_resource::<SpeechLanguage>().copied().unwrap_or_else(|| SpeechLanguage::of(None));
     let Some(level) = load_level(big_root, track, character, lang, screenshot) else { return };
     register(app);
-    start_level(app.world_mut(), Some(level));
+    start_level(app.world_mut(), Some(level), None);
 }
 
 pub mod stats {
@@ -631,9 +629,6 @@ pub mod stats {
 
 const FRAME_DT: f32 = 1.0 / 30.0;
 
-#[derive(Default)]
-struct Accum(f32);
-
 struct DriveTimer {
     start: std::time::Instant,
 }
@@ -648,22 +643,22 @@ impl Drop for DriveTimer {
 // so its sounds take the asset viewer's choice among its world's events — on a layout its drop's `race` event by
 // default (the helicopter bank, the intro scripts, `UI_DropWarning`, the tutorial flag), on a new track none; the
 // drawn helicopter of a layout is its base `ui_drop`'s (`ssx_physics::map::MapHeli`). The console has no maps.
-fn ride_event(ride: &Ride, launched: Option<u32>) -> Option<ssx_physics::event::EventDef> {
-    ssx_physics::event::level_event(&ride.world().events, launched, crate::ride::viewer_event_choice).cloned()
+fn ride_event(ride: &RideAudioView, launched: Option<u32>) -> Option<ssx_physics::event::EventDef> {
+    ssx_physics::event::level_event(&ride.world.events, launched, ssx_bevy_core::viewer_event_choice).cloned()
 }
 
-struct RideInputs {
+pub struct RideInputs {
     event: Option<ssx_physics::event::EventDef>,
     kind: ssx_audio::sfx::speech::game::EventKind,
     intro: Option<Arc<ssx_physics::nis::IntroAssets>>,
 }
 
 impl RideInputs {
-    fn of(ride: &Ride, launched: Option<u32>) -> Self {
+    fn of(ride: &RideAudioView, launched: Option<u32>) -> Self {
         Self {
             event: ride_event(ride, launched),
-            kind: crate::audio::sfx_input::speech_kind(&ride.session),
-            intro: ride.intro.clone(),
+            kind: crate::sfx_input::speech_kind(ride.session),
+            intro: ride.intro.cloned(),
         }
     }
 }
@@ -771,7 +766,7 @@ impl FirstFrameLoads {
 struct IntroLoad {
     drop_warning: i32,
     tutorial: bool,
-    intro: crate::audio::sfx_input::IntroAudio,
+    intro: crate::sfx_input::IntroAudio,
 }
 
 impl IntroLoad {
@@ -781,311 +776,293 @@ impl IntroLoad {
             def.and_then(|d| ssx_audio::sfx_avalanche::ui_drop_warning(big_root, d.key).ok()).unwrap_or(0);
         let tutorial = def.is_some_and(|d| ssx_audio::musicbox::TUTORIAL_DROPS.contains(&d.key));
         let scripts: &[String] = def.map_or(&[], |d| &d.scripts);
-        let intro =
-            crate::audio::sfx_input::IntroAudio::load(big_root, ride.intro.as_ref(), scripts).unwrap_or_else(|e| {
-                warn!("intro audio: {e:#}");
-                Default::default()
-            });
+        let intro = crate::sfx_input::IntroAudio::load(big_root, ride.intro.as_ref(), scripts).unwrap_or_else(|e| {
+            warn!("intro audio: {e:#}");
+            Default::default()
+        });
         Self { drop_warning, tutorial, intro }
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct SfxWorld<'w, 's> {
-    time: Res<'w, Time>,
-    ride: Option<Res<'w, Ride>>,
-    cameras: Query<'w, 's, &'static GlobalTransform, crate::model_view::GameCamera3d>,
-    drop: Option<Res<'w, crate::audio::music::AudioDrop>>,
-    camera_type: Option<Res<'w, crate::shell::game_level::CameraTypeLink>>,
-    ui: Option<Res<'w, crate::shell::game_mode::GameUiRes>>,
-    lighting: Option<Res<'w, crate::render::lighting::GameLighting>>,
-    game_vars: ResMut<'w, SpeechGameVars>,
-    particles: Option<ResMut<'w, crate::particles::ParticleWorld>>,
-}
-
 fn level_game_vars(
-    ride: &Ride,
-    ui: Option<&crate::shell::game_mode::GameUiRes>,
+    ride: &RideAudioView,
+    ui: SfxUi,
     lighting: Option<u32>,
     sim_dt: f32,
     vars: &mut SpeechGameVars,
-) -> crate::audio::sfx_input::LevelGameVars {
+) -> crate::sfx_input::LevelGameVars {
     let mut pairs = Vec::new();
     let writer = &mut vars.writer;
     if !ride.hold || ride.paused {
         let f = ssx_audio::sfx::speech::game_vars::GameVarsIn {
-            game_mode: ui.and_then(|u| u.fe.as_ref()).map(|fe| fe.game_mode as i32),
-            player: Some(crate::audio::sfx_input::player_game_vars(&ride.state, sim_dt, ride.paused)),
-            survival_score: ui.map_or(0, |u| u.values.int(0x6C)),
+            game_mode: ui.game_mode,
+            player: Some(crate::sfx_input::player_game_vars(ride.state, sim_dt, ride.paused)),
+            survival_score: ui.survival_score,
         };
         writer.frame(&f, &mut pairs);
         if let Some(condition) = lighting {
             writer.lighting(condition, &vars.lighting, &mut pairs);
         }
     }
-    crate::audio::sfx_input::LevelGameVars { pairs, game_mode: writer.game_mode_var(), sky: writer.sky_vars() }
+    crate::sfx_input::LevelGameVars { pairs, game_mode: writer.game_mode_var(), sky: writer.sky_vars() }
 }
 
-fn drive_sfx(
-    world: SfxWorld,
-    mut sfx: ResMut<Sfx>,
-    mut steps: ResMut<StepMessages>,
-    game: Res<GameAudio>,
-    mut acc: Local<Accum>,
-) {
-    let SfxWorld { time, ride, cameras, drop, camera_type, ui, lighting, mut game_vars, mut particles } = world;
-    let Some(ride) = ride else { return };
-    let reverse_camera = match camera_type.and_then(|l| l.current) {
-        Some(t) => t == crate::camera::chase::CAMERA_TYPE_REVERSE,
-        None => ride.world().survival.avalanche.reverse_cam,
-    };
-    let _timer = DriveTimer { start: std::time::Instant::now() };
-    let launched = sfx.event_key;
-    let (mut loads, first_intro) = match sfx.pending.take() {
-        Some(FirstLoads::Waiting(p)) => {
-            let inputs = RideInputs::of(&ride, launched);
-            let big_root = p.big_root.clone();
-            let loads = FirstFrameLoads::load(*p, &inputs, drop.as_ref().and_then(|d| d.0));
-            (Some(loads), Some(IntroLoad::load(&big_root, &inputs)))
-        }
-        Some(FirstLoads::Loading(thread)) => match thread.join() {
-            Ok((loads, intro)) => (Some(loads), Some(intro)),
-            Err(_) => {
-                error!(
-                    "sfx: the first ride frame's loads failed (their thread panicked): no helicopter bank or speech"
-                );
-                (None, None)
+impl Sfx {
+    #[allow(clippy::too_many_arguments)]
+    pub fn drive(
+        &mut self,
+        ride: &RideAudioView,
+        input: SfxDrive,
+        steps: &mut StepMessages,
+        game_vars: &mut SpeechGameVars,
+        game: &GameAudio,
+        acc: &mut f32,
+    ) {
+        let SfxDrive { dt, camera, reverse_camera, drop, ui, lighting, weather } = input;
+        let _timer = DriveTimer { start: std::time::Instant::now() };
+        let launched = self.event_key;
+        let (mut loads, first_intro) = match self.pending.take() {
+            Some(FirstLoads::Waiting(p)) => {
+                let inputs = RideInputs::of(ride, launched);
+                let big_root = p.big_root.clone();
+                let loads = FirstFrameLoads::load(*p, &inputs, drop);
+                (Some(loads), Some(IntroLoad::load(&big_root, &inputs)))
             }
-        },
-        None => (None, None),
-    };
-    if let Some(records) = loads.as_mut().and_then(|l| l.lighting.take()) {
-        game_vars.lighting = records;
-    }
-    let generic = loads.as_mut().and_then(|l| l.generic.take()).map(|g| match g {
-        Ok(placements) => {
-            let g = ssx_audio::sfx_game::generic_object::GenericObjects::new(&placements, &sfx.objects);
-            info!("sfx: {} generic audio component(s), {} active", placements.len(), g.active());
-            g
-        }
-        Err(e) => {
-            warn!("sfx: no generic audio components ({e:#})");
-            Default::default()
-        }
-    });
-    let respawn = ride.steps < sfx.last_steps;
-    let intro_load = first_intro
-        .or_else(|| {
-            (sfx.intro.is_none() || respawn).then(|| IntroLoad::load(&sfx.big_root, &RideInputs::of(&ride, launched)))
-        })
-        .map(|i| {
-            sfx.intro = Some(i.intro);
-            (i.drop_warning, i.tutorial)
-        });
-    let fresh = ride.steps != sfx.last_steps;
-    let fresh_intro = if fresh { sfx.intro.as_mut().map(|i| i.frame(&ride.state, ride.heli.as_ref())) } else { None };
-    acc.0 += time.delta_secs();
-    let sfx = &mut *sfx;
-    if respawn {
-        sfx.track = InputTrack::default();
-        sfx.held = None;
-    }
-    let gathered = steps.take();
-    if gathered.speech.is_some_and(|s| s.race_start) {
-        info!(
-            "sfx: the race start (ride step {}, {} step(s) since the last audio frame): the remix and Tricky posts on",
-            gathered.through, gathered.steps
-        );
-    }
-    let mut rider_dead = gathered.rider_dead;
-    let mut speech_events = gathered.speech;
-    sfx.last_steps = ride.steps;
-    if respawn {
-        sfx.carried = Carried::default();
-        sfx.tags_through = 0;
-    }
-    let carried = std::mem::take(&mut sfx.carried);
-    let mut intro_frames = carried.intro;
-    if let Some(f) = fresh_intro {
-        hold_intro_frame(&mut intro_frames, f);
-    }
-    rider_dead |= carried.rider_dead;
-    speech_events = crate::audio::sfx_input::SpeechStep::merge(carried.speech, speech_events);
-    let mut trick_update = gathered.trick_update.or(carried.trick_update);
-    let mut lands = carried.lands;
-    lands.extend(gathered.lands);
-    let mut geotag_pickups =
-        crate::audio::sfx_input::geotag_pickups(&ride.session, &mut sfx.geotags_seen) + carried.geotags;
-    let kind = crate::audio::sfx_input::event_kind(&ride.session);
-    let paused = ride.hold;
-    if !paused && sfx.paused_frames > 0 {
-        info!(
-            "sfx: the pause ended after {} audio frames: the boarder component's messages held, the audio frame (speech \
-             clock {:.3} s) ran on",
-            std::mem::take(&mut sfx.paused_frames),
-            sfx.speech_time
-        );
-    }
-    let camera = cameras.iter().next().map(|t| (t.translation().to_array(), (*t.forward()).to_array()));
-    let weather = particles.as_mut().and_then(|p| p.weather()).map(|w| ssx_audio::sfx::speech::game::WeatherMsg {
-        wind_speed: w.wind_speed(),
-        precipitation: w.precipitation(),
-    });
-    let mut frames = Vec::new();
-    while acc.0 >= FRAME_DT {
-        acc.0 -= FRAME_DT;
-        let ev = FrameEvents {
-            rider_dead,
-            ended_by_death: ended_by_death(&ride.session),
-            reverb_zones: reverb_zones(&ride.session, ride.world()),
-            advise_zones: crate::audio::sfx_input::advise_zones(&ride.session, ride.world()),
-            sim_dt: ride.last_exec.map_or(ssx_physics::DT_TICKS, |e| e.dt) / ssx_physics::TICKS_PER_SECOND,
-            ground_material: crate::audio::sfx_input::ground_material(&ride.state, ride.world(), &sfx.objects),
-            lands: if paused { Vec::new() } else { std::mem::take(&mut lands) },
-        };
-        rider_dead = false;
-        let condition = lighting.as_ref().map(|l| l.service.condition);
-        let frame_vars = level_game_vars(&ride, ui.as_deref(), condition, ev.sim_dt, &mut game_vars);
-        let nis = if paused { Default::default() } else { intro_frames.pop_front().unwrap_or_default() };
-        let (r, events) = match sfx.held.clone().filter(|_| paused) {
-            Some(mut r) => {
-                r.paused = true;
-                sfx.paused_frames += 1;
-                (r, Vec::new())
-            }
-            None => {
-                let mut r = ride_audio(&ride.state, ride.last_exec.as_ref().map(|e| &e.rewind), ev, &mut sfx.track);
-                r.trick_update = trick_update.take();
-                let (state, inside) = sfx.intro.as_ref().map_or((0, false), |i| i.reported());
-                let audio_type = sfx.intro.as_ref().map_or(0, |i| i.audio_type);
-                (r.nis, r.inside_heli, r.nis_audio_type, r.kind) = (state, inside, audio_type, kind);
-                r.eog = crate::audio::sfx_input::end_of_game(&ride.session);
-                (r.time_dilating, r.time_dilation_state_one, r.time_dilation) = ride.session.executed_time_dilation();
-                let mut events = Vec::new();
-                for tag in ride.audio_tags_after(sfx.tags_through) {
-                    if sfx.tag_log {
-                        info!("anim tag {} (system {}, event {})", tag.name, tag.system, tag.event);
-                    }
-                    events.push(tag.name.clone());
+            Some(FirstLoads::Loading(thread)) => match thread.join() {
+                Ok((loads, intro)) => (Some(loads), Some(intro)),
+                Err(_) => {
+                    error!(
+                        "sfx: the first ride frame's loads failed (their thread panicked): no helicopter bank or speech"
+                    );
+                    (None, None)
                 }
-                sfx.tags_through = ride.steps;
-                if sfx.tag_log {
-                    for tag in &nis.tags {
-                        info!("nis tag {tag} (the rider's AudioEventTag of the playing NIS scene)");
-                    }
-                }
-                events.extend(nis.tags.iter().cloned());
-                sfx.held = Some(r.clone());
-                (r, events)
-            }
+            },
+            None => (None, None),
         };
-        sfx.speech_time += FRAME_DT;
-        let step = speech_events.take().unwrap_or_default();
-        let speech = SpeechIn::read(SpeechInputs {
-            s: &ride.state,
-            world: ride.world(),
-            session: &ride.session,
-            step: &step,
-            input: &sfx.track,
-            r: &r,
-            t: sfx.speech_time,
-            reverse_camera,
-            game_vars: &frame_vars,
-            weather,
-        });
-        let foot = ride.state.foot.as_deref().map(|ft| crate::audio::foot_sounds::FootFrame {
-            feet: ft.walk.or(ft.left).map_or(ride.state.traj, |w| w.feet).to_array(),
-            balls: ft.balls,
-            rewinding: ride.rewinding,
-        });
-        frames.push(AudioFrame {
-            r,
-            paused,
-            events,
-            foot,
-            geotags: std::mem::take(&mut geotag_pickups),
-            race_start: step.race_start,
-            speech,
-            nis_message: nis.nis_message,
-            generic: step.generic,
-            heli: sfx.intro.as_ref().and_then(|i| i.heli()),
-            camera,
-            rider_position: ride.state.traj_cached.to_array(),
-            rider_pose: RiderPose::of(&ride.state),
-            kind,
-            time: sfx.speech_time,
-            presentation: ride.session.presentation,
-        });
-    }
-    sfx.carried = Carried {
-        speech: speech_events,
-        trick_update,
-        rider_dead,
-        lands,
-        geotags: geotag_pickups,
-        intro: intro_frames,
-    };
-    if loads.is_none() && !respawn && intro_load.is_none() && frames.is_empty() {
-        return;
-    }
-    let (side, dt) = (sfx.side.clone(), time.delta_secs());
-    game.post(move |m, back| {
-        let start = std::time::Instant::now();
-        let Some(engine) = m.sfx.as_mut() else { return };
-        let Ok(mut side) = side.lock() else { return };
-        let mut log = Lines::new();
-        if let Some(l) = loads {
-            l.apply(engine, &mut log);
+        if let Some(records) = loads.as_mut().and_then(|l| l.lighting.take()) {
+            game_vars.lighting = records;
         }
-        if let Some(g) = generic {
-            side.generic = g;
-        }
+        let generic = loads.as_mut().and_then(|l| l.generic.take()).map(|g| match g {
+            Ok(placements) => {
+                let g = ssx_audio::sfx_game::generic_object::GenericObjects::new(&placements, &self.objects);
+                info!("sfx: {} generic audio component(s), {} active", placements.len(), g.active());
+                g
+            }
+            Err(e) => {
+                warn!("sfx: no generic audio components ({e:#})");
+                Default::default()
+            }
+        });
+        let respawn = ride.steps < self.last_steps;
+        let intro_load = first_intro
+            .or_else(|| {
+                (self.intro.is_none() || respawn)
+                    .then(|| IntroLoad::load(&self.big_root, &RideInputs::of(ride, launched)))
+            })
+            .map(|i| {
+                self.intro = Some(i.intro);
+                (i.drop_warning, i.tutorial)
+            });
+        let fresh = ride.steps != self.last_steps;
+        let fresh_intro = if fresh { self.intro.as_mut().map(|i| i.frame(ride.state, ride.heli)) } else { None };
+        *acc += dt;
         if respawn {
-            side.respawn(engine);
+            self.track = InputTrack::default();
+            self.held = None;
         }
-        if let Some((drop_warning, tutorial)) = intro_load {
-            side.avalanche.drop_warning = drop_warning;
-            engine.tutorial = tutorial;
+        let gathered = steps.take();
+        if gathered.speech.is_some_and(|s| s.race_start) {
+            info!(
+                "sfx: the race start (ride step {}, {} step(s) since the last audio frame): the remix and Tricky posts on",
+                gathered.through, gathered.steps
+            );
         }
-        let set_up = start.elapsed();
-        let mut parts = [0.0f32; 3];
-        let n = frames.len();
-        for f in frames {
-            side.frame(engine, f, &mut log, &mut parts);
+        let mut rider_dead = gathered.rider_dead;
+        let mut speech_events = gathered.speech;
+        self.last_steps = ride.steps;
+        if respawn {
+            self.carried = Carried::default();
+            self.tags_through = 0;
         }
-        let took = start.elapsed();
-        if engine.mixer.graph.profiling() && took.as_secs_f32() > 0.02 {
-            log.push((
-                false,
-                format!(
-                    "sfx slow command: set-up {:.1} ms, {n} frames {:.1} ms (controllers {:.1}, speech {:.1}, \
-                     helicopter and 3-D {:.1})",
-                    set_up.as_secs_f32() * 1e3,
-                    (took - set_up).as_secs_f32() * 1e3,
-                    parts[0] * 1e3,
-                    parts[1] * 1e3,
-                    parts[2] * 1e3
-                ),
-            ));
+        let carried = std::mem::take(&mut self.carried);
+        let mut intro_frames = carried.intro;
+        if let Some(f) = fresh_intro {
+            hold_intro_frame(&mut intro_frames, f);
         }
-        side.report(engine, dt, &mut log);
-        stats::command(start.elapsed().as_nanos() as u64);
-        back.reply(move |_| {
-            for (warning, line) in log {
-                if warning {
-                    warn!("{line}");
-                } else {
-                    info!("{line}");
+        rider_dead |= carried.rider_dead;
+        speech_events = crate::sfx_input::SpeechStep::merge(carried.speech, speech_events);
+        let mut trick_update = gathered.trick_update.or(carried.trick_update);
+        let mut lands = carried.lands;
+        lands.extend(gathered.lands);
+        let mut geotag_pickups =
+            crate::sfx_input::geotag_pickups(ride.session, &mut self.geotags_seen) + carried.geotags;
+        let kind = crate::sfx_input::event_kind(ride.session);
+        let paused = ride.hold;
+        if !paused && self.paused_frames > 0 {
+            info!(
+                "sfx: the pause ended after {} audio frames: the boarder component's messages held, the audio frame (speech \
+                 clock {:.3} s) ran on",
+                std::mem::take(&mut self.paused_frames),
+                self.speech_time
+            );
+        }
+        let mut frames = Vec::new();
+        while *acc >= FRAME_DT {
+            *acc -= FRAME_DT;
+            let ev = FrameEvents {
+                rider_dead,
+                ended_by_death: ended_by_death(ride.session),
+                reverb_zones: reverb_zones(ride.session, ride.world),
+                advise_zones: crate::sfx_input::advise_zones(ride.session, ride.world),
+                sim_dt: ride.last_exec.map_or(ssx_physics::DT_TICKS, |e| e.dt) / ssx_physics::TICKS_PER_SECOND,
+                ground_material: crate::sfx_input::ground_material(ride.state, ride.world, &self.objects),
+                lands: if paused { Vec::new() } else { std::mem::take(&mut lands) },
+            };
+            rider_dead = false;
+            let condition = lighting;
+            let frame_vars = level_game_vars(ride, ui, condition, ev.sim_dt, game_vars);
+            let nis = if paused { Default::default() } else { intro_frames.pop_front().unwrap_or_default() };
+            let (r, events) = match self.held.clone().filter(|_| paused) {
+                Some(mut r) => {
+                    r.paused = true;
+                    self.paused_frames += 1;
+                    (r, Vec::new())
                 }
+                None => {
+                    let mut r = ride_audio(ride.state, ride.last_exec.map(|e| &e.rewind), ev, &mut self.track);
+                    r.trick_update = trick_update.take();
+                    let (state, inside) = self.intro.as_ref().map_or((0, false), |i| i.reported());
+                    let audio_type = self.intro.as_ref().map_or(0, |i| i.audio_type);
+                    (r.nis, r.inside_heli, r.nis_audio_type, r.kind) = (state, inside, audio_type, kind);
+                    r.eog = crate::sfx_input::end_of_game(ride.session);
+                    (r.time_dilating, r.time_dilation_state_one, r.time_dilation) =
+                        ride.session.executed_time_dilation();
+                    let mut events = Vec::new();
+                    for (_, tag) in ride.tags.iter().filter(|(step, _)| *step > self.tags_through) {
+                        if self.tag_log {
+                            info!("anim tag {} (system {}, event {})", tag.name, tag.system, tag.event);
+                        }
+                        events.push(tag.name.clone());
+                    }
+                    self.tags_through = ride.steps;
+                    if self.tag_log {
+                        for tag in &nis.tags {
+                            info!("nis tag {tag} (the rider's AudioEventTag of the playing NIS scene)");
+                        }
+                    }
+                    events.extend(nis.tags.iter().cloned());
+                    self.held = Some(r.clone());
+                    (r, events)
+                }
+            };
+            self.speech_time += FRAME_DT;
+            let step = speech_events.take().unwrap_or_default();
+            let speech = SpeechIn::read(SpeechInputs {
+                s: ride.state,
+                world: ride.world,
+                session: ride.session,
+                step: &step,
+                input: &self.track,
+                r: &r,
+                t: self.speech_time,
+                reverse_camera,
+                game_vars: &frame_vars,
+                weather,
+            });
+            let foot = ride.state.foot.as_deref().map(|ft| crate::foot_sounds::FootFrame {
+                feet: ft.walk.or(ft.left).map_or(ride.state.traj, |w| w.feet).to_array(),
+                balls: ft.balls,
+                rewinding: ride.rewinding,
+            });
+            frames.push(AudioFrame {
+                r,
+                paused,
+                events,
+                foot,
+                geotags: std::mem::take(&mut geotag_pickups),
+                race_start: step.race_start,
+                speech,
+                nis_message: nis.nis_message,
+                generic: step.generic,
+                heli: self.intro.as_ref().and_then(|i| i.heli()),
+                camera,
+                rider_position: ride.state.traj_cached.to_array(),
+                rider_pose: RiderPose::of(ride.state),
+                kind,
+                time: self.speech_time,
+                presentation: ride.session.presentation,
+            });
+        }
+        self.carried = Carried {
+            speech: speech_events,
+            trick_update,
+            rider_dead,
+            lands,
+            geotags: geotag_pickups,
+            intro: intro_frames,
+        };
+        if loads.is_none() && !respawn && intro_load.is_none() && frames.is_empty() {
+            return;
+        }
+        let side = self.side.clone();
+        game.post(move |m, back| {
+            let start = std::time::Instant::now();
+            let Some(engine) = m.sfx.as_mut() else { return };
+            let Ok(mut side) = side.lock() else { return };
+            let mut log = Lines::new();
+            if let Some(l) = loads {
+                l.apply(engine, &mut log);
             }
+            if let Some(g) = generic {
+                side.generic = g;
+            }
+            if respawn {
+                side.respawn(engine);
+            }
+            if let Some((drop_warning, tutorial)) = intro_load {
+                side.avalanche.drop_warning = drop_warning;
+                engine.tutorial = tutorial;
+            }
+            let set_up = start.elapsed();
+            let mut parts = [0.0f32; 3];
+            let n = frames.len();
+            for f in frames {
+                side.frame(engine, f, &mut log, &mut parts);
+            }
+            let took = start.elapsed();
+            if engine.mixer.graph.profiling() && took.as_secs_f32() > 0.02 {
+                log.push((
+                    false,
+                    format!(
+                        "sfx slow command: set-up {:.1} ms, {n} frames {:.1} ms (controllers {:.1}, speech {:.1}, \
+                         helicopter and 3-D {:.1})",
+                        set_up.as_secs_f32() * 1e3,
+                        (took - set_up).as_secs_f32() * 1e3,
+                        parts[0] * 1e3,
+                        parts[1] * 1e3,
+                        parts[2] * 1e3
+                    ),
+                ));
+            }
+            side.report(engine, dt, &mut log);
+            stats::command(start.elapsed().as_nanos() as u64);
+            back.reply(move |_| {
+                for (warning, line) in log {
+                    if warning {
+                        warn!("{line}");
+                    } else {
+                        info!("{line}");
+                    }
+                }
+            });
         });
-    });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::StepMessages;
-    use crate::audio::sfx_input::SpeechStep;
+    use crate::sfx_input::SpeechStep;
 
     fn race_start() -> Option<SpeechStep> {
         Some(SpeechStep { race_start: true, ..Default::default() })

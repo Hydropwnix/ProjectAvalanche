@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod audio_bridge;
 pub mod avalanche;
 pub mod bridge;
 pub mod camera;

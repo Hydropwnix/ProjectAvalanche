@@ -61,8 +61,8 @@ fn stage_level(world: &mut World, mut loaded: Box<LoadedLevel>) {
     loaded.data.queue_textures(world);
     let drop_key = loaded.data.lighting.as_ref().map(|l| l.drop_key);
     let remix = crate::audio::music::MusicLevel::remix_event_type(loaded.music.as_ref(), world);
-    let ride = loaded.data.ride.as_ref().map(crate::ride::RideLoad::ride);
-    crate::audio::sfx::start_first_loads(world, loaded.sfx.as_mut(), ride, remix, drop_key);
+    let ride_view = loaded.data.ride.as_ref().map(|r| crate::audio_bridge::view_untagged(r.ride()));
+    crate::audio::sfx::start_first_loads(world, loaded.sfx.as_mut(), ride_view.as_ref(), remix, drop_key);
     preload_hud(world);
     world.insert_resource(StagedLevel(std::sync::Mutex::new(loaded)));
 }
@@ -104,6 +104,12 @@ fn spawn_level(world: &mut World, loaded: LoadedLevel) {
     for e in fe_cams {
         world.despawn(e);
     }
+    let ride_inputs = sfx.as_ref().and_then(|l| {
+        data.ride.as_ref().map(|load| {
+            let view = crate::audio_bridge::view_untagged(load.ride());
+            l.ride_inputs(&view)
+        })
+    });
     level::begin(world);
     if let Some(mut a) = world.get_resource_mut::<FrontEndAudio>() {
         a.unplug();
@@ -112,7 +118,7 @@ fn spawn_level(world: &mut World, loaded: LoadedLevel) {
         error!("shell: the level's data did not go in: {e:#}");
     }
     crate::audio::music::start_level(world, music, drop_key);
-    crate::audio::sfx::start_level(world, sfx);
+    crate::audio::sfx::start_level(world, sfx, ride_inputs);
     let goals = world.get_resource::<GameUiRes>().map(|ui| [0x87, 0x88, 0x92, 0x6E].map(|v| ui.values.int(v)));
     if let Some(goals) = goals {
         match world.get_resource::<FrontEndAudio>() {

@@ -14,7 +14,7 @@ use ssx_audio::sfx::{MusicSource, OutputMix};
 use ssx_audio::sfx_queue::{self, Receiver, Sender};
 use ssx_content::audio::opener::Marks;
 
-use crate::ride::Ride;
+use super::RideAudioView;
 use ssx_audio::AudioContent;
 
 pub mod device;
@@ -178,13 +178,13 @@ impl Back {
     }
 }
 
+#[macro_export]
 macro_rules! back_log {
     ($back:expr, $level:ident, $($arg:tt)*) => {{
         let line = format!($($arg)*);
         $back.reply(move |_| bevy::log::$level!("{line}"));
     }};
 }
-pub(crate) use back_log;
 
 #[derive(Resource)]
 struct AudioReplies(Mutex<Receiver<Reply>>);
@@ -294,7 +294,7 @@ pub fn register(app: &mut App) {
     if app.world().contains_resource::<MusicRegistered>() {
         return;
     }
-    app.insert_resource(MusicRegistered).add_systems(Update, drive_music.run_if(resource_exists::<Music>));
+    app.insert_resource(MusicRegistered);
 }
 
 #[derive(Resource)]
@@ -477,7 +477,7 @@ fn load(
     let def = ssx_physics::event::level_event(
         events.as_deref().unwrap_or_default(),
         event_key,
-        crate::ride::viewer_event_choice,
+        ssx_bevy_core::viewer_event_choice,
     )
     .cloned();
     let event = def.as_ref().map_or_else(|| "no event".to_string(), |d| d.name.clone());
@@ -584,93 +584,89 @@ impl Music {
     }
 }
 
-fn game_state(ride: Option<&Ride>) -> GameMusicState {
-    ride.map_or_else(GameMusicState::default, |r| {
-        crate::audio::sfx_input::music_state(&r.state, &r.session, r.rewind_backwards)
-    })
+fn game_state(ride: Option<&RideAudioView>) -> GameMusicState {
+    ride.map_or_else(GameMusicState::default, |r| crate::sfx_input::music_state(r.state, r.session, r.rewind_backwards))
 }
 
 const LOGIC_DT: f32 = 1.0 / 30.0;
 
-#[derive(Default)]
-struct Accum(f32);
-
-fn drive_music(
-    time: Res<Time>,
-    mut music: ResMut<Music>,
-    ride: Option<Res<Ride>>,
-    fe: Option<Res<frontend::FrontEndAudio>>,
-    mut acc: Local<Accum>,
-) {
-    let mut gs = game_state(ride.as_deref());
-    if let Some(fe) = fe {
-        let m = fe.state();
-        (gs.race_started, gs.result) = (m.restart, m.result);
-    }
-    let steps = ride.as_ref().map_or(0, |r| r.steps);
-    let respawned = steps < music.last_steps;
-    let setup = ride.is_some() && (!music.set_up || respawned);
-    music.set_up |= setup;
-    music.last_steps = steps;
-    acc.0 += time.delta_secs();
-    let shared = music.shared.clone();
-    if !music.dd {
-        if setup {
-            music.game.post(move |_, _| {
-                if let Ok(mut shared) = shared.lock()
-                    && let Engine::Licensed(lm) = &mut shared.engine
-                {
-                    lm.event_setup();
-                }
-            });
+impl Music {
+    pub fn drive_frame(
+        &mut self,
+        dt: f32,
+        ride: Option<&RideAudioView>,
+        fe: Option<&frontend::FrontEndAudio>,
+        acc: &mut f32,
+    ) {
+        let mut gs = game_state(ride);
+        if let Some(fe) = fe {
+            let m = fe.state();
+            (gs.race_started, gs.result) = (m.restart, m.result);
         }
-        return;
-    }
-    let mut frames = 0u32;
-    while acc.0 >= LOGIC_DT {
-        acc.0 -= LOGIC_DT;
-        frames += 1;
-    }
-    if frames == 0 && !respawned {
-        return;
-    }
-    let verbose = music.verbose;
-    music.game.post(move |_, back| {
-        let Ok(mut shared) = shared.lock() else { return };
-        let Shared { engine, script, restart_in, log_from, .. } = &mut *shared;
-        let Engine::Dd(dd) = engine else { return };
-        if respawned {
-            // TODO(guess): a respawn = an event restart: the module's stop (vtable +0x20) and the objectives rerun; settle: the restart menu's code (the callers of +0x1C / +0x20).
-            dd.module.stop(&mut dd.music.rt);
-            *restart_in = Some(dd.module.stop_frames.max(1) as f32 * ssx_audio::sfx::UPDATE_PERIOD);
-        }
-        for _ in 0..frames {
-            match restart_in.as_mut() {
-                Some(t) => {
-                    for _ in 0..ssx_audio::music_script::MODULE_FRAMES_PER_STEP {
-                        dd.module.frame(&mut dd.music.rt);
+        let steps = ride.map_or(0, |r| r.steps);
+        let respawned = steps < self.last_steps;
+        let setup = ride.is_some() && (!self.set_up || respawned);
+        self.set_up |= setup;
+        self.last_steps = steps;
+        *acc += dt;
+        let shared = self.shared.clone();
+        if !self.dd {
+            if setup {
+                self.game.post(move |_, _| {
+                    if let Ok(mut shared) = shared.lock()
+                        && let Engine::Licensed(lm) = &mut shared.engine
+                    {
+                        lm.event_setup();
                     }
-                    *t -= LOGIC_DT;
-                    if *t <= 0.0 {
-                        *restart_in = None;
-                        if let Some(script) = script {
-                            dd.runner = ScriptRunner::new(script.clone());
+                });
+            }
+            return;
+        }
+        let mut frames = 0u32;
+        while *acc >= LOGIC_DT {
+            *acc -= LOGIC_DT;
+            frames += 1;
+        }
+        if frames == 0 && !respawned {
+            return;
+        }
+        let verbose = self.verbose;
+        self.game.post(move |_, back| {
+            let Ok(mut shared) = shared.lock() else { return };
+            let Shared { engine, script, restart_in, log_from, .. } = &mut *shared;
+            let Engine::Dd(dd) = engine else { return };
+            if respawned {
+                dd.module.stop(&mut dd.music.rt);
+                *restart_in = Some(dd.module.stop_frames.max(1) as f32 * ssx_audio::sfx::UPDATE_PERIOD);
+            }
+            for _ in 0..frames {
+                match restart_in.as_mut() {
+                    Some(t) => {
+                        for _ in 0..ssx_audio::music_script::MODULE_FRAMES_PER_STEP {
+                            dd.module.frame(&mut dd.music.rt);
+                        }
+                        *t -= LOGIC_DT;
+                        if *t <= 0.0 {
+                            *restart_in = None;
+                            if let Some(script) = script {
+                                dd.runner = ScriptRunner::new(script.clone());
+                            }
                         }
                     }
+                    None => dd.update(LOGIC_DT, &gs),
                 }
-                None => dd.update(LOGIC_DT, &gs),
             }
-        }
-        let log = &dd.music.rt.log;
-        for l in &log[(*log_from).min(log.len())..] {
-            let segment = l.text.contains(" queue n") || l.text.contains(" play n");
-            if verbose || !segment {
-                back_log!(back, info, "music {:>8.3} s  {}", l.ms as f32 / 1000.0, l.text);
+            let log = &dd.music.rt.log;
+            for l in &log[(*log_from).min(log.len())..] {
+                let segment = l.text.contains(" queue n") || l.text.contains(" play n");
+                if verbose || !segment {
+                    back_log!(back, info, "music {:>8.3} s  {}", l.ms as f32 / 1000.0, l.text);
+                }
             }
-        }
-        if log.len() > 4096 {
-            dd.music.rt.log.drain(..2048);
-        }
-        *log_from = dd.music.rt.log.len();
-    });
+            if log.len() > 4096 {
+                dd.music.rt.log.drain(..2048);
+            }
+            *log_from = dd.music.rt.log.len();
+        });
+    }
 }

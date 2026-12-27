@@ -844,6 +844,10 @@ impl Ride {
     pub fn audio_tags_after(&self, step: u64) -> impl Iterator<Item = &ssx_assets::anim_eval::AudioTagEvent> {
         self.audio_tag_log.after(step)
     }
+
+    pub fn audio_tags_with_steps(&self) -> impl Iterator<Item = (u64, &ssx_assets::anim_eval::AudioTagEvent)> {
+        self.audio_tag_log.entries.iter().map(|(step, tag)| (*step, tag))
+    }
 }
 
 #[cfg(test)]
