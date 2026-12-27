@@ -133,7 +133,64 @@ pub fn drift(t: f32) -> f32 {
     0.043 * (t - 2.2) - 0.07 * 0.0f32.max(t - 1.42) * s((t - 1.42) / 0.44)
 }
 
+const TRAVEL: [Key; 9] = [
+    Key(-0.15, 820.0, -249.0),
+    Key(0.42, 563.0, -512.0),
+    Key(0.82, 306.0, -592.0),
+    Key(1.17, 142.0, -348.0),
+    Key(1.38, 78.0, -252.0),
+    Key(1.53, 50.0, -106.0),
+    Key(1.64, 43.0, -35.0),
+    Key(1.83, 39.5, -11.0),
+    Key(7.1, -18.47, -11.0),
+];
+const RISE: [Key; 6] = [
+    Key(-0.15, 0.0, 0.0),
+    Key(0.43, 36.0, 95.0),
+    Key(0.825, 73.0, 0.0),
+    Key(1.18, 49.0, -123.0),
+    Key(1.49, 11.0, -93.0),
+    Key(1.81, 0.0, 0.0),
+];
+
 pub fn camera(t: f32) -> Camera {
+    camera_with(t, curve(t, &TRAVEL), curve(t, &RISE))
+}
+
+pub fn held_camera(t: f32) -> Camera {
+    let (travel, rise) = ground(t);
+    camera_with(hold(t), travel, rise)
+}
+
+pub const TRAVEL_END: f32 = 7.1;
+
+// PORT(choice): past the source's 7.1 s, while the boot holds the intro, the terrain does not stop: its travel goes
+// on in its direction at its steady 11 units a second (the velocity it has from 1.83 s, so without a jolt) for as long
+// as the intro is drawn, the relief map drawn wide enough for it ([`ground_reach`]) and the fog's plume with it; the
+// background, its grid and the fog drift on while the logo, the wordmark and the gem hold as they end. A picture that
+// stopped looked like a game that hung (the user, 2026-12-27: "the intro should also keep running like the background
+// moving and smoke etc it currently just stops everybody gonna think they stuck"; "there should be NO stop of the
+// drifting"). The console has no intro of the port's.
+pub fn ground(t: f32) -> (f32, f32) {
+    let last = TRAVEL[TRAVEL.len() - 1];
+    if t <= last.0 {
+        return (curve(t, &TRAVEL), curve(t, &RISE));
+    }
+    (last.1 + last.2 * (t - last.0), curve(t, &RISE))
+}
+
+pub fn reach(t: f32) -> f32 {
+    if t <= TRAVEL_END {
+        return 0.0;
+    }
+    (held_camera(t).xoff - held_camera(TRAVEL_END).xoff).max(0.0)
+}
+
+pub fn ground_reach() -> f32 {
+    reach(LONGEST_S).ceil() + 2.0
+}
+
+fn camera_with(t: f32, travel: f32, rise: f32) -> Camera {
     let t64 = f64::from(t);
     let impact = s(((t64 - 1.566) / 0.083) as f32) * (-6.0 * 0.0f32.max(t - 1.65)).exp();
     let cut = track(t);
@@ -227,32 +284,7 @@ pub fn camera(t: f32) -> Camera {
         ],
     );
     let build = 1.0 - s((t - 1.42) / 0.58);
-    let travel = curve(
-        t,
-        &[
-            Key(-0.15, 820.0, -249.0),
-            Key(0.42, 563.0, -512.0),
-            Key(0.82, 306.0, -592.0),
-            Key(1.17, 142.0, -348.0),
-            Key(1.38, 78.0, -252.0),
-            Key(1.53, 50.0, -106.0),
-            Key(1.64, 43.0, -35.0),
-            Key(1.83, 39.5, -11.0),
-            Key(7.1, -18.47, -11.0),
-        ],
-    );
     let shift = travel - pan;
-    let rise = curve(
-        t,
-        &[
-            Key(-0.15, 0.0, 0.0),
-            Key(0.43, 36.0, 95.0),
-            Key(0.825, 73.0, 0.0),
-            Key(1.18, 49.0, -123.0),
-            Key(1.49, 11.0, -93.0),
-            Key(1.81, 0.0, 0.0),
-        ],
-    );
     let mag = ((0.194 + 0.012 * build) * pull).exp();
     let theta = ((0.35 + 0.09 * f64::from(build)) * f64::from(bg_tilt)) as f32;
     let (ca, sa) = (theta.cos() / mag, theta.sin() / mag);
@@ -346,7 +378,7 @@ pub struct Params {
     pub gem: Vec4,
     pub gem_box: UVec4,
     pub strip0: f32,
-    pub pad0: f32,
+    pub reach: f32,
     pub pad1: f32,
     pub pad2: f32,
     pub cull: Vec4,
@@ -401,7 +433,7 @@ impl Logo {
 // 1920 x 1080 composition centred on whole pixels. 16:9 shows it whole (at 1920 x 1080 the source's own frame, pixel
 // for pixel); a wider window shows it at full height and the background beyond its sides (video.cpp's background is a
 // function of the position: terrain lines, grid, fog and vignette go on, the relief masked off past 958 units as in
-// the source), a narrower one down to 4:3 at full height with its sides cut (the logo spans 860 units at rest), and
+// the source, on the right past 958 units plus the travel's reach once it travels on past 7.1 s), a narrower one down to 4:3 at full height with its sides cut (the logo spans 860 units at rest), and
 // below 4:3 the middle 1440 units across with the background above and below. No black bars; the console has no
 // intro of the port's.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -417,7 +449,7 @@ impl Framing {
         let px = size.as_vec2();
         let r = (px.y / UNITS.y).min(px.x / NARROWEST);
         let origin = ((px - UNITS * r) / 2.0).floor();
-        let atlas = (UNITS * r).round().as_uvec2().max(UVec2::splat(2));
+        let atlas = ((UNITS + Vec2::new(ground_reach(), 0.0)) * r).round().as_uvec2().max(UVec2::splat(2));
         Self { size, r, origin, atlas }
     }
 
@@ -426,10 +458,10 @@ impl Framing {
     }
 }
 
-// PORT(choice): past the source's 7.0 s (while the sound holds for a longer boot) the picture holds its last state: the
-// scene's time eases from 7.0 to 7.1 s (the terrain's travel, which moves until its key at 7.1 s, coming to rest
-// without a jolt) and stops there, so the logo, the wordmark and the gem stay as they end; the fog's drift and the
-// grain keep the real time. The console has no intro of the port's.
+// PORT(choice): past the source's 7.0 s (while the sound holds for a longer boot) the scene's time eases from 7.0 to
+// 7.1 s and stops there, so the logo, the wordmark and the gem stay as they end; the terrain goes on moving
+// ([`ground`], which takes the real time), and the fog's drift and the grain keep the real time. The console has no
+// intro of the port's.
 pub fn hold(t: f32) -> f32 {
     const END: f32 = 7.0;
     const EASE: f32 = 0.1;
@@ -439,14 +471,18 @@ pub fn hold(t: f32) -> f32 {
 pub const LONGEST_S: f32 = 150.0;
 
 pub fn plume_range(framing: &Framing) -> (IVec2, UVec2) {
+    plume_range_until(framing, LONGEST_S)
+}
+
+pub fn plume_range_until(framing: &Framing, end: f32) -> (IVec2, UVec2) {
     const FRONT: f32 = 1.15;
     let (lo, hi) = framing.view();
     let corners = [lo - Vec2::new(960.0, 520.0), hi - Vec2::new(960.0, 520.0)];
     let (mut min, mut max) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
-    let steps = (LONGEST_S * 60.0) as u32;
+    let steps = (end * 60.0) as u32;
     for step in 0..=steps {
         let t = step as f32 / 60.0;
-        let c = camera(hold(t));
+        let c = held_camera(t);
         let d = drift(t);
         for &x in &[corners[0].x, corners[1].x] {
             for &z in &[corners[0].y, corners[1].y] {
@@ -647,7 +683,8 @@ impl Layout {
 
     pub fn params(&self, t: f32, fog_t: f32, sub: u32, subs: u32, edges: &mut Vec<[f32; 4]>) -> Params {
         let f = &self.framing;
-        let c = camera(t);
+        let (travel, rise) = ground(fog_t);
+        let c = camera_with(t, travel, rise);
         let t64 = f64::from(t);
         let (lo, hi) = f.view();
         let mut p = Params {
@@ -692,6 +729,7 @@ impl Layout {
             // -10 … 1090, its frame), so a window wider than 16:9 shows the grains its frame leaves out; at 16:9 the
             // same rectangle. The console has no intro of the port's.
             cull: Vec4::new(lo.x - 10.0, lo.y - 10.0, hi.x + 10.0, hi.y + 10.0),
+            reach: reach(fog_t),
             planes: self.planes,
             ..Params::default()
         };

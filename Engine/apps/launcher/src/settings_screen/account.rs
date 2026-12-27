@@ -29,6 +29,11 @@ fn row(page: &AccountPage) -> (String, String, Vec<(Action, Button)>) {
             ),
             None => (words::ROW.to_owned(), words::STARTING.to_owned(), vec![sign_in(false)]),
         },
+        (Some(Busy::SigningOut), _) if page.browser_page().is_some() => (
+            words::ROW.to_owned(),
+            words::SIGNING_OUT_BROWSER.to_owned(),
+            vec![(Action::OpenAgain, Button::new(words::OPEN_AGAIN)), (Action::Cancel, Button::new(words::SKIP))],
+        ),
         (_, State::Reading) => (words::ROW.to_owned(), words::READING.to_owned(), Vec::new()),
         (_, State::SignedOut) => (words::ROW.to_owned(), words::SIGNED_OUT.to_owned(), vec![sign_in(free)]),
         (_, State::Unreadable(why)) => (
@@ -169,10 +174,65 @@ mod tests {
         assert!(matches!(&page.state, State::SignedIn(s) if s.id == "8d4c7e2a-1f3b-4c5d-9e6f-0a1b2c3d4e5f"));
         page.sign_out(&ctx, &dir.0);
         assert!(page.settling());
+        until(&mut page, &ctx, &dir.0, |p| p.browser_page().is_some());
+        assert_eq!(fake.counts().revocations, 1);
+        assert!(!page.settling());
+        assert_eq!(buttons(&page), vec![b("Open the page again", true, false), b("Skip", true, false)]);
+        let url = page.browser_page().expect("the page");
+        assert_eq!(ssx_ridernet_auth::testkit::browse(&url).ok(), Some(200));
         until(&mut page, &ctx, &dir.0, |p| p.busy().is_none());
         assert_eq!(page.state, State::SignedOut);
-        assert_eq!(page.message, Some((true, "Signed out, here and at the account server.".to_owned())));
-        assert_eq!(fake.counts().revocations, 1);
+        assert_eq!(
+            page.message,
+            Some((true, "Signed out, here, at the account server and in your browser.".to_owned()))
+        );
+        assert_eq!(fake.counts().logouts, 1);
+    }
+
+    #[test]
+    fn after_a_sign_out_the_next_sign_in_is_the_account_typed_whatever_the_browser_is_signed_in_as() {
+        let lars = ("0a97d37a-6580-4c35-a5c0-02ac7aa4b4f6".to_owned(), "lars".to_owned());
+        let fake = FakeIssuer::start(Behaviour { sub: lars.0.clone(), name: lars.1.clone(), ..Behaviour::default() })
+            .expect("the fake");
+        let dir = Scratch::new("switch");
+        let ctx = egui::Context::default();
+        let mut page = AccountPage::with_issuer(fake.as_issuer());
+        until(&mut page, &ctx, &dir.0, |p| p.busy().is_none());
+        let browse_once = |page: &mut AccountPage| {
+            until(page, &ctx, &dir.0, |p| p.browser_page().is_some());
+            let url = page.browser_page().expect("the page");
+            assert_eq!(ssx_ridernet_auth::testkit::browse(&url).ok(), Some(200));
+            until(page, &ctx, &dir.0, |p| p.busy().is_none());
+        };
+        page.sign_in(&ctx, &dir.0);
+        browse_once(&mut page);
+        assert!(matches!(&page.state, State::SignedIn(s) if s.name == "lars"), "{:?}", page.state);
+        fake.change(|b| b.browser = Some(lars.clone()));
+        page.sign_out(&ctx, &dir.0);
+        browse_once(&mut page);
+        assert_eq!((page.state.clone(), fake.browser()), (State::SignedOut, None));
+        fake.change(|b| {
+            b.browser = Some(lars.clone());
+            b.sub = "13dcb020-6bb8-47df-a984-682ccfd855da".into();
+            b.name = "anna".into();
+        });
+        page.sign_in(&ctx, &dir.0);
+        browse_once(&mut page);
+        assert!(matches!(&page.state, State::SignedIn(s) if s.name == "anna" && s.id.starts_with("13dcb020")));
+        assert_eq!(page.message, Some((true, "Signed in to RiderNet as anna.".to_owned())));
+        assert_eq!(fake.counts().silent_authorizations, 0);
+        page.sign_out(&ctx, &dir.0);
+        until(&mut page, &ctx, &dir.0, |p| p.browser_page().is_some());
+        page.cancel();
+        until(&mut page, &ctx, &dir.0, |p| p.busy().is_none());
+        assert_eq!(page.state, State::SignedOut);
+        let (ok, text) = page.message.clone().expect("a message");
+        assert!(ok && text.contains("(skipped)"), "{text}");
+        assert_eq!(fake.browser(), Some(lars));
+        page.sign_in(&ctx, &dir.0);
+        browse_once(&mut page);
+        assert!(matches!(&page.state, State::SignedIn(s) if s.name == "anna"), "{:?}", page.state);
+        assert_eq!(fake.counts().silent_authorizations, 0);
     }
 
     #[test]

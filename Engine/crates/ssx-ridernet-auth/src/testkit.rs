@@ -43,6 +43,7 @@ pub struct Behaviour {
     pub down: bool,
     pub token_delay: Duration,
     pub expired_access_tokens: u32,
+    pub browser: Option<(String, String)>,
 }
 
 impl Default for Behaviour {
@@ -58,6 +59,7 @@ impl Default for Behaviour {
             down: false,
             token_delay: Duration::ZERO,
             expired_access_tokens: 0,
+            browser: None,
         }
     }
 }
@@ -70,12 +72,15 @@ pub struct Counts {
     pub refreshes: usize,
     pub refused_refreshes: usize,
     pub revocations: usize,
+    pub silent_authorizations: usize,
+    pub logouts: usize,
 }
 
 struct Grant {
     challenge: String,
     nonce: String,
     redirect_uri: String,
+    who: (String, String),
 }
 
 struct State {
@@ -152,6 +157,10 @@ impl FakeIssuer {
 
     pub fn is_alive(&self, token: &str) -> bool {
         self.shared.lock().alive.contains(token)
+    }
+
+    pub fn browser(&self) -> Option<(String, String)> {
+        self.shared.lock().behaviour.browser.clone()
     }
 }
 
@@ -288,6 +297,7 @@ fn route(r: &Request, shared: &Shared) -> Reply {
         ("GET", "/protocol/openid-connect/auth") => authorize(r, shared),
         ("POST", "/protocol/openid-connect/token") => token(r, shared),
         ("POST", "/protocol/openid-connect/revoke") => revoke(r, shared),
+        ("GET", "/protocol/openid-connect/logout") => logout(r, shared),
         ("GET", "/protocol/openid-connect/certs") => certs(),
         ("GET", "/account") => Reply::page("200 OK", "The fake issuer's account console."),
         _ => Reply::page("404 Not Found", "no such endpoint"),
@@ -346,11 +356,20 @@ fn authorize(r: &Request, shared: &Shared) -> Reply {
     };
     let issuer = url::form_urlencoded::byte_serialize(shared.issuer.as_bytes()).collect::<String>();
     let state_q = url::form_urlencoded::byte_serialize(state.as_bytes()).collect::<String>();
+    let login = q("prompt").is_some_and(|p| p.split(' ').any(|p| p == "login"));
+    let b = &st.behaviour;
+    let (who, silent) = match (&b.browser, login) {
+        (Some(session), false) => (session.clone(), true),
+        _ => ((b.sub.clone(), b.name.clone()), false),
+    };
     let location = match st.behaviour.authorize.clone() {
         Authorize::Approve => {
             let Some(code) = random(32) else { return Reply::page("500 Internal Server Error", "no random numbers") };
-            let grant =
-                Grant { challenge: challenge.to_owned(), nonce: nonce.to_owned(), redirect_uri: redirect.to_owned() };
+            if silent {
+                st.counts.silent_authorizations += 1;
+            }
+            let (challenge, nonce, redirect_uri) = (challenge.to_owned(), nonce.to_owned(), redirect.to_owned());
+            let grant = Grant { challenge, nonce, redirect_uri, who };
             st.codes.insert(code.clone(), grant);
             format!("{redirect}?state={state_q}&session_state=fake&iss={issuer}&code={code}")
         }
@@ -361,20 +380,20 @@ fn authorize(r: &Request, shared: &Shared) -> Reply {
     Reply { status: "302 Found", headers: vec![("Location", location)], body: Vec::new() }
 }
 
-fn id_token(shared: &Shared, b: &Behaviour, nonce: Option<&str>, refresh: bool) -> String {
+fn id_token(shared: &Shared, b: &Behaviour, who: &(String, String), nonce: Option<&str>, refresh: bool) -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let mut claims = serde_json::json!({
         "iss": if b.id_fault == IdFault::WrongIssuer { "http://127.0.0.1:1/realms/other" } else { &shared.issuer },
         "aud": if b.id_fault == IdFault::WrongAudience { "another-client" } else { ssx_core::ridernet::CLIENT_ID },
         "azp": if b.id_fault == IdFault::WrongAudience { "another-client" } else { ssx_core::ridernet::CLIENT_ID },
-        "sub": if refresh && b.id_fault == IdFault::OtherAccountOnRefresh { "someone-else" } else { &b.sub },
+        "sub": if refresh && b.id_fault == IdFault::OtherAccountOnRefresh { "someone-else" } else { &who.0 },
         "typ": "ID",
         "iat": if b.id_fault == IdFault::Expired { now.saturating_sub(7200) } else { now },
         "exp": if b.id_fault == IdFault::Expired { now.saturating_sub(3600) } else { now + b.access_lifetime },
         "email": "never-stored@example.org",
     });
     if b.id_fault != IdFault::NoName {
-        claims["preferred_username"] = serde_json::Value::from(b.name.clone());
+        claims["preferred_username"] = serde_json::Value::from(who.1.clone());
     }
     if let Some(n) = nonce {
         claims["nonce"] = serde_json::Value::from(if b.id_fault == IdFault::WrongNonce { "another" } else { n });
@@ -397,13 +416,13 @@ fn certs() -> Reply {
     Reply::json("200 OK", &serde_json::json!({ "keys": [key] }))
 }
 
-fn access_token(shared: &Shared, b: &Behaviour, expired: bool) -> Option<String> {
+fn access_token(shared: &Shared, b: &Behaviour, who: &(String, String), expired: bool) -> Option<String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (iat, exp) =
         if expired { (now.saturating_sub(7200), now.saturating_sub(3600)) } else { (now, now + b.access_lifetime) };
     let claims = serde_json::json!({
-        "iss": &shared.issuer, "azp": ssx_core::ridernet::CLIENT_ID, "typ": "Bearer", "sub": &b.sub,
-        "preferred_username": &b.name, "iat": iat, "exp": exp, "jti": random(16)?,
+        "iss": &shared.issuer, "azp": ssx_core::ridernet::CLIENT_ID, "typ": "Bearer", "sub": &who.0,
+        "preferred_username": &who.1, "iat": iat, "exp": exp, "jti": random(16)?,
     });
     let header = serde_json::json!({"alg": "RS256", "typ": "JWT", "kid": KEY_ID});
     let signing =
@@ -415,10 +434,10 @@ fn access_token(shared: &Shared, b: &Behaviour, expired: bool) -> Option<String>
     Some(format!("{signing}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
 
-fn tokens(shared: &Shared, st: &mut State, nonce: Option<&str>, refresh: bool) -> Reply {
+fn tokens(shared: &Shared, st: &mut State, who: &(String, String), nonce: Option<&str>, refresh: bool) -> Reply {
     let expired = st.behaviour.expired_access_tokens > 0;
     st.behaviour.expired_access_tokens = st.behaviour.expired_access_tokens.saturating_sub(1);
-    let (Some(access), Some(new_refresh)) = (access_token(shared, &st.behaviour, expired), random(48)) else {
+    let (Some(access), Some(new_refresh)) = (access_token(shared, &st.behaviour, who, expired), random(48)) else {
         return Reply::page("500 Internal Server Error", "no random numbers or no key");
     };
     st.alive.insert(new_refresh.clone());
@@ -432,7 +451,7 @@ fn tokens(shared: &Shared, st: &mut State, nonce: Option<&str>, refresh: bool) -
             "refresh_expires_in": 0,
             "refresh_token": new_refresh,
             "token_type": "Bearer",
-            "id_token": id_token(shared, b, nonce, refresh),
+            "id_token": id_token(shared, b, who, nonce, refresh),
             "not-before-policy": 0,
             "session_state": "fake",
             "scope": scope,
@@ -460,7 +479,7 @@ fn token(r: &Request, shared: &Shared) -> Reply {
             if f("code_verifier").map(crate::pkce::challenge_of).as_deref() != Some(grant.challenge.as_str()) {
                 return Reply::error("400 Bad Request", "invalid_grant", "PKCE verification failed");
             }
-            tokens(shared, &mut st, Some(&grant.nonce), false)
+            tokens(shared, &mut st, &grant.who, Some(&grant.nonce), false)
         }
         Some("refresh_token") => {
             st.counts.refreshes += 1;
@@ -471,7 +490,8 @@ fn token(r: &Request, shared: &Shared) -> Reply {
             if st.behaviour.rotate {
                 st.alive.remove(old);
             }
-            tokens(shared, &mut st, None, true)
+            let who = (st.behaviour.sub.clone(), st.behaviour.name.clone());
+            tokens(shared, &mut st, &who, None, true)
         }
         _ => Reply::error("400 Bad Request", "unsupported_grant_type", "Unsupported grant_type"),
     }
@@ -487,6 +507,31 @@ fn revoke(r: &Request, shared: &Shared) -> Reply {
         st.alive.remove(t);
     }
     Reply { status: "200 OK", headers: Vec::new(), body: Vec::new() }
+}
+
+fn logout(r: &Request, shared: &Shared) -> Reply {
+    let q = |k: &str| r.query.get(k).map(String::as_str);
+    if q("client_id") != Some(ssx_core::ridernet::CLIENT_ID) {
+        return Reply::page("400 Bad Request", "Invalid parameter: client_id");
+    }
+    let loopback = |u: &&str| {
+        u.strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(port, _)| port.parse::<u16>().is_ok_and(|p| p > 0))
+    };
+    let Some(target) = q("post_logout_redirect_uri").filter(loopback) else {
+        return Reply::page("400 Bad Request", "Invalid redirect uri");
+    };
+    let mut st = shared.lock();
+    st.counts.logouts += 1;
+    st.behaviour.browser = None;
+    let location = match q("state") {
+        Some(state) => {
+            format!("{target}?state={}", url::form_urlencoded::byte_serialize(state.as_bytes()).collect::<String>())
+        }
+        None => target.to_owned(),
+    };
+    Reply { status: "302 Found", headers: vec![("Location", location)], body: Vec::new() }
 }
 
 pub fn raw(addr: SocketAddr, request: &[u8]) -> std::io::Result<Vec<u8>> {

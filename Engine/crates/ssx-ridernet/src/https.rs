@@ -1,7 +1,7 @@
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ureq::Agent;
@@ -102,10 +102,33 @@ impl std::fmt::Display for Origin {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct CancelSlot(Arc<Mutex<Arc<AtomicBool>>>);
+
+impl CancelSlot {
+    pub fn new(flag: Arc<AtomicBool>) -> Self {
+        Self(Arc::new(Mutex::new(flag)))
+    }
+
+    pub fn set(&self, flag: Arc<AtomicBool>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = flag;
+    }
+
+    fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+#[derive(Debug)]
+enum Cancel {
+    Fixed(Arc<AtomicBool>),
+    Slot(CancelSlot),
+}
+
 #[derive(Debug)]
 struct OriginResolver {
     origin: Origin,
-    cancel: Arc<AtomicBool>,
+    cancel: Cancel,
 }
 
 impl Resolver for OriginResolver {
@@ -117,7 +140,11 @@ impl Resolver for OriginResolver {
                 out.push(SocketAddr::new(*ip, self.origin.port));
             }
             Host::Name(name) if asked.is_some_and(|h| h.eq_ignore_ascii_case(name)) => {
-                let found = lookup(name, self.origin.port, RESOLVE_TIMEOUT, &self.cancel)
+                let cancel = match &self.cancel {
+                    Cancel::Fixed(flag) => Arc::clone(flag),
+                    Cancel::Slot(slot) => slot.flag(),
+                };
+                let found = lookup(name, self.origin.port, RESOLVE_TIMEOUT, &cancel)
                     .map_err(|e| ureq::Error::Io(std::io::Error::other(e)))?;
                 for addr in found.into_iter().take(8) {
                     out.push(addr);
@@ -171,7 +198,17 @@ pub fn agent(origin: &Origin, roots: &Roots, timeout: Duration, cancel: Arc<Atom
         max_head: MAX_HEAD,
         user_agent: ssx_core::build::agent().to_owned(),
     };
-    ssx_https::agent_with(&limits, roots, OriginResolver { origin: origin.clone(), cancel })
+    ssx_https::agent_with(&limits, roots, OriginResolver { origin: origin.clone(), cancel: Cancel::Fixed(cancel) })
+}
+
+pub fn kept_agent(origin: &Origin, roots: &Roots, timeout: Duration, cancel: CancelSlot) -> Agent {
+    let limits = ssx_https::Limits {
+        request: timeout,
+        connect: CONNECT_TIMEOUT.min(timeout),
+        max_head: MAX_HEAD,
+        user_agent: ssx_core::build::agent().to_owned(),
+    };
+    ssx_https::agent_with(&limits, roots, OriginResolver { origin: origin.clone(), cancel: Cancel::Slot(cancel) })
 }
 
 pub fn transfer_agent(origin: &Origin, roots: &Roots, idle: Duration, cancel: Arc<AtomicBool>) -> Agent {
@@ -181,7 +218,11 @@ pub fn transfer_agent(origin: &Origin, roots: &Roots, idle: Duration, cancel: Ar
         max_head: MAX_HEAD,
         user_agent: ssx_core::build::agent().to_owned(),
     };
-    ssx_https::transfer_agent_with(&limits, roots, OriginResolver { origin: origin.clone(), cancel })
+    ssx_https::transfer_agent_with(
+        &limits,
+        roots,
+        OriginResolver { origin: origin.clone(), cancel: Cancel::Fixed(cancel) },
+    )
 }
 
 pub fn read_body(response: &mut ureq::http::Response<ureq::Body>, max: usize) -> Result<Vec<u8>, BodyError> {

@@ -61,7 +61,7 @@ struct Params {
     gem: vec4<f32>,
     gem_box: vec4<u32>,
     strip0: f32,
-    pad0: f32,
+    reach: f32,
     pad1: f32,
     pad2: f32,
     cull: vec4<f32>,
@@ -392,7 +392,7 @@ fn background(xx: f32, yy: f32) -> vec3<f32> {
     let aw = p.atlas.x;
     var contours = (relief_map[at] * (1.0 - h) + relief_map[at + 1u] * h) * (1.0 - k)
         + (relief_map[at + aw] * (1.0 - h) + relief_map[at + aw + 1u] * h) * k;
-    contours *= s((958.0 - abs(U)) / 67.0) * s((538.0 - abs(VV)) / 42.0);
+    contours *= s((958.0 - max(-U, U - p.reach)) / 67.0) * s((538.0 - abs(VV)) / 42.0);
     let gx = (X - 0.34 * p.shift) * p.gc + (Z - 0.54 * p.rise) * p.gs + 0.16 * p.aim.x;
     let gy = (Z - 0.54 * p.rise) * p.gc - (X - 0.34 * p.shift) * p.gs + 0.16 * p.aim.y - 20.0;
     let dx = abs(gx - roundf(gx / 296.0) * 296.0);

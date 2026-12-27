@@ -52,10 +52,11 @@ fn the_authorization_request_is_pkce_s256_with_state_nonce_and_the_loopback_redi
     let url = url::Url::parse(flow.browser_url()).expect("an address");
     assert!(url.as_str().starts_with(&format!("{}/protocol/openid-connect/auth?", fake.issuer())));
     let q: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
-    assert_eq!(q.len(), 8, "{q:?}");
+    assert_eq!(q.len(), 9, "{q:?}");
     assert_eq!(q["response_type"], "code");
     assert_eq!(q["client_id"], "avalanche-game");
     assert_eq!(q["scope"], "openid offline_access");
+    assert_eq!(q["prompt"], "login");
     assert_eq!(q["code_challenge_method"], "S256");
     assert_eq!(q["code_challenge"].len(), 43);
     assert_eq!(q["state"].len(), 43);
@@ -63,6 +64,30 @@ fn the_authorization_request_is_pkce_s256_with_state_nonce_and_the_loopback_redi
     let redirect = url::Url::parse(&q["redirect_uri"]).expect("the redirect");
     assert_eq!((redirect.scheme(), redirect.host_str(), redirect.path()), ("http", Some("127.0.0.1"), "/callback"));
     assert!(redirect.port().is_some_and(|p| p > 0));
+}
+
+#[test]
+fn a_browser_signed_in_to_another_account_does_not_choose_the_sign_ins_account() {
+    let lars = ("0a97d37a-6580-4c35-a5c0-02ac7aa4b4f6".to_owned(), "lars".to_owned());
+    let fake = fake(Behaviour {
+        sub: "13dcb020-6bb8-47df-a984-682ccfd855da".into(),
+        name: "anna".into(),
+        browser: Some(lars.clone()),
+        ..Behaviour::default()
+    });
+    let folder = Scratch::new("browser-other");
+    let account = sign_in(&fake, &folder).expect("signed in");
+    assert_eq!((account.id(), account.name()), ("13dcb020-6bb8-47df-a984-682ccfd855da", "anna"));
+    let shown = stored(folder.path(), &issuer_of(&fake)).expect("read").expect("signed in");
+    assert_eq!((shown.id.as_str(), shown.name.as_str()), (account.id(), "anna"));
+    assert_eq!(fake.counts().silent_authorizations, 0, "never answered from the browser's session");
+    assert_eq!(fake.browser(), Some(lars));
+    let token = account.fresh_access_token().expect("a refresh");
+    let claims = token.secret().split('.').nth(1).expect("claims");
+    use base64::Engine as _;
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(claims).expect("base64url");
+    let claims: serde_json::Value = serde_json::from_slice(&claims).expect("JSON");
+    assert_eq!((claims["sub"].as_str(), claims["preferred_username"].as_str()), (Some(account.id()), Some("anna")));
 }
 
 fn refused(behaviour: Behaviour, tag: &str) -> AuthError {

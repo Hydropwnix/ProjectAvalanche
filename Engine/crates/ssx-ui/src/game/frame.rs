@@ -16,7 +16,7 @@ impl GameUi {
             return false;
         }
         let menu = fe.screen != fe::screens::id::BOOT && !self.nav.is_active("backgroundcontainer_on");
-        menu || !fe.popups.stack.is_empty()
+        menu || fe.screen == fe::screens::id::WELCOME_HUB || !fe.popups.stack.is_empty()
     }
 
     pub fn menus_settled(&self) -> bool {

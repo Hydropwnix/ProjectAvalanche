@@ -12,6 +12,7 @@ pub(crate) struct Endpoints {
     pub authorization: Url,
     pub token: Url,
     pub revocation: Url,
+    pub end_session: Option<Url>,
 }
 
 #[derive(Deserialize)]
@@ -20,6 +21,7 @@ struct Document {
     authorization_endpoint: String,
     token_endpoint: String,
     revocation_endpoint: Option<String>,
+    end_session_endpoint: Option<String>,
     response_types_supported: Vec<String>,
     code_challenge_methods_supported: Option<Vec<String>>,
 }
@@ -53,5 +55,9 @@ pub(crate) fn read(issuer: &Issuer, bytes: &[u8]) -> Result<Endpoints, AuthError
         authorization: issuer.endpoint("authorization endpoint", &doc.authorization_endpoint).map_err(bad)?,
         token: issuer.endpoint("token endpoint", &doc.token_endpoint).map_err(bad)?,
         revocation: issuer.endpoint("revocation endpoint", &revocation).map_err(bad)?,
+        end_session: match &doc.end_session_endpoint {
+            Some(e) => Some(issuer.endpoint("end-session endpoint", e).map_err(bad)?),
+            None => None,
+        },
     })
 }

@@ -53,10 +53,11 @@ fn the_grain_columns_step_the_xorshift() {
 
 #[test]
 fn the_framing_keeps_the_composition_whole_at_16_9_and_centred_elsewhere() {
+    let wide = 1920.0 + scene::ground_reach();
     let f = Framing::new(UVec2::new(1920, 1080));
-    assert_eq!((f.r, f.origin, f.atlas), (1.0, Vec2::ZERO, UVec2::new(1920, 1080)));
+    assert_eq!((f.r, f.origin, f.atlas), (1.0, Vec2::ZERO, UVec2::new(wide.round() as u32, 1080)));
     let f = Framing::new(UVec2::new(3840, 2160));
-    assert_eq!((f.r, f.origin, f.atlas), (2.0, Vec2::ZERO, UVec2::new(3840, 2160)));
+    assert_eq!((f.r, f.origin, f.atlas), (2.0, Vec2::ZERO, UVec2::new((2.0 * wide).round() as u32, 2160)));
     let f = Framing::new(UVec2::new(2560, 1080));
     assert_eq!((f.r, f.origin), (1.0, Vec2::new(320.0, 0.0)));
     assert_eq!(f.view(), (Vec2::new(-320.0, 0.0), Vec2::new(2240.0, 1080.0)));
@@ -84,10 +85,40 @@ fn the_hold_eases_the_scene_to_rest_past_seven_seconds() {
 }
 
 #[test]
+fn the_terrain_travels_on_past_the_sources_end_without_a_jolt_or_a_stop() {
+    for k in 0..=700 {
+        let t = k as f32 / 100.0;
+        let (a, b) = (scene::camera(t), scene::held_camera(t));
+        assert_eq!((a.xoff, a.yoff, a.fog_x, a.rise, a.scale), (b.xoff, b.yoff, b.fog_x, b.rise, b.scale), "{t}");
+        assert_eq!(scene::reach(t), 0.0);
+    }
+    let mut last = scene::ground(7.0);
+    for k in 1..=((scene::LONGEST_S - 7.0) * 100.0) as u32 {
+        let t = 7.0 + k as f32 / 100.0;
+        let now = scene::ground(t);
+        let v = (now.0 - last.0) * 100.0;
+        assert!((v - -11.0).abs() < 0.05, "{t}: {v}");
+        assert_eq!(now.1, 0.0, "{t}");
+        last = now;
+    }
+    for t in [8.0f32, 20.0, 45.0, 90.0, 130.0, 148.0] {
+        let (a, b) = (scene::held_camera(t), scene::held_camera(t + 1.0));
+        assert!((b.xoff - a.xoff - 11.06).abs() < 0.05, "{t}: {}", b.xoff - a.xoff);
+        assert!((scene::reach(t + 1.0) - scene::reach(t) - 11.06).abs() < 0.05, "{t}");
+        assert_eq!((a.scale, a.pivot, a.tilt), (b.scale, b.pivot, b.tilt), "{t}");
+    }
+    assert!(scene::ground_reach() >= scene::reach(scene::LONGEST_S) + 2.0);
+    assert!((scene::ground_reach() - 1582.0).abs() < 2.0, "{}", scene::ground_reach());
+}
+
+#[test]
 fn the_plume_covers_every_lookup_inside_the_sources_own_at_16_9() {
-    let (origin, size) = scene::plume_range(&Framing::new(UVec2::new(1920, 1080)));
+    let (origin, size) = scene::plume_range_until(&Framing::new(UVec2::new(1920, 1080)), scene::TRAVEL_END);
     assert!(origin.x >= 0 && origin.y >= 0, "{origin}");
     assert!(origin.x + size.x as i32 <= 3072 && origin.y + size.y as i32 <= 3072, "{origin} {size}");
+    let (whole_origin, whole) = scene::plume_range(&Framing::new(UVec2::new(1920, 1080)));
+    assert!(whole_origin.x <= origin.x && whole_origin.y <= origin.y, "{whole_origin} {origin}");
+    assert!(whole.x > size.x, "{whole} {size}");
     let (origin, size) = scene::plume_range(&Framing::new(UVec2::new(5120, 1440)));
     assert!(origin.x < 0 || origin.x + size.x as i32 > 3072, "{origin} {size}");
 }

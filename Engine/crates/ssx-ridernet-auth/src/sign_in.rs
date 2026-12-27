@@ -8,7 +8,7 @@ use crate::discovery::{Endpoints, discover};
 use crate::error::AuthError;
 use crate::id_token;
 use crate::issuer::Issuer;
-use crate::loopback::{Callback, Expect, Listener, Program};
+use crate::loopback::{Callback, Expect, Listener, Program, Redirect};
 use crate::pkce::Secrets;
 use crate::session::{self, Session, session_path};
 use crate::token::{self, Failure};
@@ -22,6 +22,17 @@ pub const BROWSER_TIME_LIMIT: Duration = Duration::from_secs(30 * 60);
 const MAX_REPLACED_BYTES: u64 = 1024 * 1024;
 
 const SCOPE: &str = "openid offline_access";
+
+// PORT(choice): every sign-in asks for `prompt=login`. Without it a Keycloak session of the browser in realm community
+// (another client's: the website's sign-in, the account pages') answered the request at once with a code for that
+// session's account and no page (measured on Keycloak 26.8.2 with the live realm export, 4eb7539: the second account's
+// sign-in in the launcher and in the game came back as the first account in 0.3 s, and its runs were filed under the
+// first account; the player report of 2026-12-27). With `prompt=login` Keycloak always shows its page: the sign-in
+// form, or for a browser signed in already "Please re-authenticate to continue" naming that account, whose "Restart
+// login" (`#reset-login`, in the live theme too) signs in another. Keycloak offers `none`, `login` and `consent`
+// (`prompt_values_supported`), no `select_account`. The console signed in through Xbox Live's own sign-in screen
+// (XamShowSigninUI), outside the game.
+const PROMPT: &str = "login";
 
 pub struct SignIn {
     issuer: Issuer,
@@ -52,8 +63,9 @@ impl SignIn {
         url.query_pairs_mut()
             .append_pair("response_type", "code")
             .append_pair("client_id", ssx_core::ridernet::CLIENT_ID)
-            .append_pair("redirect_uri", &listener.redirect_uri())
+            .append_pair("redirect_uri", &listener.redirect_uri(Redirect::SignIn))
             .append_pair("scope", SCOPE)
+            .append_pair("prompt", PROMPT)
             .append_pair("state", &secrets.state)
             .append_pair("nonce", &secrets.nonce)
             .append_pair("code_challenge", &secrets.challenge())
@@ -82,6 +94,7 @@ impl SignIn {
             issuer: self.issuer.url().to_owned(),
             port: self.listener.port(),
             program: self.program,
+            redirect: Redirect::SignIn,
         };
         let code = match self.listener.wait(expect, deadline, cancel)? {
             Callback::Code(code) => code,
@@ -91,8 +104,11 @@ impl SignIn {
                     None => AuthError::outside(&error),
                 }));
             }
+            Callback::SignedOut => {
+                return Err(AuthError::Malformed("a sign-out's redirect came to the sign-in".into()));
+            }
         };
-        let redirect_uri = self.listener.redirect_uri();
+        let redirect_uri = self.listener.redirect_uri(Redirect::SignIn);
         drop(self.listener);
         let tokens = match token::exchange(&self.endpoints.token, &code, &redirect_uri, self.secrets.verifier()) {
             Ok(tokens) => tokens,
