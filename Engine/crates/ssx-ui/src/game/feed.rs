@@ -1042,6 +1042,7 @@ mod tests {
             pose: None,
             factor: 1.0,
             lead: 0.0,
+            height_left: f32::MAX,
             finish_ms: None,
             removed: false,
             kept: None,

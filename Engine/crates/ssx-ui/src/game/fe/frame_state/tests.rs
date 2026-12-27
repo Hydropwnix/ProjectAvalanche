@@ -178,3 +178,89 @@ fn the_front_ends_begin_clears_its_gate_and_its_end_turns_the_reader_on() {
     switch_pads(FrameState::Startup, FrameState::FrontEnd, &mut off, &mut p);
     assert!(!off, "entering touches no reader");
 }
+
+fn with_env<R>(fe: &mut FrontEnd, f: impl FnOnce(&mut FrontEnd, &mut super::super::FeEnv) -> R) -> R {
+    let mut values = crate::game::values::UiValues::new();
+    let mut loc = crate::game::loc::Localization::empty(crate::game::loc::Language::English);
+    let mut cache = crate::game::liveevents::cache::EventCache::default();
+    let mut nav = Vec::new();
+    let mut ridernet = crate::game::ridernet::NoRiderNet::default();
+    let mut env = super::super::FeEnv {
+        values: &mut values,
+        loc: &mut loc,
+        nav_events: &mut nav,
+        nav_idle: true,
+        ridernet: &mut ridernet,
+        live_events: (&mut cache, 0),
+        geocache: &crate::game::geocache::GeoCache::new(0),
+    };
+    f(fe, &mut env)
+}
+
+fn level() -> FrontEnd {
+    let mut fe = FrontEnd::without_data(ssx_assets::career::CareerDb::default());
+    fe.switch_frame_state(FrameState::Level);
+    fe
+}
+
+#[test]
+fn the_levels_records_take_start_only_past_its_loading_branch() {
+    let mut fe = level();
+    assert!(fe.be_loading, "the init sets +0x21");
+    step(&mut fe, &polled(&[], [0.0; 2]));
+    step(&mut fe, &polled(&[reader::START], [0.0; 2]));
+    assert!(!fe.level_pads.start_pressed(), "the loading branch's polls are its own");
+    with_env(&mut fe, hud_ready);
+    assert!(!fe.be_loading);
+    step(&mut fe, &polled(&[reader::START], [0.0; 2]));
+    assert!(!fe.level_pads.start_pressed(), "the first poll copies without edges");
+    step(&mut fe, &polled(&[], [0.0; 2]));
+    step(&mut fe, &polled(&[reader::START], [0.0; 2]));
+    assert!(fe.level_pads.start_pressed());
+    fe.switch_frame_state(FrameState::Loading);
+    fe.switch_frame_state(FrameState::Level);
+    assert!(fe.be_loading && !fe.level_pads.start_pressed(), "every entry is the init's");
+}
+
+#[test]
+fn each_state_runs_the_online_parts_in_its_places() {
+    let mut fe = level();
+    let places = |fe: &FrontEnd| (fe.online_manager_first(), fe.online_manager_after(), fe.cache_ticks());
+    assert_eq!(places(&fe), (false, true, false), "the level loading");
+    with_env(&mut fe, hud_ready);
+    assert_eq!(places(&fe), (true, false, false), "the level");
+    fe.switch_frame_state(FrameState::Loading);
+    assert_eq!(places(&fe), (false, false, true), "the loading state");
+    fe.switch_frame_state(FrameState::FrontEnd);
+    assert_eq!(places(&fe), (true, false, true), "the front end");
+    fe.switch_frame_state(FrameState::Startup);
+    assert_eq!(places(&fe), (true, false, true), "the startup");
+}
+
+#[test]
+fn the_tutorial_manager_and_starts_pause_run_in_the_levels_ride_frame() {
+    let mut fe = level();
+    fe.tutorial_ui = true;
+    fe.tutorial_pause.input_choice = true;
+    fe.screen = crate::game::fe::screens::id::HUD;
+    step(&mut fe, &polled(&[], [0.0; 2]));
+    step(&mut fe, &polled(&[reader::START], [0.0; 2]));
+    with_env(&mut fe, |fe, env| fe.ride_frame_input(env));
+    assert!(fe.tutorial_pause.input_choice, "not while the level loads");
+    assert!(!fe.log.iter().any(|l| l.contains("pause: 0xC3F77F89")));
+    with_env(&mut fe, hud_ready);
+    step(&mut fe, &polled(&[], [0.0; 2]));
+    step(&mut fe, &polled(&[reader::START], [0.0; 2]));
+    with_env(&mut fe, |fe, env| fe.ride_frame_input(env));
+    assert!(!fe.tutorial_pause.input_choice, "posted");
+    let at = |what: &str| fe.log.iter().position(|l| l.contains(what));
+    let (choice, pause) = (at("tutorial input choice: message 0xFCCD4EB8 {2}"), at("pause: 0xC3F77F89 {1}"));
+    assert!(choice.is_some() && choice < pause, "{:?}", fe.log);
+
+    let mut fe = FrontEnd::without_data(ssx_assets::career::CareerDb::default());
+    fe.switch_frame_state(FrameState::FrontEnd);
+    fe.tutorial_ui = true;
+    fe.tutorial_pause.input_choice = true;
+    with_env(&mut fe, |fe, env| fe.ride_frame_input(env));
+    assert!(fe.tutorial_pause.input_choice, "the front end's frame has no tutorial manager");
+}

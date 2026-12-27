@@ -288,16 +288,18 @@ impl BotClock {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AvoidInputs {
     pub position: Vec3,
-    pub velocity: Vec3,
+    pub delta_translation: Vec3,
     pub player_location: Vec3,
     pub player_velocity: Vec3,
 }
+
+pub const PLAYBACK_DELTA_TRANSLATION: Vec3 = Vec3::ZERO;
 
 pub fn playback_time_scale(scale: f32, avoid: Option<AvoidInputs>) -> (f32, bool) {
     let (target, rate) = match avoid {
         Some(a) => {
             let d = a.position - a.player_location;
-            let w = a.velocity - a.player_velocity;
+            let w = a.delta_translation - a.player_velocity;
             let (dn, wn, vn) = (d.normalize_or_zero(), w.normalize_or_zero(), a.player_velocity.normalize_or_zero());
             let delta = if dn.dot(wn) < 0.0 { if dn.dot(vn) > 0.0 { 2.0 } else { -1.0 } } else { 0.0 };
             (1.0 + delta, 1.0 / (1.0 + 0.5 * d.length()))
@@ -403,6 +405,7 @@ pub struct Bot {
     pub pose: Option<ssx_assets::ghosts::GhostPose>,
     pub factor: f32,
     pub lead: f32,
+    pub height_left: f32,
     pub finish_ms: Option<u32>,
     pub removed: bool,
     pub kept: Option<Option<racers::KeptPin>>,
@@ -442,6 +445,7 @@ impl Bot {
             pose: None,
             factor: 1.0,
             lead: 0.0,
+            height_left: f32::MAX,
             finish_ms: None,
             removed: false,
             kept: None,
@@ -720,15 +724,11 @@ impl BotRace {
             }
             return;
         }
-        let course = self.course.unwrap_or(crate::event::Course { start_y: 0.0, end_y: -1.0 });
-        let (player_descent, _) = descent_and_height_left(course.start_y, course.end_y, s.traj.y);
         let grinding = s.grind.is_grinding();
         let mut contact = None;
         let forced = self.forced_wipeout.take();
         for (k, b) in self.bots.iter_mut().enumerate().filter(|(_, b)| b.playing()) {
-            let (descent, height_left) = descent_and_height_left(course.start_y, course.end_y, b.position.y);
-            b.lead = descent - player_descent;
-            b.factor = catch_up_factor(b.curve.as_ref(), b.lead, height_left, b.finish_ms.is_some());
+            b.factor = catch_up_factor(b.curve.as_ref(), b.lead, b.height_left, b.finish_ms.is_some());
             let speed = if b.entry.is_some() {
                 let scale = b.wipeout.as_ref().and_then(wipeout::Wipeout::time_scale_override);
                 scale.map_or(b.factor, |scale| scale * b.factor)
@@ -756,11 +756,9 @@ impl BotRace {
                 b.pose = Some(pose);
             }
             if let Some(w) = b.wipeout.as_mut().filter(|_| b.playback.ring().len() >= 2) {
-                // TODO(guess): the ghost's velocity operand (rig set +0x58 entry +0x30) is taken as the replayed `VEC_Velocity`: the avoid branch of `RewindPlayback_GhostPose` 0x82C652B0 (0x82C65548…0x82C65930) takes `w` = that − `VEC_PlayerVelocity` beside `d` = rig set +0x44 entry +0x20 (the trajectory position) − `VEC_PlayerLocation`; settle: the rig set's writer.
-                crate::guess_hit!();
                 let avoid = (b.player_is_grinding && b.avoid_grind_collision).then_some(AvoidInputs {
                     position: b.position,
-                    velocity: b.velocity,
+                    delta_translation: PLAYBACK_DELTA_TRANSLATION,
                     player_location: b.player_location,
                     player_velocity: b.player_velocity,
                 });
@@ -803,7 +801,8 @@ impl BotRace {
                 idle.reset();
             }
             b.position = b.idle.as_ref().map_or(Vec3::ZERO, StartIdle::position);
-            (b.velocity, b.factor, b.lead, b.finish_ms, b.removed) = (Vec3::ZERO, 1.0, 0.0, None, false);
+            (b.velocity, b.factor, b.lead, b.height_left) = (Vec3::ZERO, 1.0, 0.0, f32::MAX);
+            (b.finish_ms, b.removed) = (None, false);
             (b.kept, b.ended, b.entry, b.present) = (None, None, None, false);
             (b.trigger_wipeout, b.player_is_grinding, b.contacts) = (false, false, 0);
             (b.avoid_grind_collision, b.player_location, b.player_velocity) = (false, Vec3::ZERO, Vec3::ZERO);

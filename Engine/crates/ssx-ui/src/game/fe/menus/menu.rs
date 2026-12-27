@@ -53,15 +53,21 @@ pub fn ground_tutorial_done(fe: &FrontEnd) -> bool {
     fe.profile.drop_state(GROUND_TUTORIAL) == ssx_assets::career::profile::DropState::Completed
 }
 
+pub fn write_flow_flags(fe: &FrontEnd, env: &mut FeEnv) -> bool {
+    use crate::game::value_names::ui_key;
+    let unlocked = ground_tutorial_done(fe);
+    env.values.set_bool(ui_key("FLOW_RecieveNotifications"), true);
+    env.values.set_bool(ui_key("FLOW_CampaignMenuEnabled"), true);
+    env.values.set_bool(ui_key("FLOW_ExploreMenuEnabled"), unlocked);
+    env.values.set_bool(ui_key("FLOW_GlobalEventsMenuEnabled"), unlocked);
+    unlocked
+}
+
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.menu.locked = false;
     fe.set_game_mode(env, -1);
     fe.set_screen(screens::id::MAIN_MENU);
-    let unlocked = ground_tutorial_done(fe);
-    env.values.set_bool(crate::game::values::id::FLOW_RECEIVE_NOTIFICATIONS, true);
-    env.values.set_bool(0xA1, true);
-    env.values.set_bool(0xA2, unlocked);
-    env.values.set_bool(0xA3, unlocked);
+    let unlocked = write_flow_flags(fe, env);
     if unlocked {
         fe.profile.add_persistent_stat("TutorialComplete", 1);
         let id = ssx_physics::stats::stat_id(fe.executable, "TutorialComplete").unwrap_or_default();

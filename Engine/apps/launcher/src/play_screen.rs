@@ -162,6 +162,8 @@ impl Launcher {
                     self.use_data_folder(place.folder);
                 }
             }
+            Intent::InstallTuFile => self.install_tu_from(ctx, false),
+            Intent::InstallTuFolder => self.install_tu_from(ctx, true),
         }
     }
 
@@ -185,6 +187,7 @@ impl Launcher {
             PlayState::Update => self.begin_update(ctx),
             PlayState::UpdFailed => self.retry_update(ctx),
             PlayState::WaitServer if !self.flow.stopping_server => self.stop_server_for_update(),
+            PlayState::TitleUpdate | PlayState::TuFailed => self.download_tu(ctx),
             _ => {}
         }
     }
@@ -261,6 +264,8 @@ impl Launcher {
             }
             Action::PlayInstead | Action::Retry => {}
             Action::RetryUpdate => self.retry_update(ctx),
+            Action::InstallTuFile => self.install_tu_from(ctx, false),
+            Action::CancelTuDownload => self.cancel_tu_download(),
             Action::CopyReason => {
                 if let Some(crate::update_flow::Phase::Failed { text, detail, .. }) = self.update_phase() {
                     ctx.copy_text(detail.map_or(text.clone(), |detail| format!("{text}\n{detail}")));

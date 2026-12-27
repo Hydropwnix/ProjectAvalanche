@@ -155,6 +155,20 @@ fn a_pause_holds_the_clock_but_not_the_results_after_the_finish() {
 }
 
 #[test]
+fn a_head_to_head_event_never_loops_after_its_finish() {
+    for (survive, free_ride) in [(true, false), (false, true), (true, true)] {
+        let mut m = race(vec![1]);
+        if survive {
+            m.setup.event_type = Some(EventType::SurviveToDeath);
+        }
+        m.setup.free_ride = free_ride;
+        assert!(m.loops_after_finish(), "survive {survive}, Freeride {free_ride}");
+        m.setup.head_to_head = true;
+        assert!(!m.loops_after_finish(), "survive {survive}, Freeride {free_ride}: head-to-head");
+    }
+}
+
+#[test]
 fn a_free_ride_keeps_its_events_finish_and_loops_after_it() {
     let mut m = race(vec![1]);
     m.setup.free_ride = true;

@@ -33,7 +33,6 @@ pub fn level_frame(
     mut commands: Commands,
     time: Res<Time>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
-    (pads, slots): (Query<(Entity, &Gamepad)>, Res<game_mode::PadSlots>),
     level: Option<ResMut<LevelGame>>,
     ride: Option<ResMut<Ride>>,
     mut ui: ResMut<GameUiRes>,
@@ -70,9 +69,7 @@ pub fn level_frame(
             if let Some(mut uploads) = uploads {
                 info!("{}", crate::render::uploads::finish(&mut uploads));
             }
-            ui.values.set_bool(ssx_ui::game::values::id::READY, true);
-            ui.fe_call(ssx_ui::game::fe::pads::hud_ready);
-            ui.fe_call(ssx_ui::game::fe::flow::hud_ready);
+            ui.hud_ready();
             // PORT(choice): the world drawn for `DRAWN_FRAMES` frames stands for the camera's streaming query finding
             // its entries resident (0x824D1998 +0x74, 0x82980620; 0x824D0A00 / 0x824D1AC8 only place it in the level's
             // start); the port does not stream the level from a disc.
@@ -146,7 +143,7 @@ pub fn level_frame(
         None => {}
     }
     if l.takes_input() {
-        pause_input(&mut commands, l, ui, keys.bypass_change_detection(), &pads, &slots);
+        pause_input(&mut commands, l, ui, keys.bypass_change_detection());
     } else if l.live && l.results_posted {
         results_script(&mut commands, l, ui);
     }
@@ -169,6 +166,9 @@ pub fn level_frame(
         }
         if let Some(m) = music.as_deref() {
             m.restart();
+        }
+        if l.paused {
+            ui.live_events.level_switched_out();
         }
         // PORT(choice): the port posts the pause's end to the audio at a restart, so the next song plays at once (the
         // user's decision, 2026-11-15: keep the music playing) and the speech with it. The console posts none: the
@@ -380,9 +380,7 @@ fn restart_level(
 }
 
 pub(super) fn restart_started(ride: &mut Ride, ui: &mut GameUi) {
-    ui.values.set_bool(ssx_ui::game::values::id::READY, true);
-    ui.fe_call(ssx_ui::game::fe::pads::hud_ready);
-    ui.fe_call(ssx_ui::game::fe::flow::hud_ready);
+    ui.hud_ready();
     ui.fe_call(ssx_ui::game::fe::flow::stream_ready);
     ride.hold = false;
     info!("level: the event starts over");
@@ -401,14 +399,7 @@ fn results_script(commands: &mut Commands, l: &mut LevelGame, ui: &mut GameUi) {
     }
 }
 
-fn pause_input(
-    commands: &mut Commands,
-    l: &mut LevelGame,
-    ui: &mut GameUi,
-    keys: &mut ButtonInput<KeyCode>,
-    pads: &Query<(Entity, &Gamepad)>,
-    slots: &game_mode::PadSlots,
-) {
+fn pause_input(commands: &mut Commands, l: &mut LevelGame, ui: &mut GameUi, keys: &mut ButtonInput<KeyCode>) {
     if l.script_a_until.is_some_and(|t| l.clock >= t) {
         keys.release(KeyCode::Space);
         l.script_a_until = None;
@@ -422,8 +413,6 @@ fn pause_input(
         l.script_bumper_until = None;
     }
     let typing = ui.text_focused();
-    let pad_start = pads.iter().any(|(e, p)| p.just_pressed(GamepadButton::Start) && slots.device(e).is_some());
-    let mut start = pad_start || (!typing && keys.just_pressed(KeyCode::Escape));
     let mut script_presses = Vec::new();
     while l.script.first().is_some_and(|(t, _)| *t <= l.clock) {
         match l.script.remove(0).1 {
@@ -450,7 +439,6 @@ fn pause_input(
             }
             Step::Press(b) => {
                 info!("level: press {b:?} (script), UI frame {}", l.ui_frames);
-                start |= b == Button::Start;
                 script_presses.push(b);
             }
             Step::Hold(b, down) => {
@@ -533,5 +521,4 @@ fn pause_input(
     for b in presses {
         ui.press(ssx_ui::game::input::SCRIPT_DEVICE, b);
     }
-    ui.game_input(start && !ui.chat_held());
 }

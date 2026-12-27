@@ -16,6 +16,7 @@ pub use defs::*;
 pub use finish_message::FinishMessage;
 pub use results::Ranking;
 pub use ssx_rules::results::{GhostEntry, PADDING_CHARACTER, ResultsFlow, RunEnd, WorldTourRule};
+pub use update::racer_course_inputs;
 
 pub use ssx_rules::course::{Course, SPLIT_TOP_OFFSET, SPLITS};
 
@@ -141,6 +142,7 @@ pub struct RacerProgress {
     pub clock_ms: u32,
     pub descent: f32,
     pub descent_lead: f32,
+    pub height_left: f32,
 }
 
 impl Default for RacerProgress {
@@ -154,6 +156,7 @@ impl Default for RacerProgress {
             clock_ms: 0,
             descent: 0.0,
             descent_lead: 0.0,
+            height_left: f32::MAX,
         }
     }
 }

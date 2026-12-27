@@ -180,11 +180,77 @@ pub fn find(big_root: &Path, rel: &str) -> Option<PathBuf> {
 
 pub fn find_in(roots: &[PathBuf], big_root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = checked(rel)?;
+    if is_loc_database(&rel) {
+        return loc_database_in(roots, big_root, &rel);
+    }
+    chain_file(roots, big_root, &rel)
+}
+
+fn chain_file(roots: &[PathBuf], big_root: &Path, rel: &str) -> Option<PathBuf> {
     roots
         .iter()
-        .find_map(|r| overlay_file(r, &rel))
-        .or_else(|| title_update_file(&rel))
-        .or_else(|| base_file(big_root, &rel))
+        .find_map(|r| overlay_file(r, rel))
+        .or_else(|| title_update_file(rel))
+        .or_else(|| base_file(big_root, rel))
+}
+
+const LOC_VERSION_FILE: &str = "data/xenon/loc/locdb_ver.txt";
+const TITLE_UPDATE_3_02: u32 = 0x0302;
+const MAX_LOC_VERSION_BYTES: u64 = 4096;
+
+fn is_loc_database(rel: &str) -> bool {
+    const DIR: &[u8] = b"data/xenon/loc/";
+    let b = rel.as_bytes();
+    b.len() > DIR.len() + 3
+        && b[..DIR.len()].eq_ignore_ascii_case(DIR)
+        && b[b.len() - 3..].eq_ignore_ascii_case(b".db")
+        && !b[DIR.len()..].contains(&b'/')
+}
+
+pub fn loc_database(big_root: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = checked(rel)?;
+    loc_database_in(&overlays(), big_root, &rel)
+}
+
+fn loc_database_in(roots: &[PathBuf], big_root: &Path, rel: &str) -> Option<PathBuf> {
+    if title_update_version() != Some(TITLE_UPDATE_3_02) {
+        return chain_file(roots, big_root, rel);
+    }
+    let version_at = |roots: &[PathBuf]| chain_file(roots, big_root, LOC_VERSION_FILE).map_or(0, |p| read_version(&p));
+    let (mut loaded, mut file) = (0, None);
+    for at in [&[][..], roots] {
+        let version = version_at(at);
+        if version > loaded {
+            file = chain_file(at, big_root, rel);
+            loaded = version;
+        }
+    }
+    file
+}
+
+fn read_version(path: &Path) -> u32 {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else { return 0 };
+    let mut bytes = Vec::new();
+    // PORT(choice): the version file is read up to 4096 bytes (the update's is 1 byte: `1`); a longer file's number
+    // must start within them. The console read the whole file into a string (0x824C7DD8) before it parsed it.
+    if file.take(MAX_LOC_VERSION_BYTES).read_to_end(&mut bytes).is_err() {
+        return 0;
+    }
+    loc_version(&bytes)
+}
+
+fn loc_version(text: &[u8]) -> u32 {
+    let mut rest = text.iter().copied().skip_while(|b| matches!(b, b'\t'..=b'\r' | b' ' | 0xA0)).peekable();
+    let negative = rest.next_if(|b| matches!(b, b'+' | b'-')) == Some(b'-');
+    let mut value: Option<u64> = None;
+    for b in rest.take_while(u8::is_ascii_digit) {
+        let d = u64::from(b - b'0');
+        value = Some(value.map_or(d, |v| v.checked_mul(10).and_then(|v| v.checked_add(d)).unwrap_or(u64::MAX)));
+    }
+    let Some(v) = value else { return 0 };
+    let v = if negative { v.wrapping_neg() } else { v } as u32;
+    if v == u32::MAX { 0 } else { v }
 }
 
 pub fn find_all(big_root: &Path, rel: &str) -> Vec<PathBuf> {
@@ -368,8 +434,8 @@ mod tests {
         for d in [&base, &pkg, &tu] {
             std::fs::create_dir_all(d).unwrap();
         }
-        std::fs::create_dir_all(base.join("data0/data/xenon/loc")).unwrap();
-        std::fs::write(base.join("data0/data/xenon/loc/eng_us.db"), b"disc").unwrap();
+        std::fs::create_dir_all(base.join("data0/data/common/stats")).unwrap();
+        std::fs::write(base.join("data0/data/common/stats/awards.lua"), b"disc").unwrap();
         std::fs::create_dir_all(base.join("data0/data/xenon/gameexplorer/alps0101")).unwrap();
         std::fs::create_dir_all(base.join("data0/data/xenon/gameexplorer/newzeal0901")).unwrap();
         std::fs::write(
@@ -377,24 +443,24 @@ mod tests {
             b"disc boundary",
         )
         .unwrap();
-        std::fs::create_dir_all(pkg.join("data/xenon/loc")).unwrap();
-        std::fs::write(pkg.join("data/xenon/loc/eng_us.db"), b"dlc").unwrap();
+        std::fs::create_dir_all(pkg.join("data/common/stats")).unwrap();
+        std::fs::write(pkg.join("data/common/stats/awards.lua"), b"dlc").unwrap();
         std::fs::create_dir_all(pkg.join("data/xenon/gameexplorer/japan1101")).unwrap();
-        std::fs::create_dir_all(tu.join("data/xenon/loc")).unwrap();
-        std::fs::write(tu.join("data/xenon/loc/eng_us.db"), b"tu").unwrap();
+        std::fs::create_dir_all(tu.join("data/common/stats")).unwrap();
+        std::fs::write(tu.join("data/common/stats/awards.lua"), b"tu").unwrap();
         std::fs::create_dir_all(tu.join("data/xenon/gameexplorer/newzeal0901")).unwrap();
         std::fs::write(tu.join("data/xenon/gameexplorer/newzeal0901/newzeal0901_track_boundary.spdt"), b"boundary")
             .unwrap();
         set_overlays(vec![pkg.clone()]);
         set_title_update(Some(TitleUpdateMount { root: tu.clone(), version: 0x0302 }));
         assert_eq!(title_update_version(), Some(0x0302));
-        assert_eq!(read(&base, "data/xenon/loc/eng_us.db").unwrap(), b"dlc");
-        assert_eq!(overlay_only("data/xenon/loc/eng_us.db").unwrap(), pkg.join("data/xenon/loc/eng_us.db"));
-        let all = find_all(&base, "data/xenon/loc/eng_us.db");
+        assert_eq!(read(&base, "data/common/stats/awards.lua").unwrap(), b"dlc");
+        assert_eq!(overlay_only("data/common/stats/awards.lua").unwrap(), pkg.join("data/common/stats/awards.lua"));
+        let all = find_all(&base, "data/common/stats/awards.lua");
         assert_eq!(all.len(), 3);
-        assert_eq!(all[0], pkg.join("data/xenon/loc/eng_us.db"));
-        assert_eq!(all[1], tu.join("data/xenon/loc/eng_us.db"));
-        assert_eq!(all[2], base.join("data0/data/xenon/loc/eng_us.db"));
+        assert_eq!(all[0], pkg.join("data/common/stats/awards.lua"));
+        assert_eq!(all[1], tu.join("data/common/stats/awards.lua"));
+        assert_eq!(all[2], base.join("data0/data/common/stats/awards.lua"));
         assert_eq!(
             overlay_track_file("newzeal0901", "newzeal0901_track_boundary.spdt").unwrap(),
             tu.join("data/xenon/gameexplorer/newzeal0901/newzeal0901_track_boundary.spdt")
@@ -405,10 +471,10 @@ mod tests {
         );
         assert_eq!(track_dir(&base, "japan1101").unwrap(), pkg.join("data/xenon/gameexplorer/japan1101"));
         set_overlays(Vec::new());
-        assert_eq!(read(&base, "data/xenon/loc/eng_us.db").unwrap(), b"tu");
+        assert_eq!(read(&base, "data/common/stats/awards.lua").unwrap(), b"tu");
         set_title_update(None);
         assert_eq!(title_update_version(), None);
-        assert_eq!(read(&base, "data/xenon/loc/eng_us.db").unwrap(), b"disc");
+        assert_eq!(read(&base, "data/common/stats/awards.lua").unwrap(), b"disc");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -428,5 +494,66 @@ mod tests {
         assert_eq!(track_dir(&dir.join("base"), "../escape"), None);
         set_overlays(Vec::new());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_localizer_s_table_follows_the_executable_s_version_gate() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = scratch("loc");
+        let (base, pkg, tu) = (dir.join("base"), dir.join("pkg"), dir.join("tu"));
+        let put = |root: &Path, rel: &str, bytes: &[u8]| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let table = "data/xenon/loc/eng_us.db";
+        put(&base, "bootcache/data/xenon/loc/eng_us.db", b"disc");
+        put(&pkg, table, b"dlc");
+        put(&tu, table, b"tu");
+        put(&tu, LOC_VERSION_FILE, b"1");
+        let at = |rel: &str| read(&base, rel).ok();
+        set_overlays(vec![pkg.clone()]);
+        set_title_update(None);
+        assert_eq!(at(table).as_deref(), Some(&b"dlc"[..]));
+        set_title_update(Some(TitleUpdateMount { root: tu.clone(), version: 0x0102 }));
+        assert_eq!(at(table).as_deref(), Some(&b"dlc"[..]));
+        set_title_update(Some(TitleUpdateMount { root: tu.clone(), version: 0x0302 }));
+        assert_eq!(at(table).as_deref(), Some(&b"tu"[..]));
+        assert_eq!(find_in(std::slice::from_ref(&pkg), &base, table), Some(tu.join(table)));
+        assert_eq!(find_all(&base, table).len(), 3);
+        put(&pkg, LOC_VERSION_FILE, b"2");
+        assert_eq!(at(table).as_deref(), Some(&b"dlc"[..]));
+        put(&pkg, LOC_VERSION_FILE, b"1");
+        assert_eq!(at(table).as_deref(), Some(&b"tu"[..]));
+        set_overlays(Vec::new());
+        assert_eq!(at(table).as_deref(), Some(&b"tu"[..]));
+        std::fs::remove_file(tu.join(LOC_VERSION_FILE)).unwrap();
+        assert_eq!(at(table), None);
+        set_title_update(None);
+        assert_eq!(at(table).as_deref(), Some(&b"disc"[..]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_version_file_reads_as_the_console_s_parse() {
+        for (text, version) in [
+            (&b"1"[..], 1),
+            (b"", 0),
+            (b"x1", 0),
+            (b" \t\n\x0b\x0c\r\xa012abc", 12),
+            (b"+3", 3),
+            (b"+-3", 0),
+            (b"-1", 0),
+            (b"-2", 0xFFFF_FFFE),
+            (b"4294967295", 0),
+            (b"4294967296", 0),
+            (b"4294967297", 1),
+            (b"18446744073709551615", 0),
+            (b"99999999999999999999999", 0),
+            (b"7\x002", 7),
+            (b"\x007", 0),
+        ] {
+            assert_eq!(loc_version(text), version, "{text:?}");
+        }
     }
 }

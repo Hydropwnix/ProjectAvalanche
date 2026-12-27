@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 // PORT(choice): 5 s, doubled per failure up to 5 min, each wait spread by ±20 % so that players do not come back all at
@@ -5,6 +6,46 @@ use std::time::{Duration, Instant};
 pub const FIRST_WAIT: Duration = Duration::from_secs(5);
 pub const MAX_WAIT: Duration = Duration::from_secs(300);
 const SPREAD_PERCENT: u64 = 20;
+
+#[derive(Clone, Default)]
+pub struct Backoff(Option<Driven>);
+
+#[derive(Clone)]
+struct Driven {
+    clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+    spread: u64,
+}
+
+impl Backoff {
+    // PORT(choice): the port's end-to-end test runs drive the client's backoff: a run is
+    // repeatable only when the backoff's wait does not depend on the machine's load and a random number; a player's
+    // client keeps the system's clock and the random spread (`Backoff::default`). The console had Blaze's reconnects and
+    // no such client.
+    pub fn driven(clock: Arc<dyn Fn() -> Instant + Send + Sync>, spread: u64) -> Self {
+        Self(Some(Driven { clock, spread }))
+    }
+
+    pub(crate) fn now(&self) -> Instant {
+        self.0.as_ref().map_or_else(Instant::now, |d| (d.clock)())
+    }
+
+    pub(crate) fn spread(&self) -> u64 {
+        if let Some(d) = &self.0 {
+            return d.spread;
+        }
+        let mut spread = [0u8; 8];
+        getrandom::fill(&mut spread).map_or(0, |()| u64::from_le_bytes(spread))
+    }
+}
+
+impl std::fmt::Debug for Backoff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            None => f.write_str("Backoff::system"),
+            Some(d) => write!(f, "Backoff::driven(spread {})", d.spread),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -110,5 +151,17 @@ mod tests {
         link.signed_in();
         assert_eq!(link.state(), State::Connecting);
         assert_eq!(Link::new(false).state(), State::SignedOut);
+    }
+
+    #[test]
+    fn a_driven_backoff_waits_on_its_own_clock_by_its_spread() {
+        let t0 = Instant::now();
+        let backoff = Backoff::driven(Arc::new(move || t0 + Duration::from_secs(7)), 1000);
+        assert_eq!((backoff.now(), backoff.spread()), (t0 + Duration::from_secs(7), 1000));
+        let mut link = Link::new(true);
+        link.unreachable(backoff.now(), backoff.spread());
+        let State::Unreachable { retry_at, .. } = link.state() else { panic!("unreachable") };
+        assert_eq!(retry_at, t0 + Duration::from_secs(12), "5 s: its 4 s and the spread's 1000 of 2001 ms");
+        assert!(Backoff::default().now() >= t0, "the system's clock");
     }
 }

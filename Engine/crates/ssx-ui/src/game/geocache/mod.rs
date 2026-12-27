@@ -22,6 +22,8 @@ mod grant_tests;
 #[cfg(test)]
 mod hostile_tests;
 #[cfg(test)]
+mod mark_tests;
+#[cfg(test)]
 mod panel_tests;
 #[cfg(test)]
 mod placed_tests;
@@ -115,8 +117,8 @@ pub fn drop_key(career: &ssx_assets::career::CareerDb, ui_drop: u32) -> u32 {
 }
 
 pub fn drop_ids(career: &ssx_assets::career::CareerDb, ui_drop: u32) -> (u32, u32) {
-    let track = career.event(ui_drop).and_then(|e| career.drop(e.drop)).map_or("", |d| d.track.as_str());
-    (track_key(track), drop_key(career, ui_drop))
+    let track = career.event(ui_drop).and_then(|e| career.drop(e.drop)).map_or(0, |d| track_key(&d.track));
+    (track, drop_key(career, ui_drop))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

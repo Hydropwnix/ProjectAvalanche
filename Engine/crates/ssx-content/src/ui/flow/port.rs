@@ -31,6 +31,8 @@ pub const FILES: &[PortFile] = port_flow![
     false "viewmodels/datadefinitions/avamodspause.dd",
     false "viewmodels/datadefinitions/avaphotopause.dd",
     false "viewmodels/datadefinitions/avascreenback.dd",
+    false "views/ava_quitback.json",
+    false "viewmodels/avaquitback.vm",
     false "viewmodels/datadefinitions/avakeyboard.dd",
     false "viewmodels/datadefinitions/avahub.dd",
     false "viewmodels/datadefinitions/avamaps.dd",

@@ -110,10 +110,15 @@ pub fn request(d: &Definition, h2h: Option<HeadToHeadCreate>) -> Result<CreateEv
 }
 
 impl LiveEvents {
-    pub fn create(&mut self, p: &mut Parts<'_>, d: &Definition) {
+    pub fn create(&mut self, p: &mut Parts<'_>, d: &Definition, own_running: u32) {
         let own = p.me.map(|m| m.name.as_str().to_owned()).unwrap_or_default();
         let owned = |e: &&super::cache::Entry| e.name == own;
-        if self.cache.entries.iter().filter(owned).count() >= 3 {
+        // PORT(choice): the create refuses (code 2) at `own_running` own events, the limit the port's service tells in
+        // the client config (its key max_own_running, the live setting liveevents.max_own_running: taken when 1 to 9,
+        // else, and without a config or the key, 3; ClientConfig::own_running), so a creator makes as many as the
+        // port's operator allows and the game refuses past the service's own limit before it sends; the console's
+        // client refused a fourth own event (0x8242B098, a fixed 3: three own cache entries give code 2, nothing sent).
+        if self.cache.entries.iter().filter(owned).count() >= own_running as usize {
             self.messages.push(Message::CreateResult(2));
             return;
         }

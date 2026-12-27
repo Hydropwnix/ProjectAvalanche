@@ -6,6 +6,7 @@ fn e54aeb82() -> CatchUpCurve {
     CatchUpCurve::new(xs.into_iter().zip(ys).collect()).expect("the disc's curve")
 }
 
+mod catchup;
 mod hostile;
 mod storage;
 
@@ -128,7 +129,7 @@ fn a_curve_that_could_overflow_is_refused_and_the_bounds_evaluate_finite() {
 fn the_time_scale_selects_as_the_console_does() {
     let avoid = |position: Vec3| AvoidInputs {
         position,
-        velocity: Vec3::ZERO,
+        delta_translation: PLAYBACK_DELTA_TRANSLATION,
         player_location: Vec3::ZERO,
         player_velocity: Vec3::ZERO,
     };
@@ -229,15 +230,38 @@ fn playback_time_scale_pulls_to_one_and_avoids() {
     assert_eq!(playback_time_scale(1.0, None), (1.0, true));
     let a = AvoidInputs {
         position: Vec3::new(4.0, 0.0, 0.0),
-        velocity: Vec3::new(-1.0, 0.0, 0.0),
+        delta_translation: PLAYBACK_DELTA_TRANSLATION,
         player_location: Vec3::ZERO,
         player_velocity: Vec3::new(1.0, 0.0, 0.0),
     };
     let (s, o) = playback_time_scale(1.0, Some(a));
     assert!((s - (1.0 + 1.0 / 3.0)).abs() < 1e-6 && !o, "towards 3 at 1/(1 + 2): {s}");
-    let b = AvoidInputs { player_velocity: Vec3::new(-0.2, 0.0, 0.0), velocity: Vec3::new(-1.0, 0.0, 0.0), ..a };
-    let (s, _) = playback_time_scale(1.0, Some(b));
+    let b = AvoidInputs { player_velocity: Vec3::new(-0.2, 0.0, 0.0), ..a };
+    assert_eq!(playback_time_scale(1.0, Some(b)), (1.0, true));
+    let c = AvoidInputs { delta_translation: Vec3::new(-1.0, 0.0, 0.0), ..b };
+    let (s, _) = playback_time_scale(1.0, Some(c));
     assert!((s - (1.0 - 1.0 / 3.0)).abs() < 1e-6, "towards 0: {s}");
+}
+
+#[test]
+fn the_avoid_branch_with_the_consumed_delta_never_slows_the_ghost() {
+    for i in 0..24 {
+        for j in 0..24 {
+            for k in 0..5 {
+                let angle = |n: i32| n as f32 * std::f32::consts::TAU / 24.0;
+                let position = Vec3::new(angle(i).cos(), (k - 2) as f32 * 0.5, angle(i).sin()) * 6.0;
+                let player_velocity = Vec3::new(angle(j).cos(), -0.3, angle(j).sin()) * (0.2 + k as f32);
+                let a = AvoidInputs {
+                    position,
+                    delta_translation: PLAYBACK_DELTA_TRANSLATION,
+                    player_location: Vec3::ZERO,
+                    player_velocity,
+                };
+                let (s, _) = playback_time_scale(1.0, Some(a));
+                assert!(s >= 1.0, "{position} {player_velocity}: {s}");
+            }
+        }
+    }
 }
 
 #[test]

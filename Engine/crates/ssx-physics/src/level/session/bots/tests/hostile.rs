@@ -27,7 +27,7 @@ fn pose(p: [f32; 3]) -> GhostPose {
     }
 }
 
-fn replay(at: Vec3, edit: impl FnOnce(&mut [f32], &mut [GhostPose])) -> GhostReplay {
+pub(super) fn replay(at: Vec3, edit: impl FnOnce(&mut [f32], &mut [GhostPose])) -> GhostReplay {
     let times: Vec<f32> = (0..30u8).map(|k| f32::from(k) / 3.0).collect();
     let points: Vec<[f32; 3]> = (0..30u8).map(|k| (at + Vec3::new(3.0, 0.0, 0.1 * f32::from(k))).to_array()).collect();
     let (mut gmpy_times, mut poses) = (times.clone(), points.iter().map(|&p| pose(p)).collect::<Vec<_>>());
@@ -42,7 +42,7 @@ fn replay(at: Vec3, edit: impl FnOnce(&mut [f32], &mut [GhostPose])) -> GhostRep
     }
 }
 
-fn flow() -> Arc<WipeoutFlow> {
+pub(super) fn flow() -> Arc<WipeoutFlow> {
     let idle = WipeoutNode {
         name: "idle".into(),
         entry: Vec::new(),
@@ -161,7 +161,7 @@ fn hostile_cases() -> Vec<Hostile> {
     ]
 }
 
-fn end_volume(at: Vec3) -> crate::triggers::TriggerVolume {
+pub(super) fn end_volume(at: Vec3) -> crate::triggers::TriggerVolume {
     use crate::triggers::{IG_TRIGGER, TriggerScope, TriggerVolume, VolumeShape, interaction_mask};
     TriggerVolume {
         name: "end".into(),

@@ -173,6 +173,7 @@ impl GameUi {
         }
         let clip = Clip::bind(cx, path);
         let mut nav_events = Vec::new();
+        let head_to_head = self.head_to_head_event();
         let mut env = HudEnv {
             values: &mut self.values,
             loc: &mut self.loc,
@@ -182,6 +183,7 @@ impl GameUi {
             gear: self.gear,
             icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
             posts: &mut hud::NoHandlers,
+            head_to_head,
         };
         if provider == fe::raceresults::PROVIDER {
             if let Some(front) = self.fe.as_mut()
@@ -249,6 +251,7 @@ impl GameUi {
 
     pub(super) fn hint_panel(&mut self, construct: bool) {
         let mut nav_events = Vec::new();
+        let head_to_head = self.head_to_head_event();
         let mut env = HudEnv {
             values: &mut self.values,
             loc: &mut self.loc,
@@ -258,6 +261,7 @@ impl GameUi {
             gear: self.gear,
             icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
             posts: &mut hud::NoHandlers,
+            head_to_head,
         };
         if construct {
             self.hud.hint = hud::hint::HintPanel::construct(&mut env);

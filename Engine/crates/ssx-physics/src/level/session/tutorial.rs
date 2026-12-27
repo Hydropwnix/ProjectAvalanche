@@ -210,6 +210,7 @@ mod tests {
         message: crate::objectives::DropMessage,
         ui: BTreeMap<u16, bool>,
         effects: Vec<Effect>,
+        head_to_head: Option<bool>,
     }
 
     fn id(name: &str) -> u16 {
@@ -236,6 +237,9 @@ mod tests {
         }
         fn drop_message(&mut self) -> Option<crate::objectives::DropMessage> {
             Some(self.message.clone())
+        }
+        fn head_to_head_event(&mut self) -> Option<bool> {
+            self.head_to_head
         }
         fn effect(&mut self, _o: &Name, e: &Effect) {
             self.t.effect(e);
@@ -285,7 +289,7 @@ EndObjective()
             title: "TXT_TITLE".into(),
             body: "TXT_BODY".into(),
             seconds: 0.0,
-            parameter: 1000,
+            parameter: Some(1000),
         };
         assert_eq!(w.effects, [shown]);
         assert!(
@@ -342,6 +346,33 @@ EndObjective()
         let (mut r, mut w) = load_message(W::default());
         step(&mut r, &mut w);
         assert!(w.effects.is_empty() && r.objective("ObjectiveMessage").is_some_and(|o| o.complete()));
+    }
+
+    #[test]
+    fn a_head_to_head_event_shows_the_ready_up_text() {
+        let ready = id("BLN_IsNisReadyLoop");
+        let shown = |head_to_head: Option<bool>| {
+            let (mut r, mut w) = load_message(W { head_to_head, ..message_world(0) });
+            w.state.insert(ready, GsValue::Bool(true));
+            w.ui.insert(crate::objectives::UI_HUD_READY, true);
+            r.update(0.5, &mut w);
+            w.effects
+        };
+        let h2h = Effect::ObjectiveMessage {
+            title: "TXT_TITLE".into(),
+            body: "TXT_H2H_READY_UP_HUD_TUTORIAL".into(),
+            seconds: 0.0,
+            parameter: None,
+        };
+        assert_eq!(shown(Some(true)), [h2h]);
+        let drop = Effect::ObjectiveMessage {
+            title: "TXT_TITLE".into(),
+            body: "TXT_BODY".into(),
+            seconds: 0.0,
+            parameter: Some(1000),
+        };
+        assert_eq!(shown(Some(false)), std::slice::from_ref(&drop));
+        assert_eq!(shown(None), [drop], "a world without the title update's test: the drop's body");
     }
 
     const SCRIPT: &str = r#"

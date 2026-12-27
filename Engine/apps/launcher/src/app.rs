@@ -372,6 +372,12 @@ impl Launcher {
             self.launch_error = Some("not started: an update is being put in place. Start the launcher again".into());
             return;
         }
+        if program.is_game()
+            && let Some(why) = self.tu_blocker()
+        {
+            self.launch_error = Some(why.into());
+            return;
+        }
         if !inv.program.is_file() {
             let path = inv.program.display();
             self.launch_error = Some(if program.is_game() {

@@ -176,3 +176,60 @@ fn the_payload_s_double_is_taken_as_fctidz_does() {
 fn param(number: f64) -> crate::game::fe::ActionParam {
     crate::game::fe::ActionParam { number, ..Default::default() }
 }
+
+struct ScriptedNet(Scripted);
+
+impl crate::game::ridernet::RiderNet for ScriptedNet {
+    fn online(&mut self) -> &mut dyn ssx_ridernet_proto::Online {
+        &mut self.0
+    }
+    fn entered(&mut self) -> crate::game::ridernet::Session {
+        crate::game::ridernet::Session::NotSignedIn
+    }
+    fn can_sign_in(&self) -> bool {
+        false
+    }
+    fn begin_sign_in(&mut self) -> Result<(), crate::game::ridernet::SignInFailure> {
+        Ok(())
+    }
+    fn poll_sign_in(&mut self) -> Option<Result<crate::game::ridernet::Session, crate::game::ridernet::SignInFailure>> {
+        None
+    }
+    fn cancel_sign_in(&mut self) {}
+    fn link(&self) -> crate::game::ridernet::Link {
+        crate::game::ridernet::Link::SignedOut
+    }
+    fn connect(&mut self) {}
+    fn frame(&mut self) {}
+}
+
+#[test]
+fn the_cache_s_change_fills_the_row_in_the_game_s_frame() {
+    let mut ui = crate::game::GameUi::for_tests(crate::game::nav::Nav::default());
+    ui.fe = Some(front_end(true));
+    let mut net = Scripted::new();
+    let answer = Presentation { id: "pres".into(), icon: "icon.png".into(), billboard: "bb.png".into() };
+    net.answer::<GetPresentationInformation>(&answer, 0).expect("scripted");
+    ui.set_ridernet(Box::new(ScriptedNet(net)));
+    let mut e = Entry::new(EventId::new(EVENT).expect("an id"));
+    e.drop = DropHandle { collection: DROP, run_time: false, word: 0x77 };
+    e.presentation = "pres".into();
+    e.ends_at = u32::MAX;
+    ui.live_events.cache.entries.push(e);
+    ui.live_events.cache.answered = true;
+    ui.live_events.cache.presentations.ask(ui.ridernet.get().online(), "pres");
+    let mut lib = crate::display::tests::empty_lib();
+    let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
+    ui.update(&mut vm, &mut lib, &mut player, 1.0 / 30.0);
+    let fe = ui.fe.as_mut().expect("the front end");
+    let rows: Vec<(u32, &str, &str)> =
+        fe.feed.sponsored.entries().iter().map(|e| (e.id, e.image.as_str(), e.description.as_str())).collect();
+    assert_eq!(rows, [(0, "bb.png", "TXT_MAINMENU_SPONSOREDEVENT")], "{:?}", fe.log);
+    assert!(fe.log.iter().any(|l| l.ends_with("] live events: DataChanged")), "{:?}", fe.log);
+    let listener = "] 0x7DEE556B → 0x82459570: the sponsored events, 1 element(s)";
+    assert!(fe.log.iter().any(|l| l.ends_with(listener)), "{:?}", fe.log);
+    let row = "[0] eventAdvance=A_MenuSponsoredEvent eventAdvanceParam=0 strDescription=TXT_MAINMENU_SPONSOREDEVENT \
+               strImage=bb.png";
+    assert_eq!(object(fe), [row, "arrEventsList.length=1", "bIsMenuItemList=true"]);
+    assert!(fe.feed.sponsored.take_dirty(), "+0x14D0C for the provider's update");
+}

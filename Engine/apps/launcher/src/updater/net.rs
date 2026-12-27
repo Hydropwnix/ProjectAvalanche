@@ -42,7 +42,7 @@ impl Web {
         Ok(Self::with(addresses, github::tls()?))
     }
 
-    fn with(addresses: Addresses, tls: TlsConfig) -> Self {
+    pub(crate) fn with(addresses: Addresses, tls: TlsConfig) -> Self {
         let agent: Agent = Agent::config_builder()
             .timeout_connect(Some(CONNECT))
             .timeout_resolve(Some(CONNECT))

@@ -52,7 +52,8 @@ impl Launcher {
         }
         let big = self.settings.big_root();
         let profiles_read = !self.profiles.busy() && self.profiles.snapshot.is_some();
-        if profiles_read && std::mem::take(&mut self.auto_play_pending) {
+        let tu_read = self.tu.has_3_02().is_some();
+        if profiles_read && tu_read && std::mem::take(&mut self.auto_play_pending) {
             let link = self.link.take();
             self.start_game(ctx, |s, id| match &link {
                 Some(link) => command::game_with_link(s, &big, id, link),
@@ -276,6 +277,9 @@ impl eframe::App for Launcher {
         }
         if self.tu.poll() || self.tu.needs_refresh(&self.tu_root, &big) {
             self.refresh_tu(&ctx);
+        }
+        if self.tu.download.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.last_page = self.page;
         let loading = self.gallery.loading;

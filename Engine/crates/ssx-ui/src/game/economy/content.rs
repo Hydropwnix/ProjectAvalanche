@@ -86,7 +86,10 @@ pub struct ContentManager {
     pub records: Vec<Record>,
     pub categories: Vec<Category>,
     pub cart: Vec<u32>,
+    pub dime: bool,
 }
+
+pub const DIME_ATTACHED: u32 = 0xDEA1_2107;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CartCleared {
@@ -171,8 +174,12 @@ impl ContentManager {
         self.added();
     }
 
+    pub fn attach_dime(&mut self) {
+        self.dime = true;
+    }
+
     pub fn clear_cart(&mut self, user: i32) -> CartCleared {
-        let result = if (user as u32) < 4 { 0 } else { -1 };
+        let result = if !self.dime || (user as u32) >= 4 { -1 } else { 0 };
         if result >= 0 {
             self.cart.clear();
             self.added();

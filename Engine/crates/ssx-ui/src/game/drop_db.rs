@@ -188,11 +188,3 @@ pub fn notices_posted(fe: &mut crate::game::fe::FrontEnd, cache: &EventCache, no
         }
     }
 }
-
-pub fn live_message(
-    fe: &mut crate::game::fe::FrontEnd,
-    cache: &EventCache,
-    message: &crate::game::liveevents::Message,
-) -> bool {
-    matches!(message, crate::game::liveevents::Message::DataChanged) && controller_rebuild(fe, cache).is_some()
-}

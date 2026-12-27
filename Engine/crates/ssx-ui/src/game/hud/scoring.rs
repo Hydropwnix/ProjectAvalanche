@@ -812,6 +812,7 @@ mod tests {
             gear: [false; 15],
             icons: Default::default(),
             posts: &mut crate::game::hud::NoHandlers,
+            head_to_head: false,
         };
         let dt = 1.0 / 30.0;
         let mut s = Scoring::default();
@@ -869,6 +870,7 @@ mod tests {
             gear: [false; 15],
             icons: Default::default(),
             posts: &mut crate::game::hud::NoHandlers,
+            head_to_head: false,
         };
         let clip = Clip::resolve(&mut cx, "_level0.mcScoring").expect("the placed instance");
         let mut s = Scoring::default();

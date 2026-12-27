@@ -636,6 +636,42 @@
           }
         ]
       }
+    },
+    {
+      "parent": "root",
+      "state": {
+        "name": "avaquitback",
+        "initial": {"targets": ["avaquitback_off"]},
+        "type": "state",
+        "states": [
+          {
+            "name": "avaquitback_on",
+            "type": "state",
+            "onEnter": [
+              ["loadView", ["avaquitback"]]
+            ],
+            "onExit": [
+              ["unloadView", ["avaquitback"]]
+            ],
+            "transitions": [
+              {
+                "event": "ava_quitback_disable",
+                "targets": ["avaquitback_off"]
+              }
+            ]
+          },
+          {
+            "name": "avaquitback_off",
+            "type": "state",
+            "transitions": [
+              {
+                "event": "ava_quitback_enable",
+                "targets": ["avaquitback_on"]
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "transitions": [

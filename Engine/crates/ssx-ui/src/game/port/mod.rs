@@ -102,6 +102,17 @@ pub const FILES: &[(&str, &str)] = port_files![
     // has no camera.
     "viewmodels/datadefinitions/avaphotopause.dd",
     "viewmodels/datadefinitions/avascreenback.dd",
+    // PORT(choice): the prompt is a view of the port's own over the quit's loading screen (`ava_quitback`, no
+    // provider, loaded by the overlay's root region `avaquitback` on `ava_quitback_enable` while the way out listens):
+    // one callout, the disc's back glyph with `TXT_BACK`, at (1080, 544), right of the picture and 11 px above the Pro
+    // Tip band (`equipmentloading.gfx`: the band from y 583 across the stage holds the bottom left where the port's
+    // screens put their callouts, (90, 634); the tips' texts and controls reach y 560 on the left; the busy icon's
+    // "Loading" stands in the band's right end), moved 136 px left on 4:3 as the disc's right-hand clips; on the
+    // layer of the NIS prompt (`LAYER_HUD_NISPROMPT`, below the popups'), which the quit staging's own entry turns off
+    // (`invoke(nisprompt_disable)`) and only a level's HUD uses; a layer holds one view. The loading screen has no
+    // prompt of its own (`equipmentloading.gfx` names no callout bar), and the console no way out there.
+    "views/ava_quitback.json",
+    "viewmodels/avaquitback.vm",
     "popups/ava_mods_confirm.pop",
     "popups/ava_mods_message.pop",
     // PORT(choice): what a newly found package may do is told once on the Project Avalanche menu in a one-button
@@ -936,7 +947,8 @@ mod tests {
             if let Some(c) = &l.logic.callouts
                 && !["ava_keyboard", "ava_quickchat", "ava_hudlayout"].contains(&l.view.as_str())
             {
-                assert_eq!(at(&c.target), Some((90.0, 634.0)), "{view}");
+                let place = if l.view == "ava_quitback" { (1080.0, 544.0) } else { (90.0, 634.0) };
+                assert_eq!(at(&c.target), Some(place), "{view}");
             }
             let table = at("mcTablePanel").is_some();
             for b in &l.logic.scrollbars {

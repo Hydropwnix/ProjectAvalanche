@@ -75,7 +75,7 @@ pub struct Card {
 }
 
 pub fn rows_activated(fe: &mut FrontEnd, env: &mut FeEnv) {
-    if !fe.friend_screen.page || !fe.ava.hub.on {
+    if !fe.friend_screen.active || !fe.ava.hub.on {
         return;
     }
     make_rows(fe);
@@ -83,9 +83,14 @@ pub fn rows_activated(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 fn make_rows(fe: &mut FrontEnd) {
-    // PORT(choice): on the friends page the records are followed by the account's sent requests (`getListForUser` of
-    // the sent list) and an "Add a friend" row, so a player with no friends yet has a way to add one; the console's
-    // page listed UI 0xA alone and its requests were Xbox Live's.
+    // PORT(choice): the provider's rows (`dp_friends_items`) are the records followed by the account's sent requests
+    // (`getListForUser` of the sent list) and an "Add a Rival" row, on the friends page and on the home alike, so a
+    // player with no friends yet has a way to add one. The home's movie (`activityfeedhome.gfx`) counts its rows
+    // (`mNumFriends` = the items' `length`, 0x1E49) and with 0 greys the "SSX Rivals" panel out: `TXT_NO_FRIENDS`,
+    // alpha 50, its cell [FRIENDS_COL_POS 0][FRIENDS_ROW_POS 0] not highlightable (`UpdateFriendsText` 0x2207…0x22A4,
+    // `CheckIfHighlightable` 0x2606), so its `go_to_activity_feed_friends` cannot be reached; with the port's rows it
+    // is enabled and its first thumbnails and its count include them. The console's provider listed UI 0xA alone and
+    // its players added friends through Xbox Live's guide.
     let sent = fe.friends.manage.sent.iter().flatten().map(|m| PortRow::Sent(m.clone()));
     fe.friend_screen.port_rows = sent.chain([PortRow::Add]).collect();
 }
@@ -317,7 +322,7 @@ pub fn update_card(fe: &mut FrontEnd, env: &mut FeEnv) {
             }
         }
     }
-    if std::mem::take(&mut fe.friends.manage.sent_changed) && fe.friend_screen.page && fe.ava.hub.on {
+    if std::mem::take(&mut fe.friends.manage.sent_changed) && fe.friend_screen.active && fe.ava.hub.on {
         make_rows(fe);
         fe.friends.records_dirty = true;
     }
@@ -326,7 +331,7 @@ pub fn update_card(fe: &mut FrontEnd, env: &mut FeEnv) {
 fn message_closed(fe: &mut FrontEnd, env: &mut FeEnv) {
     if fe.friend_screen.card.stage == Stage::Message {
         close(fe, env);
-        if fe.friend_screen.page && fe.ava.hub.on {
+        if fe.friend_screen.active && fe.ava.hub.on {
             fe.friends.manage.read_sent(env.ridernet.online());
         }
     }

@@ -98,6 +98,31 @@ pub fn with_parts<R>(
     f(&mut p)
 }
 
+pub fn frame(
+    live: &mut LiveEvents,
+    fe: &mut FrontEnd,
+    rn: &mut dyn RiderNet,
+    values: &mut UiValues,
+    loc: &mut Localization,
+    dt: f32,
+) -> Option<usize> {
+    live.advance(dt);
+    with_parts(fe, rn, values, loc, |p| live.online_update(p));
+    cache_tick(live, fe, rn, values, loc, dt)
+}
+
+pub fn cache_tick(
+    live: &mut LiveEvents,
+    fe: &mut FrontEnd,
+    rn: &mut dyn RiderNet,
+    values: &mut UiValues,
+    loc: &mut Localization,
+    dt: f32,
+) -> Option<usize> {
+    let posted = with_parts(fe, rn, values, loc, |p| live.cache_tick(p, dt));
+    if posted { crate::game::drop_db::controller_rebuild(fe, &live.cache) } else { None }
+}
+
 impl LiveEvents {
     pub fn listener(
         &mut self,
@@ -155,7 +180,8 @@ pub fn calls(
             }
             Call::Create(definition) => {
                 fe.note("live events: 0x5DCDE280 → 0x8242B098, the create");
-                with_parts(fe, rn, values, loc, |p| live.create(p, &definition));
+                let own_running = ssx_ridernet_proto::util::ClientConfig::own_running(rn.client_config());
+                with_parts(fe, rn, values, loc, |p| live.create(p, &definition, own_running));
             }
             Call::MetaUpdate => {
                 let xam = crate::game::signin::status::xam_state(rn.link());
@@ -286,6 +312,24 @@ fn create_result(fe: &mut FrontEnd, values: &mut UiValues, loc: &mut Localizatio
     fe.note(format!("live events: 0x5D5875E2 {{{code}}} → 0x824079F0: UI 0x99, A_LiveEventCreateResult"));
     let param = crate::game::fe::ActionParam::number(if code == 0 { 1.0 } else { 0.0 });
     fe.game_actions.push(("A_LiveEventCreateResult".into(), param));
+}
+
+impl crate::game::signin::glue::FrameHost for crate::game::GameUi {
+    fn parts(&mut self) -> Option<crate::game::signin::glue::FrameParts<'_>> {
+        let fe = self.fe.as_mut()?;
+        Some(crate::game::signin::glue::FrameParts {
+            live: &mut self.live_events,
+            fe,
+            ridernet: self.ridernet.get(),
+            values: &mut self.values,
+            loc: &mut self.loc,
+        })
+    }
+
+    fn posts(&mut self) {
+        self.live_heat_xp();
+        self.live_posts();
+    }
 }
 
 impl crate::game::GameUi {

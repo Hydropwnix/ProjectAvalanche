@@ -589,6 +589,7 @@ mod tests {
             gear: [false; 15],
             icons: Default::default(),
             posts: &mut crate::game::hud::NoHandlers,
+            head_to_head: false,
         };
         let grab = Clip::resolve(&mut cx, "_level0.mcGrab").expect("the placed instance");
         for (duplicate, table, tier) in [(true, false, 1), (false, true, 3)] {

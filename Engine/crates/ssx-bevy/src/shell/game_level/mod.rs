@@ -436,8 +436,12 @@ fn camera_type_to_fe(link: Option<ResMut<CameraTypeLink>>, mut ui: ResMut<GameUi
 }
 
 pub fn end(world: &mut World) {
+    let paused = world.get_resource::<LevelGame>().is_some_and(|l| l.paused);
     if let Some(mut ui) = world.get_resource_mut::<GameUiRes>() {
         ui.0.bigworld_reset();
+        if paused {
+            ui.0.live_events.level_switched_out();
+        }
     }
     world.resource_scope(|world, mut keys: Mut<ButtonInput<KeyCode>>| {
         if let Some(p) = world.get_resource_mut::<LevelGame>().as_mut().and_then(|l| l.prompts.as_mut()) {

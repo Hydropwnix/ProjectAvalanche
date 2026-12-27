@@ -239,7 +239,29 @@ pub struct LiveEvents {
 
 impl LiveEvents {
     pub fn frame(&mut self, p: &mut Parts<'_>, dt: f32) {
+        self.advance(dt);
+        self.online_update(p);
+        self.cache_tick(p, dt);
+    }
+
+    pub fn advance(&mut self, dt: f32) {
         self.clock_ms = self.clock_ms.saturating_add((f64::from(dt.max(0.0)) * 1000.0) as u64);
+    }
+
+    pub fn online_update(&mut self, p: &mut Parts<'_>) {
+        self.cache.notifications(&mut self.messages);
+        for b in std::mem::take(&mut self.cache.forwarded) {
+            self.ridden_brackets(p, &b);
+        }
+        self.top_friends(p);
+        self.poll(p);
+        self.ghost_task_frame(p);
+        self.take_notes(p);
+        self.heat_notes(p);
+    }
+
+    pub fn cache_tick(&mut self, p: &mut Parts<'_>, dt: f32) -> bool {
+        let posted = self.messages.len();
         let mut f = cache::Frame {
             online: &mut *p.online,
             now: p.now,
@@ -250,16 +272,19 @@ impl LiveEvents {
             drops: &mut *p.drops,
         };
         self.cache.tick(&mut f);
-        self.cache.notifications(&mut self.messages);
-        for b in std::mem::take(&mut self.cache.forwarded) {
-            self.ridden_brackets(p, &b);
-        }
-        self.top_friends(p);
         self.event_expired(p);
-        self.poll(p);
-        self.ghost_task_frame(p);
-        self.take_notes(p);
-        self.heat_notes(p);
+        let changed = self.messages[posted..].contains(&Message::DataChanged);
+        if changed {
+            self.data_changed(p);
+        }
+        changed
+    }
+
+    fn data_changed(&mut self, p: &mut Parts<'_>) {
+        let text = p.loc.text("TXT_MAINMENU_SPONSOREDEVENT");
+        p.wall.sponsored.data_changed(&self.cache, &text);
+        let held = p.wall.sponsored.entries().len();
+        self.notes.push(format!("0x7DEE556B → 0x82459570: the sponsored events, {held} element(s)"));
     }
 }
 

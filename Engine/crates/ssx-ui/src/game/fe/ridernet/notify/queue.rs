@@ -67,6 +67,17 @@ impl Notifications {
         }
     }
 
+    pub fn mark_placed(&mut self) -> usize {
+        let mut set = 0;
+        for r in &mut self.queue {
+            if let (0xF, Data::GeotagPlaced { marked, .. }) = (r.head.kind, &mut r.data) {
+                *marked = true;
+                set += 1;
+            }
+        }
+        set
+    }
+
     pub fn count(&mut self, gate: &mut Test<'_>, notes: &mut Vec<String>) -> usize {
         self.cleanup(gate, notes);
         self.queue.len()

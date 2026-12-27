@@ -71,16 +71,7 @@ impl GameUi {
                 fe.note(note);
             }
         }
-        if let Some(fe) = self.fe.as_mut() {
-            let (live, values, loc) = (&mut self.live_events, &mut self.values, &mut self.loc);
-            let frame = super::signin::glue::live_frame(live, fe, self.ridernet.get(), values, loc, dt as f32);
-            self.live_heat_xp();
-            self.live_posts();
-            if let Some(fe) = self.fe.as_mut() {
-                let (live, values, loc) = (&mut self.live_events, &mut self.values, &mut self.loc);
-                super::signin::glue::online_frame(live, fe, self.ridernet.get(), values, loc, frame);
-            }
-        }
+        self.live_events.advance(dt as f32);
         if self.fe.as_ref().is_some_and(|f| fe::pads::poll_change(f, &self.values).is_some()) {
             self.fe_call(fe::pads::poll);
         }
@@ -95,6 +86,14 @@ impl GameUi {
         }
         if steps == 2 {
             self.fe_clock = self.fe_clock.min(STEP);
+        }
+        // PORT(choice): the render loop's steps due in this frame (the movie manager's countdown,
+        // `FrontEnd::render_frame`) run after the frame's FE updates, on the port's one thread; the console runs them
+        // on the render loop's own thread (`LoopRender` 0x838AB7C0, 60 Hz, 29.97 while a movie is queued), whose
+        // iteration waits for no simulation step (both loops' gates, 0x8236DFF8 and 0x82998490, answer 1), so both
+        // orders occur there.
+        if let Some(fe) = self.fe.as_mut() {
+            fe.render_frame(dt);
         }
         // TODO(guess): a frame with no FE update moves the globe's scene by its own dt, so the scene (and its logic)
         // runs once per drawn frame; the game updates the globe entity in the 30 Hz FE update (0x823F4428 in
@@ -153,7 +152,7 @@ impl GameUi {
         dt: f64,
         scene: Option<f64>,
     ) {
-        let reads = self.frame_state_step();
+        let step = self.frame_state_step();
         let menu_up = self.intro_menu_up();
         let mut nav_events = Vec::new();
         if !self.fe.as_ref().is_some_and(fe::FrontEnd::movie_queued) {
@@ -173,22 +172,43 @@ impl GameUi {
             let mut cx = vm.ctx(lib, player);
             self.answer_resources(&mut cx);
         }
+        self.live_level_messages();
+        let Some(reads) = step else {
+            if let Some(fe) = self.fe.as_mut() {
+                fe.switch_update(dt);
+            }
+            return;
+        };
+        if self.fe.as_ref().is_some_and(fe::FrontEnd::online_manager_first) {
+            self.online_manager_update(dt);
+        }
         let head = self.fe_part(&mut nav_events, |fe, env| fe.update_head(env, dt));
-        super::geocache::glue::frame(
-            &mut self.geocache,
-            self.fe.as_mut(),
-            self.ridernet.get(),
-            &mut self.values,
-            &mut self.loc,
-            dt as f32,
-            &self.live_events.cache,
-        );
+        self.op_processor_pass(dt);
+        let head = head.and_then(|h| self.fe_part(&mut nav_events, |fe, env| fe.update_head_ops(env, dt, h)));
+        if !self.fe.as_ref().is_some_and(fe::FrontEnd::level_loading) {
+            super::geocache::glue::frame(
+                &mut self.geocache,
+                self.fe.as_mut(),
+                self.ridernet.get(),
+                &mut self.values,
+                &mut self.loc,
+                dt as f32,
+                &self.live_events.cache,
+            );
+        }
         let head = head.and_then(|h| self.fe_part(&mut nav_events, |fe, env| fe.update_head_rest(env, dt, h)));
+        if self.fe.as_ref().is_some_and(fe::FrontEnd::cache_ticks) {
+            self.cache_tick(dt);
+        }
+        if head.is_some() {
+            self.fe_part(&mut nav_events, |fe, env| fe.ride_frame_input(env));
+        }
         if self.fe.as_ref().is_some_and(fe::FrontEnd::movie_queued) {
             self.pointer_lost();
             if let Some(head) = head {
                 self.fe_part(&mut nav_events, |fe, env| fe.update_providers(env, dt, head));
             }
+            self.online_manager_after_providers(dt);
             self.fe_globe_and_audio(&mut nav_events, dt, scene, menu_up, false);
             self.game_actions(&mut nav_events);
             for e in nav_events {
@@ -199,6 +219,7 @@ impl GameUi {
         }
         {
             let mut cx = vm.ctx(lib, player);
+            let head_to_head = self.head_to_head_event();
             let mut posts = hud::LiveEventPosts { live: &self.live_events, run_value: self.run_value };
             let mut env = HudEnv {
                 values: &mut self.values,
@@ -209,6 +230,7 @@ impl GameUi {
                 gear: self.gear,
                 icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
                 posts: &mut posts,
+                head_to_head,
             };
             let examples = self.fe.as_ref().is_some_and(|f| f.ava.hud.open);
             self.hud.examples(&mut cx, &mut env, self.fe.as_ref().map(|f| &f.hints.records), examples);
@@ -254,6 +276,7 @@ impl GameUi {
                 // its achievements' notices and mirror) writes none of the six UI values the component reads (0x110,
                 // 0x1A2, 0x22B, 0x19F, 0x16D, 0x1A0) and none of its clips. The console's runs inside the provider's
                 // update.
+                let head_to_head = self.head_to_head_event();
                 if let Some(fe) = self.fe.as_mut() {
                     let mut posts = hud::LiveEventPosts { live: &self.live_events, run_value: self.run_value };
                     let mut env = HudEnv {
@@ -265,10 +288,12 @@ impl GameUi {
                         gear: self.gear,
                         icons: fe.button_icons,
                         posts: &mut posts,
+                        head_to_head,
                     };
                     fe::raceresults::leaderboard_update(fe, &mut cx, &mut env);
                 }
                 self.manager_calls();
+                self.online_manager_after_providers(dt);
                 self.fe_globe_and_audio(&mut nav_events, dt, scene, menu_up, true);
             }
             self.game_actions(&mut nav_events);
@@ -284,6 +309,11 @@ impl GameUi {
             fe::ava::hud_layout::input::pressed(self.fe.as_mut(), self.input.last_press_device());
             let mut cx = vm.ctx(lib, player);
             self.pointer_read(&mut cx);
+            if self.fe.as_ref().is_some_and(fe::quit_back::listens)
+                && self.input.pressed(&[input::Button::DigitalTwo, input::Button::Select])
+            {
+                self.fe_call(fe::quit_back::back);
+            }
             self.stats.inputs += self.input.deliver(&mut cx) as u64;
         } else {
             self.pointer_lost();
@@ -346,6 +376,12 @@ impl GameUi {
         Some(part(fe, &mut fenv))
     }
 
+    fn online_manager_after_providers(&mut self, dt: f64) {
+        if self.fe.as_ref().is_some_and(fe::FrontEnd::online_manager_after) {
+            self.online_manager_update(dt);
+        }
+    }
+
     fn manager_calls(&mut self) {
         let Some(fe) = self.fe.as_mut() else { return };
         super::geocache::glue::calls(
@@ -362,6 +398,7 @@ impl GameUi {
             &mut self.values,
             &mut self.loc,
         );
+        self.live_level_messages();
     }
 
     fn fe_globe_and_audio(
@@ -402,16 +439,19 @@ impl GameUi {
         fe.music.service_update();
     }
 
-    fn frame_state_step(&mut self) -> bool {
+    fn frame_state_step(&mut self) -> Option<bool> {
         use input::reader::DEVICES;
         let mut switching = false;
         self.fe_call(|fe, env| switching = fe.frame_state_start(env));
         let Some(fe) = self.fe.as_mut() else {
             self.reader.poll([true; DEVICES]);
-            return true;
+            return Some(true);
         };
-        if switching || !fe.frame_state.polls() {
-            return false;
+        if switching {
+            return None;
+        }
+        if !fe.frame_state.polls() {
+            return Some(false);
         }
         let mut connected = [true; DEVICES];
         connected[..input::PADS].copy_from_slice(&fe.pads.connected);
@@ -422,7 +462,7 @@ impl GameUi {
         if fe::frame_state::step(fe, &polled) {
             self.reader.clear_pads();
         }
-        true
+        Some(true)
     }
 
     fn read_context(&mut self) -> input::reader::ReadContext {
@@ -432,3 +472,6 @@ impl GameUi {
         input::reader::ReadContext { active_pad: fe.pads.active_pad(), disconnect, search }
     }
 }
+
+#[cfg(test)]
+mod tests;

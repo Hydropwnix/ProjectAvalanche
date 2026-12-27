@@ -2,7 +2,9 @@ use ssx_ridernet_proto::activityfeed::PostId;
 use ssx_ridernet_proto::liveevents::EventId;
 use ssx_ridernet_proto::{AccountName, DropKey, EntityId};
 
-use super::engine::{Candidate, Collector, Extra, MAP_CAP, Objects, kind};
+use ssx_ridernet_proto::liveevents::{EventSetting, EventSettings};
+
+use super::engine::{Candidate, Collector, Extra, Layout, MAP_CAP, Objects, kind, weight};
 use super::events::{self, Maxima};
 use super::feed::{self, FLAG_EXPLORE, FLAG_GLOBAL, Feed, WINDOW};
 use crate::game::activity::wall::{Item, Payload, SenderType};
@@ -187,7 +189,7 @@ fn the_maxima_take_the_largest_of_each_column() {
     let mut b = entry(2);
     (b.pool, b.players) = (-5, 9);
     let row = Maxima::of(4_500, [&a, &b]);
-    assert_eq!(row, Maxima { bank: 4_500, players: 9, friends: 2, pool: 100 });
+    assert_eq!(row, Maxima { bank: 4_500, players: 9, friends: 2, h2h: 0, pool: 100 });
     let mut c = entry(3);
     c.pool = -7;
     assert_eq!(Maxima::of(0, [&c]), Maxima::default(), "a negative pot never above 0");
@@ -195,19 +197,20 @@ fn the_maxima_take_the_largest_of_each_column() {
 
 #[test]
 fn the_five_kinds_test_the_entry_against_the_maxima() {
-    let row = Maxima { bank: 1_000, players: 8, friends: 4, pool: 400 };
+    let row = Maxima { bank: 1_000, players: 8, friends: 4, h2h: 0, pool: 400 };
     let mut e = entry(7);
     (e.pool, e.players, e.entry_fee, e.friends_competing) = (100, 2, 500, 2);
     e.friends.insert(friend(BEN), 1);
     e.friends.insert(friend(ANNA), 1);
-    let got = |k: u32, e: &Entry| events::candidate(k, &row, e).map(|c| (c.score, c.mode, c.drop, c.extra));
+    let got =
+        |k: u32, e: &Entry| events::candidate(Layout::Disc, k, &row, e).map(|c| (c.score, c.mode, c.drop, c.extra));
     assert_eq!(got(kind::LARGEST_POT, &e), Some((0.25, 3, 7, Extra::Pot { pool: 100 })));
     assert_eq!(got(kind::MOST_USERS, &e), Some((0.25, 3, 7, Extra::Users { players: 2 })));
     assert_eq!(got(kind::AFFORDABLE, &e), None, "a fee");
     assert_eq!(got(kind::STANDING, &e), None, "not joined");
     let joined = Extra::Joined { author: ANNA, friends: 2 };
     assert_eq!(got(kind::FRIENDS_JOINED, &e), Some((0.5, 3, 7, joined)));
-    for k in [0, 1, 2, 8, 9, 10, 11, 12, 13] {
+    for k in [0, 1, 2, 8, 9, 10, 11, 12, kind::HEAD_TO_HEAD, 14] {
         assert_eq!(got(k, &e), None, "kind {k}");
     }
     let dear = Entry { entry_fee: 1_000, ..e.clone() };
@@ -224,8 +227,8 @@ fn the_five_kinds_test_the_entry_against_the_maxima() {
     let many = Entry { friends_competing: 9, ..mine.clone() };
     assert_eq!(got(kind::STANDING, &many).map(|c| c.0), Some(1.0));
     let empty = Maxima { friends: 0, ..row };
-    assert_eq!(events::candidate(kind::STANDING, &empty, &mine), None);
-    assert_eq!(events::candidate(kind::FRIENDS_JOINED, &empty, &e).map(|c| c.score), Some(0.0));
+    assert_eq!(events::candidate(Layout::Disc, kind::STANDING, &empty, &mine), None);
+    assert_eq!(events::candidate(Layout::Disc, kind::FRIENDS_JOINED, &empty, &e).map(|c| c.score), Some(0.0));
     let bare = Entry { pool: 0, players: 0, friends: Default::default(), ..e.clone() };
     assert!([3, 4, 7].iter().all(|&k| got(k, &bare).is_none()));
     let gone = Entry { drop: DropHandle::default(), ..free };
@@ -297,6 +300,147 @@ fn the_sweep_takes_the_uncounted_objects() {
     o.release(a.id);
     o.sweep();
     assert!(o.is_empty());
+}
+
+struct Zero;
+
+impl ssx_assets::career::random::GameRandom for Zero {
+    fn next_u32(&mut self) -> u32 {
+        0
+    }
+}
+
+fn head_to_head(drop: u32, members: u32) -> Entry {
+    let mut e = entry(drop);
+    e.settings = EventSettings(vec![EventSetting::Unk0080, EventSetting::HeadToHead]);
+    e.h2h_members = members;
+    e
+}
+
+#[test]
+fn each_layout_numbers_the_kinds_and_weighs_them_by_its_table() {
+    const DISC: [f64; 13] = [0.0, 1.0, 2.0, 1.0, 1.0, 0.0, 3.0, 2.0, 3.0, 1.0, 4.0, 1.0, 1.0];
+    const TU302: [f64; 14] = [0.0, 1.0, 2.0, 1.0, 1.0, 2.0, 0.0, 3.0, 2.0, 3.0, 1.0, 4.0, 1.0, 1.0];
+    let port: Vec<u32> = (0..13).chain([kind::HEAD_TO_HEAD]).collect();
+    let numbers = |layout: Layout| port.iter().map(|&k| layout.number(k)).collect::<Vec<_>>();
+    let disc: Vec<Option<usize>> = (0..13).map(Some).chain([None]).collect();
+    assert_eq!(numbers(Layout::Disc), disc);
+    assert_eq!(numbers(Layout::Tu302), [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 5].map(Some));
+    for &k in &port {
+        if let Some(n) = Layout::Disc.number(k) {
+            assert_eq!(weight(k), DISC[n], "kind {k}");
+        }
+        let n = Layout::Tu302.number(k).expect("3.02 numbers every kind");
+        assert_eq!(weight(k), TU302[n], "kind {k}, 3.02's {n}");
+    }
+    assert_eq!((Layout::Disc.number(14), Layout::Tu302.number(14)), (None, None));
+    use ssx_physics::executable::Executable;
+    assert_eq!(Layout::of(Executable::DISC), Layout::Disc);
+    assert_eq!(Layout::of(Executable::TITLE_UPDATE_1_02), Layout::Disc, "1.02's builder is the disc's");
+    assert_eq!(Layout::of(Executable::TITLE_UPDATE_3_02), Layout::Tu302);
+    let kinds = |layout: Layout| layout.event_kinds().iter().map(|&k| layout.number(k)).collect::<Vec<_>>();
+    assert_eq!(kinds(Layout::Disc), [3, 4, 5, 6, 7].map(Some), "0x8246FB18's k = 3 … 7");
+    assert_eq!(kinds(Layout::Tu302), [3, 4, 5, 6, 7, 8].map(Some), "TU2 0x824389D0's k = 3 … 8");
+}
+
+#[test]
+fn the_maxima_take_the_most_head_to_head_riders_from_0() {
+    let (a, b, plain) = (head_to_head(1, 4), head_to_head(2, 9), entry(3));
+    assert_eq!(Maxima::of(10, [&a, &b, &plain]).h2h, 9);
+    assert_eq!(Maxima::of(10, [&plain]).h2h, 0);
+    assert_eq!(Maxima::of(10, std::iter::empty::<&Entry>()), Maxima { bank: 10, ..Maxima::default() });
+}
+
+#[test]
+fn on_3_02_the_head_to_head_riders_alone_take_a_head_to_head_event() {
+    let row = Maxima { bank: 1_000, players: 8, friends: 4, h2h: 6, pool: 400 };
+    let got = |layout: Layout, k: u32, e: &Entry| {
+        events::candidate(layout, k, &row, e).map(|c| (c.kind, c.score, c.mode, c.drop, c.extra))
+    };
+    let tu = |k: u32, e: &Entry| got(Layout::Tu302, k, e);
+    let mut plain = entry(7);
+    (plain.pool, plain.players, plain.entry_fee, plain.friends_competing, plain.h2h_members) = (100, 2, 500, 2, 3);
+    plain.friends.insert(friend(BEN), 1);
+    plain.friends.insert(friend(ANNA), 1);
+    let free = Entry { entry_fee: 0, ..plain.clone() };
+    let mine = Entry { joined: true, ..free.clone() };
+    let dear = Entry { entry_fee: 1_000, ..plain.clone() };
+    for e in [&plain, &free, &mine, &dear] {
+        assert_eq!(tu(kind::HEAD_TO_HEAD, e), None);
+        for &k in Layout::Disc.event_kinds() {
+            assert_eq!(tu(k, e), got(Layout::Disc, k, e), "kind {k}");
+        }
+    }
+    assert_eq!(tu(kind::FRIENDS_JOINED, &plain).map(|c| c.1), Some(0.5));
+    let mut h = head_to_head(8, 3);
+    (h.pool, h.players, h.entry_fee, h.friends_competing, h.friends) = (100, 2, 500, 2, plain.friends.clone());
+    let riders = Some((kind::HEAD_TO_HEAD, 0.5, 3, 8, Extra::HeadToHead { members: 3 }));
+    assert_eq!(tu(kind::HEAD_TO_HEAD, &h), riders);
+    let others = || Layout::Disc.event_kinds().iter().copied();
+    for e in [&h, &Entry { entry_fee: 0, ..h.clone() }, &Entry { joined: true, ..h.clone() }] {
+        assert!(others().all(|k| tu(k, e).is_none()), "{e:?}");
+    }
+    assert_eq!(tu(kind::HEAD_TO_HEAD, &Entry { joined: true, ..h.clone() }), riders);
+    assert_eq!(tu(kind::HEAD_TO_HEAD, &Entry { h2h_members: 0, ..h.clone() }), None);
+    let no_most = Maxima { h2h: 0, ..row };
+    assert_eq!(events::candidate(Layout::Tu302, kind::HEAD_TO_HEAD, &no_most, &h), None);
+    assert_eq!(tu(kind::HEAD_TO_HEAD, &Entry { entry_fee: 1_000, ..h.clone() }), None);
+    assert_eq!(tu(kind::HEAD_TO_HEAD, &Entry { entry_fee: 999, ..h.clone() }).map(|c| c.1), Some(0.5));
+    assert_eq!(tu(kind::HEAD_TO_HEAD, &Entry { drop: DropHandle::default(), ..h.clone() }), None);
+    let score = |members: u32| tu(kind::HEAD_TO_HEAD, &Entry { h2h_members: members, ..h.clone() }).map(|c| c.1);
+    assert_eq!(score(1), Some(1.0f32 / 6.0));
+    assert_eq!((score(6), score(9)), (Some(1.0), Some(1.0)));
+    assert_eq!(got(Layout::Disc, kind::HEAD_TO_HEAD, &h), None);
+    assert_eq!(got(Layout::Disc, kind::MOST_USERS, &h).map(|c| c.1), Some(0.25));
+}
+
+#[test]
+fn a_head_to_head_event_is_recommended_by_its_riders_alone() {
+    let mut plain = entry(7);
+    (plain.pool, plain.players, plain.friends_competing) = (10, 2, 1);
+    plain.friends.insert(friend(ANNA), 1);
+    let mut h = head_to_head(8, 2);
+    (h.pool, h.players, h.friends_competing, h.friends) = (10, 2, 1, plain.friends.clone());
+    let cache = EventCache::default();
+    let src = source(&[], &cache, ME);
+    let lookup = |key: u32| match key {
+        7 => Some(&plain),
+        8 => Some(&h),
+        _ => None,
+    };
+    let (mut c, mut o) = (Collector::new(Layout::Tu302), Objects::default());
+    events::global(&src, &[7, 8, 9], 50, &lookup, &mut c, &mut o);
+    assert_eq!((drops(&c, kind::FRIENDS_JOINED), drops(&c, kind::HEAD_TO_HEAD)), (vec![7], vec![8]));
+    assert_eq!((c.len(), o.len()), (2, 5));
+    let (mut c, mut o) = (Collector::default(), Objects::default());
+    events::global(&src, &[7, 8, 9], 50, &lookup, &mut c, &mut o);
+    assert_eq!(drops(&c, kind::FRIENDS_JOINED), [7, 8]);
+    assert!(c.bucket(kind::HEAD_TO_HEAD).is_empty());
+    assert_eq!((c.len(), o.len()), (2, 8));
+}
+
+#[test]
+fn the_3_02_collector_lays_the_head_to_head_bucket_between_the_riders_and_no_fee() {
+    let mut o = Objects::default();
+    let mut c = Collector::new(Layout::Tu302);
+    c.add(Candidate::new(kind::FRIENDS_JOINED, 0.0, 1), &mut o);
+    c.add(Candidate::new(kind::HEAD_TO_HEAD, 0.0, 2), &mut o);
+    assert_eq!(c.best().map(|b| b.kind), Some(kind::HEAD_TO_HEAD));
+    c.add(Candidate::new(kind::MOST_USERS, 1.0, 3), &mut o);
+    assert_eq!(c.best().map(|b| b.kind), Some(kind::MOST_USERS));
+    let drawn: Vec<u32> = c.draw(10, &mut Zero).iter().map(|x| x.drop).collect();
+    assert_eq!(drawn, [3, 2, 1]);
+    let all: Vec<u32> = (0..13).chain([kind::HEAD_TO_HEAD]).collect();
+    let taken = |layout: Layout| {
+        let (mut c, mut o) = (Collector::new(layout), Objects::default());
+        for &k in &all {
+            (0..10).for_each(|d| c.add(Candidate::new(k, 0.5, d), &mut o));
+        }
+        let drawn = c.draw(100, &mut Zero);
+        all.iter().map(|&k| drawn.iter().filter(|x| x.kind == k).count()).collect::<Vec<_>>()
+    };
+    assert_eq!(taken(Layout::Disc), [3, 1, 10, 2, 2, 2, 5, 5, 3, 2, 1, 2, 1, 0]);
+    assert_eq!(taken(Layout::Tu302), [3, 1, 10, 2, 2, 2, 5, 5, 3, 2, 1, 2, 1, 2]);
 }
 
 mod cards {
@@ -416,6 +560,13 @@ mod cards {
     }
 
     #[test]
+    fn the_head_to_head_riders_card() {
+        let c = card(online(kind::HEAD_TO_HEAD, 0x10, 3, Extra::HeadToHead { members: 4 }));
+        assert_eq!(texts(&c), ("4 Riders", "Race Alpha to compete against 4 other Riders.", ""));
+        assert_eq!((who(&c), c.id, c.title_icon.as_str()), (("", 0, ""), 9, super::super::title_icon(0)));
+    }
+
+    #[test]
     fn the_standing_and_friends_cards() {
         let standing = |friends, author| Extra::Standing { pool: 100, friends, author };
         let c = card(online(kind::STANDING, 0x10, 3, standing(1, ANNA)));
@@ -504,7 +655,18 @@ mod dispatch {
     }
 
     fn built(cache: &mut EventCache, current: u32, mode: i64, filter: u32) -> (Vec<(u32, u32)>, usize) {
+        built_on(ssx_physics::executable::Executable::DISC, cache, current, mode, filter)
+    }
+
+    fn built_on(
+        executable: ssx_physics::executable::Executable,
+        cache: &mut EventCache,
+        current: u32,
+        mode: i64,
+        filter: u32,
+    ) -> (Vec<(u32, u32)>, usize) {
         let (mut fe, mut values, mut loc) = front_end();
+        fe.executable = executable;
         fe.profile.add_credits(1_000, false);
         fe.current_drop = current;
         with_env(&mut fe, &mut values, &mut loc, cache, |fe, env| recommend::build(fe, env, 10, mode, filter));
@@ -526,6 +688,22 @@ mod dispatch {
     }
 
     #[test]
+    fn a_3_02_build_recommends_a_head_to_head_event_by_its_riders() {
+        use ssx_physics::executable::Executable;
+        let h2h = || {
+            let mut c = cache();
+            c.entries[0].settings = EventSettings(vec![EventSetting::HeadToHead]);
+            c.entries[0].h2h_members = 2;
+            c
+        };
+        let tu302 = built_on(Executable::TITLE_UPDATE_3_02, &mut h2h(), 0, 3, 1);
+        assert_eq!(tu302, (vec![(kind::HEAD_TO_HEAD, 0x10)], 1));
+        assert_eq!(built_on(Executable::DISC, &mut h2h(), 0, 3, 1), (vec![(kind::LARGEST_POT, 0x10)], 3));
+        let plain = built_on(Executable::TITLE_UPDATE_3_02, &mut cache(), 0, 3, 1);
+        assert_eq!(plain, (vec![(kind::LARGEST_POT, 0x10)], 3));
+    }
+
+    #[test]
     fn the_listed_candidate_lives_until_the_list_is_cleared() {
         let (mut fe, mut values, mut loc) = front_end();
         fe.profile.add_credits(1_000, false);
@@ -533,7 +711,8 @@ mod dispatch {
         with_env(&mut fe, &mut values, &mut loc, &mut cache, |fe, env| {
             recommend::build(fe, env, 10, 3, 1);
             recommend::sweep(fe);
-            recommend::highlight(fe, env, 0);
+            let id = fe.recommend.list.slot_id(0).expect("the card's slot");
+            recommend::highlight(fe, env, 0, id);
         });
         assert_eq!(fe.recommend.objects.len(), 1);
         let pot = format!("Current Pot {}", loc.currency(10, true));
@@ -552,10 +731,10 @@ mod dispatch {
         fe.recommend.objects.hold(c.id);
         let card = recommend::fill(&fe, &values, &mut loc, NOW, &c);
         assert_eq!(card.id, 0);
-        fe.recommend.list = vec![card];
+        fe.recommend.list.push(card);
         let mut cache = EventCache::default();
         with_env(&mut fe, &mut values, &mut loc, &mut cache, |fe, env| {
-            recommend::highlight(fe, env, 0);
+            recommend::highlight(fe, env, 0, 0);
             recommend::accept(fe, env, 0);
         });
         assert_eq!((values.str(0xCA), fe.recommend.flow_drop), ("", 0));

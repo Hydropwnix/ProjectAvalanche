@@ -24,7 +24,14 @@ pub struct Hub {
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.set_game_mode(env, -1);
     fe.set_screen(screens::id::MAIN_MENU);
-    env.values.set_bool(crate::game::values::id::FLOW_RECEIVE_NOTIFICATIONS, true);
+    // PORT(choice): the menu writes the main menu's four flow flags at its activation as 0x825DCFB0 does (0xA6 and 0xA1
+    // set, 0xA2 / 0xA3 = `chapter_2_drop_gen_1` completed), because it takes the main menu's place at screen 2 and
+    // the dock's SELECT (`ProcessClientInput`'s `open_activity_feed`) opens RiderNet from it. A console sign-in without
+    // earnings ended on the main menu (`GoToScreen(2)`, 0x82395F50), whose activation set them before any other screen
+    // read them: the in-ride dock takes badges and geotags only with 0xA6 (`hud.vm`'s `mcInGameNotification`), a
+    // friend's custom event starts only with 0xA3 (0x8246A920) and an Explore challenge only with 0xA2. (A sign-in with
+    // earnings ends on the welcome hub, screen 5, which writes none of them, on the console as in the port.)
+    menu::write_flow_flags(fe, env);
     let title = env.loc.text("TXT_AVA_HUB_TITLE");
     env.values.set_str(0x32, title);
     env.values.set_str(0x33, "");

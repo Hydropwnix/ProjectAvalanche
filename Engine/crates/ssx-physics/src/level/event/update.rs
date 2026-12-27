@@ -120,8 +120,7 @@ impl EventManager {
                         *at = ms;
                     }
                 }
-                p.descent = course_descent(&c, y);
-                p.descent_lead = p.descent - course_descent(&c, i.player_y);
+                (p.descent, p.descent_lead, p.height_left) = racer_course_inputs(&c, y, i.player_y);
             }
             if r.touching_end {
                 p.finish_ms = Some(ms);
@@ -199,7 +198,7 @@ impl EventManager {
     }
 
     pub fn loops_after_finish(&self) -> bool {
-        self.setup.event_type == Some(EventType::SurviveToDeath) || self.setup.free_ride
+        !self.setup.head_to_head && (self.setup.event_type == Some(EventType::SurviveToDeath) || self.setup.free_ride)
     }
 
     fn count_loop(&mut self, out: &mut EventUpdate) {
@@ -346,4 +345,16 @@ pub(super) fn course_descent(c: &Course, y: f32) -> f32 {
     let d = c.start_y - y;
     let d = if -d >= 0.0 { 0.0 } else { d };
     if length - d >= 0.0 { d } else { length }
+}
+
+fn course_height_left(c: &Course, y: f32) -> f32 {
+    let length = c.start_y - c.end_y;
+    let h = y - c.end_y;
+    let h = if -h >= 0.0 { 0.0 } else { h };
+    if length - h >= 0.0 { h } else { length }
+}
+
+pub fn racer_course_inputs(c: &Course, racer_y: f32, player_y: f32) -> (f32, f32, f32) {
+    let descent = course_descent(c, racer_y);
+    (descent, descent - course_descent(c, player_y), course_height_left(c, racer_y))
 }

@@ -646,6 +646,20 @@ impl LiveEvents {
         self.bigworld_pause(false);
     }
 
+    // PORT(choice): the port ends the live event manager's pause with the level that paused it. On the console the
+    // pause's begin 0x823D2590 pauses the manager through the flow manager (0x823833E8 → 0x82422640: +0x401 = 1; 3.02's
+    // TU2 0x82392308 → TU2 0x823F8E60: +0x439), and only the BE step's pause end 0x823D2D40 resumes it (0x824226D0, the
+    // one writer of 0 besides the constructor 0x8242F868). A quit or a restart leaves the pause menu with its reasons 5
+    // and 0x10 set through the last BE step, and the shutdown 0x823D1198 frees the pause manager, clears FMGameScripting
+    // +0x1BC and the score manager's pause (0x824BB8F8) and +0x22, but calls no flow manager: +0x401 stays set, the next
+    // session is made paused (0x82422760 at 0x824228CC…0x824228DC; TU2 0x823F9074) and sends no position packet
+    // (0x8289EE80 returns while +0x10C5 is set, 0x8289EEB0…0x8289EEB8) until the player pauses and resumes. Two riders
+    // who both left a heat through the pause menu met in the next heat and neither was drawn on the other's screen
+    // (live event 29, 2026-12-26).
+    pub fn level_switched_out(&mut self) {
+        self.paused = false;
+    }
+
     pub fn state_changed(&mut self, state: i32, previous: i32) {
         self.game_state = state;
         if state == 6 {

@@ -401,7 +401,7 @@ fn the_store_events_posts_reach_their_listeners() {
 }
 
 fn online_frame(s: &mut Shop, live: &mut crate::game::liveevents::LiveEvents) {
-    crate::game::signin::glue::game_frame(live, Some(&mut s.fe), &mut s.rn, &mut s.values, &mut s.loc, 1.0 / 30.0);
+    crate::game::signin::glue::test_frame(live, &mut s.fe, &mut s.rn, &mut s.values, &mut s.loc, 1.0 / 30.0);
 }
 
 #[test]
@@ -493,7 +493,8 @@ fn the_loader_s_state_8_and_the_records_texts() {
                </consumables></content></dime>";
     let mut files: [Option<Vec<u8>>; 6] = Default::default();
     files[0] = Some(br#"<contents><item id="CONS_MP50K" name="50,000" description="a pack"/></contents>"#.to_vec());
-    let dime = Dime::new(Document::parse(doc.as_bytes()).expect("parsed"), Vec::new()).with_descriptions(files);
+    let mut dime = Dime::new(Document::parse(doc.as_bytes()).expect("parsed"), Vec::new()).with_descriptions(files);
+    dime.attach();
     s.fe.economy.dime = dime;
     assert!(s.fe.economy.dime.offer(Offer { id: 0x10, count: 1 }));
     s.fe.economy.load_due = true;
@@ -575,23 +576,13 @@ fn a_pass_clears_the_cart_first() {
     s.fe.economy.dime.purchase(0x10, 0);
     s.fe.economy.dime.answers.clear();
     assert_eq!(s.fe.economy.dime.content.cart, [0x10]);
-    let pass = |s: &mut Shop| {
-        s.call(|fe, env| {
-            let mut cx = Cx::of(env.values, &*env.ridernet, env.loc);
-            if fe.economy.pass.rest == pass::Rest::Initial {
-                load(fe, &EventCache::default(), &mut cx, true);
-            } else {
-                session(fe, &EventCache::default(), &mut cx, Link::Connected, true);
-            }
-        })
-    };
     s.values.set_int(crate::game::fe::pads::USER_CONTROLLER_ID, -1);
-    pass(&mut s);
+    run_pass(&mut s);
     assert!(s.logged("0xDEA12104 {2} → DoNotifyDimeStateChange: ClearCart (0x83130F58) for user -1: -1"));
     assert_eq!(s.fe.economy.dime.content.cart, [0x10]);
     s.fe.log.clear();
     s.values.set_int(crate::game::fe::pads::USER_CONTROLLER_ID, 2);
-    pass(&mut s);
+    run_pass(&mut s);
     let at = |s: &Shop, what: &str| s.fe.log.iter().position(|l| l.contains(what)).unwrap_or(usize::MAX);
     let (cleared, first) = (at(&s, "ClearCart (0x83130F58) for user 2: 0"), at(&s, "0xDEA15001 {0}"));
     assert!(cleared < first && first < s.fe.log.len(), "{:?}", s.fe.log);
@@ -600,4 +591,89 @@ fn a_pass_clears_the_cart_first() {
     s.update();
     assert!(s.logged("0xDEA14003 {-1, -1}: no listener registers the id"), "{:?}", s.fe.log);
     assert!(s.logged("0xDEA14003 {0, 2}: no listener registers the id"));
+}
+
+fn run_pass(s: &mut Shop) {
+    s.call(|fe, env| {
+        let mut cx = Cx::of(env.values, &*env.ridernet, env.loc);
+        if fe.economy.pass.rest == pass::Rest::Initial {
+            load(fe, &EventCache::default(), &mut cx, true);
+        } else {
+            session(fe, &EventCache::default(), &mut cx, Link::Connected, true);
+        }
+    })
+}
+
+#[test]
+fn the_store_s_constructor_attaches_dime() {
+    let mut s = Shop::new();
+    assert!(s.fe.economy.dime.content.dime);
+    assert!(!Economy::default().dime.content.dime, "the ContentManager's constructor clears it (0x83132B90)");
+    s.update();
+    let note = "the DIME thread's start: 0xDEA12107 (0x83137170) → the ContentManager's listener 0x83130848";
+    assert!(s.logged(&format!("{note}: CM+0x14 set (0x8313092C)")), "{:?}", s.fe.log);
+}
+
+#[test]
+fn a_pass_s_clear_cart_before_and_after_dime_is_attached() {
+    let mut s = Shop::new();
+    assert!(s.fe.economy.dime.offer(Offer { id: 0x10, count: 5 }));
+    s.fe.economy.dime.purchase(0x10, 0);
+    s.fe.economy.dime.answers.clear();
+    s.fe.economy.dime.content.dime = false;
+    s.values.set_int(crate::game::fe::pads::USER_CONTROLLER_ID, 2);
+    run_pass(&mut s);
+    assert!(s.logged("0xDEA12104 {2} → DoNotifyDimeStateChange: ClearCart (0x83130F58) for user 2: -1"));
+    assert!(s.logged("ClearCart (0x83130F58) for user 2: CM+0x14 clear, no DIME call (0x83130F78): -1"));
+    assert_eq!(s.fe.economy.dime.content.cart, [0x10]);
+    assert_eq!(s.fe.economy.dime.record(0x10).map(|r| r.flags & content::ADDED_TO_CART), Some(content::ADDED_TO_CART));
+    s.update();
+    assert!(s.logged("0xDEA14003 {-1, 2}: no listener registers the id"), "{:?}", s.fe.log);
+    s.fe.log.clear();
+    s.fe.economy.dime.attach();
+    run_pass(&mut s);
+    assert!(s.logged("0xDEA12104 {2} → DoNotifyDimeStateChange: ClearCart (0x83130F58) for user 2: 0"));
+    assert!(!s.logged("CM+0x14 clear"), "{:?}", s.fe.log);
+    assert!(s.fe.economy.dime.content.cart.is_empty());
+    s.update();
+    assert!(s.logged("0xDEA14003 {0, 2}: no listener registers the id"), "{:?}", s.fe.log);
+}
+
+#[test]
+fn a_store_row_s_clear_cart_before_and_after_dime_is_attached() {
+    let mut s = outdated_japan();
+    deliver(&mut s.fe, &EventCache::default(), &mut s.loc, EVENT_STORE);
+    s.values.set_int(crate::game::fe::pads::USER_CONTROLLER_ID, 1);
+    let param = crate::game::fe::ActionParam { number: 0.0, ..Default::default() };
+    for (attached, result) in [(false, -1), (true, 0)] {
+        s.fe.log.clear();
+        s.fe.economy.dime.content.dime = attached;
+        s.call(|fe, env| fe.action(env, "menuhub", "A_MenuSponsoredEvent", &param));
+        s.call(update);
+        assert!(s.logged("0x8249BEF8 posts 0xDEA10008"), "{:?}", s.fe.log);
+        let cleared = format!("0xDEA14003 {{{result}, 1}}: no listener registers the id");
+        assert!(s.logged(&cleared), "attached {attached}: {:?}", s.fe.log);
+        assert_eq!(s.logged("CM+0x14 clear, no DIME call"), !attached);
+        for _ in 0..2 {
+            s.call(update);
+        }
+        assert!(s.fe.economy.offers.ops.is_empty(), "the op ended: {:?}", s.fe.log);
+    }
+}
+
+#[test]
+fn the_money_pack_select_s_clear_cart_before_and_after_dime_is_attached() {
+    for (attached, result, code) in [(false, -1, 4), (true, 0, 0)] {
+        let mut s = Shop::new();
+        assert!(s.fe.economy.dime.offer(Offer { id: 0x10, count: 5 }));
+        s.fe.economy.dime.purchase(0x10, 0);
+        s.fe.economy.dime.answers.clear();
+        s.fe.economy.dime.content.dime = attached;
+        s.values.set_int(crate::game::fe::pads::USER_CONTROLLER_ID, 0);
+        s.call(|fe, env| select(fe, env, 0x10));
+        let answers: Vec<dime::Answer> = s.fe.economy.dime.answers.iter().cloned().collect();
+        let cleared = dime::Answer::CartCleared(content::CartCleared { result, user: 0 });
+        assert_eq!(answers, [cleared, dime::Answer::Purchase { code, id: 0x10 }], "attached {attached}");
+        assert_eq!(s.fe.economy.dime.content.cart, [0x10], "attached {attached}");
+    }
 }

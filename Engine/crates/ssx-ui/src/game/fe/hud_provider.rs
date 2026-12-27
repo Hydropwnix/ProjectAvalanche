@@ -66,7 +66,7 @@ mod tests {
     fn pause_and_unpause_reach_their_providers() {
         let mut ui = game(&[]);
         fe(&mut ui).screen = screens::id::HUD;
-        ui.game_input(true);
+        ui.fe_call(|fe, env| crate::game::fe::pause::game_input(fe, env, true));
         assert_eq!(fe(&mut ui).screen, screens::id::HUD, "no `hud` registrant");
         assert!(fe(&mut ui).game_pause.requests[reason::START]);
         assert!(
@@ -77,12 +77,12 @@ mod tests {
         );
         let mut ui = game(&[("hud", "hud")]);
         fe(&mut ui).screen = screens::id::HUD;
-        ui.game_input(true);
+        ui.fe_call(|fe, env| crate::game::fe::pause::game_input(fe, env, true));
         assert_eq!(fe(&mut ui).screen, screens::id::PAUSE);
         assert_eq!(took(&ui, "game action Pause → Pause (hud)"), 1);
         ui.store.load_for_tests("pausemenu", &["pausemenu"]);
         (fe(&mut ui).pause.active, fe(&mut ui).pause.resume_requested) = (true, true);
-        ui.game_input(false);
+        ui.fe_call(|fe, env| crate::game::fe::pause::game_input(fe, env, false));
         assert_eq!(fe(&mut ui).screen, screens::id::HUD);
         assert_eq!(took(&ui, "game action Unpause → Unpause (pausemenu)"), 1);
         assert!(!fe(&mut ui).pause.resume_requested);

@@ -306,7 +306,7 @@ fn the_two_passes() {
     let cm = ContentManager {
         records: vec![outdated, hidden, redownload, update, neither, taken],
         categories: vec![category(0, "updates", &[3, 4, 5, 6, 3]), category(1, "mainmenuoffers", &[1, 2, 1, 6])],
-        cart: Vec::new(),
+        ..ContentManager::default()
     };
     let mut loc = Localization::empty(Language::English);
     let rows: Vec<(u32, String)> = mainmenu::summaries(&cm, &mut loc).into_iter().map(|s| (s.id, s.text)).collect();
@@ -316,13 +316,13 @@ fn the_two_passes() {
     let only_updates = ContentManager {
         records: cm.records.clone(),
         categories: vec![category(0, "updates", &[3])],
-        cart: Vec::new(),
+        ..ContentManager::default()
     };
     assert!(mainmenu::summaries(&only_updates, &mut loc).is_empty());
     let only_offers = ContentManager {
         records: cm.records.clone(),
         categories: vec![category(0, "mainmenuoffers", &[1, 3])],
-        cart: Vec::new(),
+        ..ContentManager::default()
     };
     assert_eq!(mainmenu::summaries(&only_offers, &mut loc).iter().map(|s| s.id).collect::<Vec<_>>(), [1, 3]);
 }
@@ -501,6 +501,14 @@ fn the_cart() {
     assert_eq!(answers(&mut d), [Answer::Refresh { code: 3, ids: Vec::new() }], "0x83132990");
     d.purchase(0x10, 0);
     answers(&mut d);
+    assert!(!d.content.dime, "nothing attached DIME: the constructor's zero (0x83132B90)");
+    for user in [0, 3, -1, 4] {
+        assert_eq!(d.clear_cart(user), CartCleared { result: -1, user });
+        assert_eq!((d.content.cart.as_slice(), bit(&d, 0x10)), (&[0x10][..], Some(true)), "user {user}");
+    }
+    assert_eq!(answers(&mut d), [0, 3, -1, 4].map(|user| Answer::CartCleared(CartCleared { result: -1, user })));
+    d.attach();
+    assert!(d.content.dime);
     for user in [-1, 4, i32::MAX, i32::MIN] {
         assert_eq!(d.clear_cart(user), CartCleared { result: -1, user });
         assert_eq!(d.content.cart, [0x10], "user {user}");

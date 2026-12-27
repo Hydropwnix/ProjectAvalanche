@@ -565,6 +565,9 @@ impl ObjectiveWorld for SessionWorld<'_> {
     fn free_ride(&mut self) -> Option<bool> {
         Some(self.event.setup.free_ride)
     }
+    fn head_to_head_event(&mut self) -> Option<bool> {
+        Some(self.event.setup.head_to_head)
+    }
     fn drop_message(&mut self) -> Option<DropMessage> {
         Some(self.event.setup.message.clone())
     }

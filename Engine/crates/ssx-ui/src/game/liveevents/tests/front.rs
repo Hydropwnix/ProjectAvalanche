@@ -334,10 +334,8 @@ fn join_game(equipment: bool) -> crate::game::GameUi {
     ui
 }
 
-fn answer_and_deliver(ui: &mut crate::game::GameUi) {
-    let fe = ui.fe.as_mut().expect("the front end");
-    front::answers(&mut ui.live_events, fe, ui.ridernet.get(), &mut ui.values, &mut ui.loc);
-    ui.live_posts();
+fn game_frame(ui: &mut crate::game::GameUi) {
+    crate::game::signin::glue::game_frame(ui, 1.0 / 30.0);
 }
 
 #[test]
@@ -379,7 +377,7 @@ fn each_refused_join_shows_its_popup_in_the_pass_of_its_post() {
     ] {
         let mut ui = join_game(true);
         ui.live_events.messages = vec![Message::JoinResult(code)];
-        answer_and_deliver(&mut ui);
+        game_frame(&mut ui);
         let fe = ui.fe.as_ref().expect("the front end");
         assert!(fe.live_posts.is_empty() && fe.game_actions.is_empty(), "code {code}");
         assert_eq!(fe.equipment.state, state::READY, "code {code}");
@@ -426,7 +424,7 @@ fn what_follows_the_join_s_post_comes_after_its_listener() {
 fn a_join_s_result_no_view_registered_does_nothing() {
     let mut ui = join_game(false);
     ui.live_events.messages = vec![Message::JoinResult(0)];
-    answer_and_deliver(&mut ui);
+    game_frame(&mut ui);
     let fe = ui.fe.as_ref().expect("the front end");
     assert!(fe.live_posts.is_empty() && fe.game_actions.is_empty(), "dropped");
     assert!(fe.log.iter().any(|l| l.contains("game action A_LiveEventJoinResult: no loaded view model's registrant")));

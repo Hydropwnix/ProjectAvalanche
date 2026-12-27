@@ -87,6 +87,10 @@ pub fn run(config_path: &Path, data_dir: &Path, out: &mut dyn FnMut(String)) -> 
                 for line in t.lines() {
                     out(format!("  {line}"));
                 }
+                if let Err(e) = t.require_3_02() {
+                    out(ssx_core::text::shown_max(&e, ssx_core::text::MESSAGE_CHARS).to_string());
+                    ok = false;
+                }
             }
             Err(e) => {
                 out(ssx_core::text::shown_max(&e, ssx_core::text::MESSAGE_CHARS).to_string());

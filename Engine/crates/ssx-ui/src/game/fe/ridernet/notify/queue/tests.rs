@@ -165,3 +165,29 @@ fn the_publish_cleans_up_first() {
     assert_eq!(ids(&q), Vec::<i32>::new(), "the pickup refused, the badge the head");
     assert!(notes.iter().any(|n| n.contains("unlinked by 0x82459E20")), "{notes:?}");
 }
+
+#[test]
+fn the_mark_sets_the_queued_placed_geotags_only() {
+    let placed = |drop, key| Record { data: Data::GeotagPlaced { drop, marked: false }, ..rec(0xF, key) };
+    let marks = |q: &Notifications| {
+        q.queued().iter().map(|r| matches!(r.data, Data::GeotagPlaced { marked: true, .. })).collect::<Vec<_>>()
+    };
+    let mut q = Notifications::default();
+    assert_eq!(q.mark_placed(), 0, "an empty queue");
+    q.add(placed(0x51, 1), &none());
+    q.add(Record { data: Data::Drop { drop: 0x51, mode: 0 }, ..rec(3, 2) }, &none());
+    q.add(placed(0x52, 3), &none());
+    q.add(placed(0x53, 4), &none());
+    q.current = Some(placed(0x54, 0));
+    let mut notes = Vec::new();
+    q.cleanup(&mut |r| Ok(!matches!(r.data, Data::GeotagPlaced { drop: 0x53, .. })), &mut notes);
+    let shown = q.publish(true, &mut |_| Ok(true), &mut |r| Ok(r.head.kind == 3), &mut notes).expect("shown");
+    assert_eq!((shown.head.kind, ids(&q)), (3, vec![1, 2]), "{notes:?}");
+    assert_eq!(q.mark_placed(), 1);
+    assert_eq!(marks(&q), [false, true]);
+    assert_eq!(q.queued()[0].data, Data::Drop { drop: 0x51, mode: 0 }, "type 3 untouched");
+    assert_eq!(q.current.as_ref().map(|r| r.data.clone()), Some(Data::GeotagPlaced { drop: 0x54, marked: false }));
+    q.add(placed(0x55, 5), &none());
+    assert_eq!(q.mark_placed(), 2, "set before or not");
+    assert_eq!(marks(&q), [false, true, true]);
+}

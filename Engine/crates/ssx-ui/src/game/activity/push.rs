@@ -161,7 +161,7 @@ fn item(r: &Record) -> Option<Item> {
             board_value: *board_value,
             value: *value,
         },
-        (Data::GeotagPlaced { drop }, 0xF) => Payload::GeotagPlaced { drop: ssx_ridernet_proto::DropKey(*drop) },
+        (Data::GeotagPlaced { drop, .. }, 0xF) => Payload::GeotagPlaced { drop: ssx_ridernet_proto::DropKey(*drop) },
         (Data::Joined { event, unk_sprt }, joined::KIND) => {
             Payload::LiveEventJoined { event: *event, unk_sprt: *unk_sprt }
         }

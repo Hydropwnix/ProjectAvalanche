@@ -233,7 +233,8 @@ struct Cli {
     tuner: Option<PathBuf>,
 
     /// The installed title updates' folder (`<app dir>/DLC/Title Updates`): one update (the newest enabled) is applied
-    /// above the disc and the DLC packages (`tu.toml`; the launcher's Title Update section writes it).
+    /// above the disc and the DLC packages (`tu.toml`; the launcher's install writes it). The game always runs as title
+    /// update 3.02 and stops at its start without it. Default: that folder of the app folder.
     #[arg(long, value_name = "DIR")]
     tu_root: Option<PathBuf>,
 

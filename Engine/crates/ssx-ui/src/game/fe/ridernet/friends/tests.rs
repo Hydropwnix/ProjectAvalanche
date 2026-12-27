@@ -15,6 +15,9 @@ use crate::game::values::UiValues;
 
 mod challenges;
 
+const PAGE_VIEW_MODEL: &str = "activityfeedfriends";
+const HOME_VIEW_MODEL: &str = "activityfeedhome";
+
 struct Fake {
     net: Scripted,
     link: Link,
@@ -176,24 +179,67 @@ fn answer_sync(net: &mut Scripted, lists: &FriendLists) {
 }
 
 fn connected() -> (Screen, Fake) {
-    let mut s = Screen::new();
-    let mut fake = Fake { net: Scripted::new(), link: Link::Connected, table: Notifications::default() };
     let lists = FriendLists { friends: vec![member(30, "zed"), member(10, "ann")], pending: vec![member(50, "pia")] };
-    answer_sync(&mut fake.net, &lists);
+    connected_on(Screen::new(), &lists, &[member(70, "sam")], PAGE_VIEW_MODEL, (10.0, 3.0))
+}
+
+fn connected_on(
+    mut s: Screen,
+    lists: &FriendLists,
+    sent: &[ListMember],
+    view_model: &str,
+    (max, unselectable): (f64, f64),
+) -> (Screen, Fake) {
+    let mut fake = Fake { net: Scripted::new(), link: Link::Connected, table: Notifications::default() };
+    answer_sync(&mut fake.net, lists);
     s.frames(&mut fake, 1);
     s.fe.friends.start_sign_in(&mut fake.net);
     s.frames(&mut fake, 3);
     assert!(s.fe.friends.signed_in());
-    fake.net.answer::<GetListForUser>(&ListMembers { members: vec![member(70, "sam")] }, 0).expect("an answer");
-    s.call(&mut fake, |fe, env| fe.activate(env, "activityfeedfriend", PAGE_VIEW_MODEL));
+    if s.fe.ava.hub.on {
+        fake.net.answer::<GetListForUser>(&ListMembers { members: sent.to_vec() }, 0).expect("an answer");
+    }
+    s.call(&mut fake, |fe, env| fe.activate(env, "activityfeedfriend", view_model));
     assert!(s.fe.friend_screen.active);
     s.frames(&mut fake, 2);
     let param = ActionParam {
-        fields: [("maxData".to_string(), 10.0), ("unselectableData".to_string(), 3.0)].into(),
+        fields: [("maxData".to_string(), max), ("unselectableData".to_string(), unselectable)].into(),
         ..ActionParam::default()
     };
     s.call(&mut fake, |fe, env| action(fe, env, "A_ActivityFeedFriendSetup", &param));
     (s, fake)
+}
+
+fn named(s: &mut Screen) -> Vec<(String, i32)> {
+    s.items().into_iter().map(|(_, n, st)| (n, st)).collect()
+}
+
+#[test]
+fn the_home_s_rivals_panel_lists_the_port_s_rows_for_an_account_without_friends() {
+    let none = FriendLists { friends: vec![], pending: vec![] };
+    let (mut s, _fake) = connected_on(Screen::new(), &none, &[], HOME_VIEW_MODEL, (3.0, 0.0));
+    assert_eq!(named(&mut s), [("Add a Rival".to_string(), 1)], "the panel enabled: one row");
+    let (mut s, _fake) = connected_on(Screen::new(), &none, &[member(70, "sam")], HOME_VIEW_MODEL, (3.0, 0.0));
+    assert_eq!(named(&mut s), [("sam".to_string(), 2), ("Add a Rival".to_string(), 1)]);
+    let mut off = Screen::new();
+    off.fe.ava.hub.on = false;
+    let (mut s, _fake) = connected_on(off, &none, &[], HOME_VIEW_MODEL, (3.0, 0.0));
+    assert!(named(&mut s).is_empty());
+    assert!(s.fe.friend_screen.port_rows.is_empty());
+}
+
+#[test]
+fn with_friends_the_home_lists_the_records_first() {
+    let lists = FriendLists { friends: vec![member(30, "zed"), member(10, "ann")], pending: vec![member(50, "pia")] };
+    let sent = [member(70, "sam")];
+    let (mut s, _fake) = connected_on(Screen::new(), &lists, &sent, HOME_VIEW_MODEL, (3.0, 0.0));
+    assert_eq!(named(&mut s), [("ann".to_string(), 0), ("zed".to_string(), 0), ("pia".to_string(), 2)]);
+    let one = FriendLists { friends: vec![member(10, "ann")], pending: vec![] };
+    let (mut s, _fake) = connected_on(Screen::new(), &one, &sent, HOME_VIEW_MODEL, (3.0, 0.0));
+    let home = named(&mut s);
+    assert_eq!(home, [("ann".to_string(), 0), ("sam".to_string(), 2), ("Add a Rival".to_string(), 1)]);
+    let (mut s, _fake) = connected_on(Screen::new(), &one, &sent, PAGE_VIEW_MODEL, (10.0, 3.0));
+    assert_eq!(named(&mut s), home, "the friends page's rows");
 }
 
 #[test]
@@ -219,6 +265,20 @@ fn the_rows_are_the_records_and_the_ports_rows_with_the_builders_fields() {
     s.act(&mut quiet(), "A_ActivityFeedFriendHighlightItem", 40.0);
     build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");
     assert_eq!(s.detail("strItem"), Some(Field::Text("sam".into())));
+}
+
+#[test]
+fn the_port_s_rows_show_no_online_status() {
+    let (mut s, _fake) = connected();
+    let mut lib = crate::display::tests::empty_lib();
+    let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
+    let mut cx = vm.ctx(&mut lib, &mut player);
+    for (row, name, online) in [(2.0, "pia", "TXT_ONLINE_STATUS_0"), (3.0, "sam", ""), (4.0, "Add a Rival", "")] {
+        s.act(&mut quiet(), "A_ActivityFeedFriendHighlightItem", row);
+        build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");
+        assert_eq!(s.detail("strItem"), Some(Field::Text(name.into())));
+        assert_eq!(s.detail("strOnline"), Some(Field::Text(online.into())), "{name}");
+    }
 }
 
 fn quiet() -> NoRiderNet {

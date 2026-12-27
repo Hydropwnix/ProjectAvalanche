@@ -1,4 +1,6 @@
-use super::engine::{Candidate, Collector, Extra, Objects, kind, unit};
+use ssx_ridernet_proto::liveevents::EventSetting;
+
+use super::engine::{Candidate, Collector, Extra, Layout, Objects, kind, unit};
 use super::feed::{self, Feed};
 use crate::game::liveevents::cache::Entry;
 
@@ -10,16 +12,31 @@ pub struct Maxima {
     pub bank: i64,
     pub players: u32,
     pub friends: u32,
+    pub h2h: u32,
     pub pool: i64,
 }
 
 impl Maxima {
     pub fn of<'e>(bank: i64, entries: impl IntoIterator<Item = &'e Entry>) -> Self {
+        // TODO(guess): 3.02's most head-to-head riders (row +0x08) start from 0, as the disc's row +0x08 does (`stw
+        // r31,0x68(r1)` at 0x8246FB50). 3.02's caller TU2 0x824389D0 (`stwu r1,-0x670(r1)`) zeroes only +0x00, +0x04,
+        // +0x0C and +0x10 (TU2 0x824389F0…0x82438A0C; no store to 0x68(r1) up to 0x82438B3C), and TU2 0x824365E0 starts
+        // its unsigned maximum (`cmplw` at TU2 0x824366D8) from what +0x08 held (`lwz r10,0x8(r31)` at TU2 0x824366D4):
+        // the word 0x608 below the sp of its callers TU2 0x82439368, 0x82439458 and 0x82439550, left by their calls
+        // before it (TU2 0x824352B0, then 0x82434188). Their direct calls write that deep only in the memory manager
+        // when an EASTL vector grows (the category heap's Malloc, vtable +0x14 and +0x30 at TU2 0x82371C6C /
+        // 0x82371D08, and Free, +0x10 and +0x1C at TU2 0x8236E4E0 / 0x8236E538: virtual calls into the heap a category
+        // is given at run time, "AddCategoryAllocator") or in its assert and out-of-memory paths (TU2 0x82850EC0,
+        // 0x82373A40); 0x824352B0's tree also makes other virtual calls (TU2 0x824352F0, 0x82435310, 0x83117AF8,
+        // 0x8311C1F4, 0x8311C218); without a growth the word is older still. It varies with the run, and a large
+        // leftover takes kind 5's weight clamp(H2HM / row +0x08) to about 0; measure the word in Xenia at TU2
+        // 0x824366D4.
         let mut row = Maxima { bank, ..Maxima::default() };
         for e in entries {
             row.pool = row.pool.max(e.pool);
             row.players = row.players.max(e.players);
             row.friends = row.friends.max(friends_kept(e));
+            row.h2h = row.h2h.max(e.h2h_members);
         }
         row
     }
@@ -37,8 +54,11 @@ fn single(v: u32) -> f32 {
     f64::from(v) as f32
 }
 
-pub fn candidate(k: u32, row: &Maxima, e: &Entry) -> Option<Candidate> {
-    if !e.drop.valid() {
+pub fn candidate(layout: Layout, k: u32, row: &Maxima, e: &Entry) -> Option<Candidate> {
+    if !e.drop.valid() || !layout.event_kinds().contains(&k) {
+        return None;
+    }
+    if layout == Layout::Tu302 && (k == kind::HEAD_TO_HEAD) != e.settings.contains(EventSetting::HeadToHead) {
         return None;
     }
     let made = |score: f32, extra: Extra| Candidate { mode: 3, extra, ..Candidate::new(k, score, e.drop.key()) };
@@ -50,6 +70,10 @@ pub fn candidate(k: u32, row: &Maxima, e: &Entry) -> Option<Candidate> {
         }),
         kind::MOST_USERS => (!e.joined && affordable && e.players != 0 && row.players != 0)
             .then(|| made(unit(single(e.players) / single(row.players)), Extra::Users { players: e.players })),
+        kind::HEAD_TO_HEAD => (e.h2h_members != 0 && row.h2h != 0 && affordable).then(|| {
+            let score = unit(single(e.h2h_members) / single(row.h2h));
+            made(score, Extra::HeadToHead { members: e.h2h_members })
+        }),
         kind::AFFORDABLE => (!e.joined && e.entry_fee == 0).then(|| made(0.0, Extra::Fee { fee: 0 })),
         kind::STANDING => (e.joined && row.friends != 0).then(|| {
             let author = if e.friends_competing != 0 { first_friend(e) } else { 0 };
@@ -74,11 +98,12 @@ pub fn global<'e>(
 ) {
     feed::walk(src, keys, feed::FLAG_GLOBAL, &|_| None, collector, objects);
     let row = Maxima::of(bank, keys.iter().filter_map(|&k| lookup(k)));
+    let layout = collector.layout();
     for &key in keys {
         let Some(e) = lookup(key) else { continue };
-        let mut own = Collector::default();
-        for k in kind::LARGEST_POT..=kind::FRIENDS_JOINED {
-            if let Some(c) = candidate(k, &row, e).and_then(|c| objects.make(c)) {
+        let mut own = Collector::new(layout);
+        for &k in layout.event_kinds() {
+            if let Some(c) = candidate(layout, k, &row, e).and_then(|c| objects.make(c)) {
                 own.add(c, objects);
             }
         }
