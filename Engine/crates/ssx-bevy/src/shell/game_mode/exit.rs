@@ -31,32 +31,32 @@ pub(super) struct Exiting {
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct ExitWait {
+pub struct ExitWait {
     asked: bool,
     holding: BTreeSet<&'static str>,
 }
 
 impl ExitWait {
-    pub(crate) fn ask(&mut self) -> bool {
+    pub fn ask(&mut self) -> bool {
         !std::mem::replace(&mut self.asked, true)
     }
 
-    pub(crate) fn holding(&self) -> impl Iterator<Item = &'static str> + '_ {
+    pub fn holding(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.holding.iter().copied()
     }
 
     #[cfg(feature = "scripts")]
-    pub(crate) fn asked(&self) -> bool {
+    pub fn asked(&self) -> bool {
         self.asked
     }
 
     #[cfg(feature = "scripts")]
-    pub(crate) fn hold(&mut self, what: &'static str) {
+    pub fn hold(&mut self, what: &'static str) {
         self.holding.insert(what);
     }
 
     #[cfg(feature = "scripts")]
-    pub(crate) fn release(&mut self, what: &'static str) {
+    pub fn release(&mut self, what: &'static str) {
         self.holding.remove(what);
     }
 }

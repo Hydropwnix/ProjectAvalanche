@@ -17,7 +17,7 @@ use crate::ui::{UiCamera, UiScene};
 
 // PORT(choice): a pixel-unit scroll of 40 logical pixels is a wheel notch (a line-unit scroll is one per line); the
 // console has no wheel.
-pub(crate) const PIXELS_PER_NOTCH: f32 = 40.0;
+pub const PIXELS_PER_NOTCH: f32 = 40.0;
 
 #[derive(Default)]
 pub(super) struct PointerShell {

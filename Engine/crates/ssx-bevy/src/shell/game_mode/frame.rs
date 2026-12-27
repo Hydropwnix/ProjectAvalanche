@@ -172,8 +172,7 @@ pub(super) struct Frame<'w, 's> {
     render_stopped: Option<Res<'w, crate::shell::device_loss::RenderStopped>>,
     benchmark_end: Option<Res<'w, crate::shell::benchmark::record::SceneEnd>>,
     render_stop_end: Option<ResMut<'w, crate::shell::device_loss::ShellEndsOnRenderStop>>,
-    #[cfg(feature = "scripts")]
-    script_inputs: Option<ResMut<'w, crate::script::test_input::ScriptInputs>>,
+    script_inputs: Option<ResMut<'w, super::ScriptInputs>>,
 }
 
 fn frame_clocks(time: &Time, real: &Time<Real>) -> (f64, f64) {
@@ -260,7 +259,6 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
             );
         }
         let inputs = std::mem::take(&mut s.host.inputs);
-        #[cfg(feature = "scripts")]
         let inputs = match f.script_inputs.as_deref_mut() {
             Some(t) => t.take(inputs),
             None => inputs,

@@ -22,7 +22,7 @@ pub mod frontend;
 pub mod map;
 pub mod opener;
 #[cfg(feature = "scripts")]
-pub(crate) mod script_song;
+pub mod script_song;
 
 const RATE: u32 = ssx_audio::pathfinder::SAMPLE_RATE;
 
@@ -45,7 +45,7 @@ struct MusicBus {
     shared: Arc<Mutex<Shared>>,
     script_song: bool,
     #[cfg(feature = "scripts")]
-    player: script_song::ScriptSlot,
+    pub player: script_song::ScriptSlot,
     #[cfg(feature = "scripts")]
     dd: bool,
     #[cfg(feature = "scripts")]
@@ -149,7 +149,7 @@ pub struct GameAudio {
     queue: MixQueue,
     back: Back,
     #[cfg(feature = "scripts")]
-    pub(crate) player: script_song::Player,
+    pub player: script_song::Player,
 }
 
 impl GameAudio {
@@ -162,8 +162,7 @@ impl GameAudio {
         self.queue.post_as(kind, move |m| f(m, &back))
     }
 
-    #[cfg(all(test, feature = "scripts"))]
-    pub(crate) fn silent() -> Self {
+    pub fn silent() -> Self {
         Self { queue: mix_queue().0, back: Back(sfx_queue::queue().0), player: script_song::Player::new() }
     }
 }
@@ -239,7 +238,7 @@ pub struct Music {
 
 #[cfg(feature = "scripts")]
 impl Music {
-    pub(crate) fn play_script_song(&self, song: LicensedMusic) -> Result<(), &'static str> {
+    pub fn play_script_song(&self, song: LicensedMusic) -> Result<(), &'static str> {
         if self.dd {
             return Err("a Deadly Descent's music is its Pathfinder score");
         }
@@ -255,7 +254,7 @@ impl Music {
         if posted { Ok(()) } else { Err("the game's audio does not run") }
     }
 
-    pub(crate) fn end_script_song(&self) {
+    pub fn end_script_song(&self) {
         let shared = self.shared.clone();
         self.game.post(move |_, _| {
             if let Ok(mut shared) = shared.lock()
@@ -266,7 +265,7 @@ impl Music {
         });
     }
 
-    pub(crate) fn scope(&self) -> &AudioScope {
+    pub fn scope(&self) -> &AudioScope {
         &self.scope
     }
 }

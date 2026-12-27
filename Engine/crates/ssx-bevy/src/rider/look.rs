@@ -17,7 +17,7 @@ use crate::rider::material::{CharacterLook, CharacterMaterial, CharacterShading,
 // channel names (0 none, 32 · k part k, the nearest; read texel by texel); a colour as colour × 2 · the texel's luma
 // (Rec. 601 weights; a mid grey texel takes the colour as it is), a finish replacing the specular intensity,
 // eccentricity and rim, a part's glow over the whole part with its alpha kill lifted. The console had no looks.
-pub(crate) const LOOK_HOOK: &str = "the character family's look hook";
+pub const LOOK_HOOK: &str = "the character family's look hook";
 
 const SHADOW_TECHNIQUE: &str = "render_shadowbuffer_GpuSkinned4";
 
@@ -28,7 +28,7 @@ pub(crate) fn template_hash() -> u64 {
     })
 }
 
-pub(crate) fn template() -> u64 {
+pub fn template() -> u64 {
     let hash = template_hash();
     if runtime::state(hash).is_some() {
         return hash;
@@ -41,13 +41,13 @@ pub(crate) fn look_key(hash: u64) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Applied {
+pub struct Applied {
     pub switched: Option<(AlphaMode, Vec4)>,
     pub wanted: Option<(u64, String)>,
     pub needs_hook: bool,
 }
 
-pub(crate) fn apply(
+pub fn apply(
     m: &mut CharacterMaterial,
     look: &Look,
     hook: Option<(&str, &Arc<str>)>,
@@ -108,7 +108,7 @@ fn draw_hook(m: &mut CharacterMaterial, hash: u64) {
 }
 
 #[derive(Component, Clone, Debug, PartialEq)]
-pub(crate) struct LookHook {
+pub struct LookHook {
     pub hash: u64,
     pub file: String,
     pub package: String,
@@ -116,7 +116,7 @@ pub(crate) struct LookHook {
 }
 
 impl LookHook {
-    pub(crate) fn of(applied: &Applied, package: &str) -> Option<LookHook> {
+    pub fn of(applied: &Applied, package: &str) -> Option<LookHook> {
         let (hash, file) = applied.wanted.clone().filter(|(_, f)| f != LOOK_HOOK)?;
         Some(LookHook { hash, file, package: package.to_string(), needs_hook: applied.needs_hook })
     }
@@ -164,7 +164,7 @@ pub(crate) fn fall_back(
     }
 }
 
-pub(crate) fn mask_image(width: u32, height: u32, rgba: Vec<u8>) -> Image {
+pub fn mask_image(width: u32, height: u32, rgba: Vec<u8>) -> Image {
     Image::new(
         Extent3d { width, height, depth_or_array_layers: 1 },
         TextureDimension::D2,
@@ -174,7 +174,7 @@ pub(crate) fn mask_image(width: u32, height: u32, rgba: Vec<u8>) -> Image {
     )
 }
 
-pub(crate) fn checked_texels(what: &str, width: u32, height: u32, texels: &[u8]) -> Result<(), String> {
+pub fn checked_texels(what: &str, width: u32, height: u32, texels: &[u8]) -> Result<(), String> {
     if width == 0 || height == 0 || width > MAX_MASK_SIDE || height > MAX_MASK_SIDE {
         return Err(format!("{what}: {width} × {height} (a part mask is at most {MAX_MASK_SIDE} a side)"));
     }
@@ -184,7 +184,7 @@ pub(crate) fn checked_texels(what: &str, width: u32, height: u32, texels: &[u8])
     Ok(())
 }
 
-pub(crate) fn load_mask(content: &GameContent, id: &ContentId) -> Result<Image, String> {
+pub fn load_mask(content: &GameContent, id: &ContentId) -> Result<Image, String> {
     let found = content.texture(id, &ssx_content::texture::Want::PLANE).map_err(|e| e.to_string())?;
     let level = found.texture.levels.first().ok_or("no texels")?;
     let texels = level.images.first().ok_or("no texels")?;
@@ -262,5 +262,5 @@ pub(crate) fn warm_looks(
     info!("look keys: {} hooks, {variants} variants of the rider's parts, {draws} warm-up draws", hooks.len());
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests;

@@ -94,7 +94,7 @@ impl LiveVisuals {
     }
 
     #[cfg(feature = "scripts")]
-    pub(crate) fn drawn_rider(&self, id: u16) -> bool {
+    pub fn drawn_rider(&self, id: u16) -> bool {
         self.drawn.iter().any(|r| {
             r.id == id && r.trajectory.is_some() && r.visual.alpha > RACER_ALPHA_DRAWN_ABOVE && r.visual.lod.is_some()
         })

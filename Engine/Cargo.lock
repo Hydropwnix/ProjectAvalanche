@@ -670,6 +670,7 @@ dependencies = [
  "ssx-assets",
  "ssx-bevy",
  "ssx-bevy-net",
+ "ssx-bevy-script",
  "ssx-core",
  "ssx-winres",
 ]
@@ -8977,7 +8978,6 @@ dependencies = [
  "libc",
  "naga",
  "png",
- "rfd",
  "serde",
  "serde_json",
  "ssx-assets",
@@ -9030,6 +9030,30 @@ dependencies = [
  "ssx-net-proto",
  "ssx-physics",
  "ssx-ui",
+]
+
+[[package]]
+name = "ssx-bevy-script"
+version = "0.5.0-dev"
+dependencies = [
+ "bevy",
+ "png",
+ "rfd",
+ "ssx-assets",
+ "ssx-audio",
+ "ssx-bevy",
+ "ssx-content",
+ "ssx-core",
+ "ssx-files",
+ "ssx-formats",
+ "ssx-gameplay",
+ "ssx-movie",
+ "ssx-net",
+ "ssx-net-proto",
+ "ssx-physics",
+ "ssx-script",
+ "ssx-ui",
+ "toml",
 ]
 
 [[package]]

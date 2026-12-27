@@ -474,7 +474,7 @@ fn follow_ui_hook(source: Option<ResMut<UiHookSource>>, mut drawn: ResMut<UiHook
 
 const HUD_LAYOUT_FONT: &str = "DIN Mittelschrift Std";
 
-pub(crate) fn build_frame(
+pub fn build_frame(
     time: Res<Time>,
     scene: Option<ResMut<UiScene>>,
     cameras: Query<&Camera, With<UiCamera>>,

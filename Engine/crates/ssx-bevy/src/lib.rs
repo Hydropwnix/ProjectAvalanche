@@ -1,12 +1,10 @@
-mod audio;
+pub mod audio;
 pub mod camera;
-mod model_view;
-mod particles;
-mod render;
+pub mod model_view;
+pub mod particles;
+pub mod render;
 pub mod ride;
-mod rider;
-#[cfg(feature = "scripts")]
-mod script;
+pub mod rider;
 pub mod shell;
 pub mod ui;
 #[cfg(any(feature = "net", feature = "scripts"))]
@@ -22,10 +20,6 @@ pub use render::swap_chain::SwapChainPlugin;
 pub use render::terrain::look as terrain_look;
 pub use render::{anisotropy, debug_views, hooks, lighting};
 pub use rider::anim as rider_anim;
-#[cfg(feature = "scripts")]
-pub use script::ModSettings;
-#[cfg(feature = "scripts")]
-pub use script::{NOTICE_EVENT, NOTICE_OK};
 #[cfg(feature = "preview-server")]
 pub use shell::preview_server;
 pub use shell::{benchmark, game_mode, level, screenshot, viewer_controls};

@@ -357,6 +357,7 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-bevy` | the game on Bevy: rendering, audio, the game shell |
 | `crates/ssx-bevy-core` | shared Bevy-side foundations split out of `ssx-bevy`: frame tasks and ordered load pools |
 | `crates/ssx-bevy-net` | the networked session layer split out of `ssx-bevy`: join, rounds, racers, chat and spectating |
+| `crates/ssx-bevy-script` | the scripted mod layer split out of `ssx-bevy`: script host bridge, mod scripts, succession and test input |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |
 | `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d or macOS VideoToolbox in the sandboxed `avalanche-movie` helper, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
 | `tools/avalanche-movie` | the `avalanche-movie` helper program (the sandboxed movie decoder) and its sandbox probe |

@@ -1220,7 +1220,7 @@ impl Bots {
     }
 
     #[cfg(feature = "scripts")]
-    pub(crate) fn drawn_racer(&self, race: &ssx_physics::session::bots::BotRace, bot: usize) -> bool {
+    pub fn drawn_racer(&self, race: &ssx_physics::session::bots::BotRace, bot: usize) -> bool {
         self.list.iter().enumerate().any(|(k, v)| {
             v.as_ref().is_some_and(|v| v.alpha > RACER_ALPHA_DRAWN_ABOVE)
                 && race.request_racer(k).is_some_and(|(i, b)| i == bot && b.entry.is_some())

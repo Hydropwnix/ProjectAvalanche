@@ -503,6 +503,7 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
             register: ssx_bevy_net::register,
             connect_at_start: ssx_bevy_net::connect_at_start,
         }),
+        scripts: Some(game_mode::ScriptHooks { prepare: ssx_bevy_script::prepare, install: ssx_bevy_script::install }),
         launch: match &cli.launch {
             Some(s) => {
                 let (name, at) = s.rsplit_once('@').with_context(|| format!("--launch {s}: UI_DROP@SECONDS"))?;

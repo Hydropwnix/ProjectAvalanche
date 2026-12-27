@@ -31,7 +31,7 @@ mod capture;
 mod check;
 mod display;
 mod exit;
-pub(crate) use exit::ExitWait;
+pub use exit::ExitWait;
 mod frame;
 mod ghosts;
 mod intro;
@@ -43,7 +43,7 @@ mod pads;
 mod perf_overlay;
 mod pointer;
 #[cfg(feature = "scripts")]
-pub(crate) use pointer::PIXELS_PER_NOTCH;
+pub use pointer::PIXELS_PER_NOTCH;
 pub use pointer::{PlaceInput, PlaceInputKind, PlaceRegion, PlacementPointer};
 mod presence;
 mod profile;
@@ -114,6 +114,7 @@ pub struct GameArgs {
     pub classic_front_end: bool,
     pub connect: Option<NetConnect>,
     pub net: Option<NetHooks>,
+    pub scripts: Option<ScriptHooks>,
     pub open_view: Option<String>,
     pub mod_menu_sample: bool,
     pub play_movie: Option<String>,
@@ -139,6 +140,41 @@ pub struct NetConnect {
 pub struct NetHooks {
     pub register: fn(&mut App),
     pub connect_at_start: fn(&mut App, NetConnect),
+}
+
+pub struct ScriptSetup {
+    pub big_root: PathBuf,
+    pub save_path: PathBuf,
+    pub packages: Vec<PathBuf>,
+    pub server_packages: Vec<(String, PathBuf)>,
+    pub settings_pages: Vec<(String, ssx_content::manifest::SettingsPage, ssx_content::manifest::Resource)>,
+    pub mounted: Vec<String>,
+    pub mods_report: bool,
+    pub dev: Option<std::sync::Arc<ssx_assets::content::dev::DevWatch>>,
+    pub mods: bool,
+    pub monitor: bool,
+    pub sessions: bool,
+    pub maps: bool,
+}
+
+pub struct ScriptHooks {
+    pub prepare: fn(&ScriptSetup) -> (Vec<String>, bool),
+    pub install: fn(&mut App, &ScriptSetup),
+}
+
+#[derive(bevy::prelude::Resource, Default)]
+pub struct ScriptInputs {
+    pub pending: Vec<(String, bool)>,
+    pub pad: Option<bevy::prelude::Entity>,
+}
+
+impl ScriptInputs {
+    pub fn take(&mut self, mut steps: Vec<(String, bool)>) -> Vec<(String, bool)> {
+        let room = 256usize.saturating_sub(self.pending.len());
+        let over = steps.split_off(steps.len().min(room));
+        self.pending.extend(steps);
+        over
+    }
 }
 
 #[cfg(feature = "net")]
@@ -522,12 +558,44 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let id = profile::parse_id(a.profile.as_deref())?;
     let played = profile::resolve(&ssx_assets::setup::app_dir(), a.save.as_deref(), id.as_ref())?;
     let save_path = played.save.clone();
-    #[cfg(feature = "scripts")]
-    let played_save = crate::script::PlayedSave(save_path.clone());
-    #[cfg(feature = "scripts")]
-    let succession_places = crate::script::succession::Places::new(ssx_assets::setup::app_dir(), save_path.clone());
-    #[cfg(feature = "scripts")]
-    let succession_notes = if a.mods { crate::script::succession::carry_out(&succession_places) } else { Vec::new() };
+    let script_setup = a.scripts.as_ref().map(|_| {
+        let packages = mods
+            .iter()
+            .flat_map(|r| r.mounted.iter().filter(|m| m.scripts > 0))
+            .map(|m| ssx_assets::setup::app_dir().join(ssx_assets::content::mods::MODS_DIR).join(&m.folder))
+            .collect();
+        let server_packages = mods
+            .iter()
+            .flat_map(|r| r.mounted.iter().filter(|m| m.server_scripts > 0))
+            .map(|m| {
+                (m.name.clone(), ssx_assets::setup::app_dir().join(ssx_assets::content::mods::MODS_DIR).join(&m.folder))
+            })
+            .collect();
+        let settings_pages = mods
+            .iter()
+            .flat_map(|r| &r.mounted)
+            .filter_map(|m| Some((m.name.clone(), m.settings_ui.clone()?, m.resource.clone())))
+            .collect();
+        let mounted = mods.as_ref().map(|r| r.mounted.iter().map(|m| m.name.clone()).collect()).unwrap_or_default();
+        ScriptSetup {
+            big_root: a.big_root.clone(),
+            save_path: save_path.clone(),
+            packages,
+            server_packages,
+            settings_pages,
+            mounted,
+            mods_report: mods.is_some(),
+            dev: dev.clone(),
+            mods: a.mods,
+            monitor: a.mod_dev.is_some(),
+            sessions: cfg!(feature = "net"),
+            maps: mods.iter().flat_map(|r| &r.mounted).any(|m| m.kinds.contains_key(&ssx_content::Kind::Map)),
+        }
+    });
+    let (succession_notes, script_follow) = match (a.scripts.as_ref(), script_setup.as_ref()) {
+        (Some(hooks), Some(setup)) => (hooks.prepare)(setup),
+        _ => (Vec::new(), false),
+    };
     let tuner_note = match ssx_assets::content::tuner::load(a.tuner.as_deref(), Some(&save_path)) {
         Ok(Some(loaded)) => {
             let line = loaded.line();
@@ -552,37 +620,6 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     // they are done waits for them as before. The console reads its records by key and names none of them.
     let content = ssx_assets::content::GameContent::of(&a.big_root);
     let _names = std::thread::Builder::new().name("record names".into()).spawn(move || content.name_records_ahead());
-    #[cfg(feature = "scripts")]
-    let scripts = crate::script::ScriptPlugin {
-        big_root: a.big_root.clone(),
-        packages: mods
-            .iter()
-            .flat_map(|r| r.mounted.iter().filter(|m| m.scripts > 0))
-            .map(|m| ssx_assets::setup::app_dir().join(ssx_assets::content::mods::MODS_DIR).join(&m.folder))
-            .collect(),
-        dev: dev.clone(),
-        storage: ssx_assets::setup::app_dir().join("ScriptData").join("local"),
-        monitor: a.mod_dev.is_some(),
-        maps: mods.iter().flat_map(|r| &r.mounted).any(|m| m.kinds.contains_key(&ssx_content::Kind::Map)),
-        sessions: cfg!(feature = "net"),
-        server_packages: mods
-            .iter()
-            .flat_map(|r| r.mounted.iter().filter(|m| m.server_scripts > 0))
-            .map(|m| {
-                (m.name.clone(), ssx_assets::setup::app_dir().join(ssx_assets::content::mods::MODS_DIR).join(&m.folder))
-            })
-            .collect(),
-        server_storage: ssx_assets::setup::app_dir().join("ScriptData").join("local-server"),
-        settings_pages: mods
-            .iter()
-            .flat_map(|r| &r.mounted)
-            .filter_map(|m| {
-                let page = m.settings_ui.clone()?;
-                let shown = ssx_script::host::game::ui::shown_of(&m.resource);
-                Some(crate::script::MountedPage { name: m.name.clone(), page, shown })
-            })
-            .collect(),
-    };
     crate::render::fx_states::init(&a.big_root);
     crate::render::anisotropy::set(a.anisotropic_filtering);
     let (mut game, mut scene) = boot_ui(&a.big_root, lang, a.classic_front_end, a.window.expected_display())?;
@@ -615,7 +652,6 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let (save, mut profile, note) = SaveSlot::load(save_path, schema)?;
     let mut notes = vec![cpu_note, played.note.clone(), note, ghost_note];
     notes.push(tuner_note);
-    #[cfg(feature = "scripts")]
     notes.extend(succession_notes);
     if a.boot_movie != ssx_assets::port_options::BootMovie::default() {
         notes.push(format!("options: boot movie {} (port option; the game plays it at every start)", a.boot_movie));
@@ -722,24 +758,12 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     app.insert_resource(ui::UiHookSource::new(ssx_assets::content::GameContent::of(&a.big_root)));
     app.insert_resource(crate::shell::device_loss::ShellEndsOnRenderStop::default());
     let rendered = ssx_assets::content::GameContent::of(&a.big_root).recipe_counts().targets > 0;
-    #[cfg(feature = "scripts")]
-    let follow = dev.is_some() || rendered || !scripts.packages.is_empty();
-    #[cfg(not(feature = "scripts"))]
-    let follow = dev.is_some() || rendered;
+    let follow = dev.is_some() || rendered || script_follow;
     if follow {
         app.add_plugins(crate::render::reload::ReloadPlugin { big_root: a.big_root.clone(), watch: dev.clone() });
     }
-    #[cfg(feature = "scripts")]
-    {
-        app.insert_resource(played_save);
-        if let Some(report) = &mods {
-            let mounted = report.mounted.iter().map(|m| m.name.clone()).collect();
-            app.insert_resource(crate::script::succession::Successions::start(succession_places, mounted))
-                .add_systems(Update, crate::script::succession::frame);
-        }
-        if scripts.wanted() {
-            app.add_plugins(scripts);
-        }
+    if let (Some(hooks), Some(setup)) = (a.scripts.as_ref(), script_setup.as_ref()) {
+        (hooks.install)(&mut app, setup);
     }
     app.add_systems(Startup, move || match &mods {
         Some(report) => {

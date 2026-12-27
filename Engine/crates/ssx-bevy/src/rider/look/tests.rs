@@ -1,10 +1,11 @@
+#![allow(dead_code, unused_imports)]
 use bevy::ecs::schedule::Schedule;
 use ssx_content::shader::look::{Look, Part};
 
 use super::*;
 use crate::rider::material::{CharacterExtension, CharacterLightUniform, CharacterParams};
 
-pub(crate) fn material(shading: CharacterShading, slot: u32) -> CharacterMaterial {
+pub fn material(shading: CharacterShading, slot: u32) -> CharacterMaterial {
     CharacterMaterial {
         base: StandardMaterial { alpha_mode: AlphaMode::Mask(0.25), ..default() },
         extension: CharacterExtension {

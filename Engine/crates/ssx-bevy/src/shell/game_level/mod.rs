@@ -93,11 +93,11 @@ impl LevelLoad {
 
 #[cfg(feature = "scripts")]
 impl LevelGame {
-    pub(crate) fn script_view(&self) -> (&HudFeed, &Launch) {
+    pub fn script_view(&self) -> (&HudFeed, &Launch) {
         (&self.feed, &self.launch)
     }
 
-    pub(crate) fn script_ghost(&self, id: u64, seconds: f32) -> Option<(usize, [f32; 3], [f32; 3], bool)> {
+    pub fn script_ghost(&self, id: u64, seconds: f32) -> Option<(usize, [f32; 3], [f32; 3], bool)> {
         let (k, r) = self.ghosts.replays.iter().find(|(_, r)| u64::from(r.id) == id)?;
         if r.finished(seconds) {
             return None;
@@ -131,7 +131,7 @@ pub struct LevelGame {
     script_a_until: Option<f64>,
     script_back_until: Option<f64>,
     script_bumper_until: Option<(KeyCode, f64)>,
-    pub(crate) script_inputs: Vec<(String, bool)>,
+    pub script_inputs: Vec<(String, bool)>,
     requests: Vec<GameRequest>,
     restart_at: Option<RestartSwitches>,
     restarts: u32,

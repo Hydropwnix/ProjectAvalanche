@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 ssx-bevy = { workspace = true, features = ["net", "scripts"] }
 ssx-bevy-net.workspace = true
+ssx-bevy-script = { workspace = true, features = ["net"] }
 ssx-assets.workspace = true
 ssx-core.workspace = true
 bevy.workspace = true

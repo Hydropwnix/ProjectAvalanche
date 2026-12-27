@@ -11,10 +11,11 @@ publish.workspace = true
 doctest = false
 
 [features]
+test-support = []
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
 preview-server = ["dep:ssx-modtool"]
 net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
-scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
+scripts = ["dep:ssx-script", "dep:toml", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
 
 [dependencies]
 ssx-assets.workspace = true
@@ -73,7 +74,6 @@ ssx-gameplay = { workspace = true, optional = true }
 ssx-script = { workspace = true, optional = true }
 ssx-modtool = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
-rfd = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

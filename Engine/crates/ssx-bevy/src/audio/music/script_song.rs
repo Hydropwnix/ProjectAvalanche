@@ -10,13 +10,13 @@ const RATE: f32 = ssx_audio::content::audio::stream::MUSIC_RATE as f32;
 const VOLUME_RAMP: f32 = 0.02;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Owner {
+pub enum Owner {
     None,
     FrontEnd,
     Level,
 }
 
-pub(crate) struct Slot {
+pub struct Slot {
     pub owner: Owner,
     pub song: Option<ScriptSong>,
     pub outgoing: Option<ScriptSong>,
@@ -46,7 +46,7 @@ impl Slot {
 pub(crate) type ScriptSlot = Arc<Mutex<Slot>>;
 
 #[derive(Clone)]
-pub(crate) struct Player {
+pub struct Player {
     pub slot: ScriptSlot,
     pub status: Arc<SongStatus>,
     pub menu_music_off: Arc<AtomicBool>,
@@ -74,18 +74,18 @@ impl Player {
     }
 }
 
-pub(crate) const PLAYING: u8 = 1;
-pub(crate) const HELD: u8 = 2;
+pub const PLAYING: u8 = 1;
+pub const HELD: u8 = 2;
 
 #[derive(Default)]
-pub(crate) struct SongStatus {
+pub struct SongStatus {
     pub serial: AtomicU64,
     pub position: AtomicU64,
     pub flags: AtomicU8,
     pub ended: AtomicU64,
 }
 
-pub(crate) struct ScriptSong {
+pub struct ScriptSong {
     pub serial: u64,
     stream: MusicStream,
     paused: bool,
@@ -304,6 +304,12 @@ pub(crate) fn render_bus(
         discard(sg);
     }
     true
+}
+
+impl Default for Player {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
