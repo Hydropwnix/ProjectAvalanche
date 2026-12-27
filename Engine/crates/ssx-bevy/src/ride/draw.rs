@@ -162,13 +162,7 @@ pub(super) fn light_gear(
     }
 }
 
-#[derive(Resource, Default)]
-pub struct TerrainRipple {
-    pub(super) tuning: Option<ssx_physics::controllers::ripple::RippleTuning>,
-    pub(super) ripple: ssx_physics::controllers::ripple::Ripple,
-    pub(super) seen: u32,
-    pub params: ssx_physics::controllers::ripple::RippleParams,
-}
+pub use ssx_bevy_core::TerrainRipple;
 
 pub(super) fn terrain_ripple(time: Res<Time>, ride: Res<Ride>, mut ripple: ResMut<TerrainRipple>) {
     let r = &mut *ripple;

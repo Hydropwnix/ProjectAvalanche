@@ -20,14 +20,9 @@ use crate::rider::{ghosts, skin as rider_skin, visual as rider_visual};
 
 mod map;
 
-#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct LevelPreStartup;
-
-#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct LevelStartup;
-
-#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct LevelPostStartup;
+pub use ssx_bevy_core::{
+    LevelPostStartup, LevelPreStartup, LevelResources, LevelStartup, render_backends, render_plugin, scoped,
+};
 
 #[derive(Component)]
 pub struct LevelEntity;
@@ -784,36 +779,6 @@ pub struct Registration {
     pub post_levels: crate::render::post::PostLevels,
 }
 
-pub fn render_plugin() -> bevy::render::RenderPlugin {
-    use bevy::render::{
-        render_resource::WgpuFeatures,
-        settings::{Backends, WgpuSettings},
-    };
-    bevy::render::RenderPlugin {
-        render_creation: WgpuSettings {
-            backends: Some(render_backends(Backends::from_env())),
-            features: WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER,
-            ..default()
-        }
-        .into(),
-        ..default()
-    }
-}
-
-// PORT(choice): the game draws with Vulkan, DX12 or Metal; Bevy 0.20's default is every backend built
-// (`Backends::all`). bevy_render builds wgpu with dx12, metal and vulkan only, but the downloads build the game
-// together with the launcher, whose eframe turned wgpu's OpenGL backend (`gles`) on for both until round gl1; the
-// game's wgpu instance then opened OpenGL at every start too (wgpu-hal 30's WGL `Instance::init` loads opengl32.dll
-// and makes a context) although DX12 or Vulkan drew, so the graphics vendor's OpenGL driver ran inside the game.
-// Players' reports of 2026-11-24..28: AMD's OpenGL driver (atio6axx.dll) crashed in the launcher before its window
-// opened, and the game on a Radeon RX 9070 crashed going fullscreen or borderless; a player got around it with
-// `WGPU_BACKEND=dx12` (no OpenGL). `WGPU_BACKEND` (vulkan, dx12, metal) still picks one. The console had one graphics
-// API, Xenos through its Direct3D.
-pub fn render_backends(from_env: Option<bevy::render::settings::Backends>) -> bevy::render::settings::Backends {
-    use bevy::render::settings::Backends;
-    from_env.unwrap_or(Backends::VULKAN | Backends::DX12 | Backends::METAL)
-}
-
 pub fn task_pool_plugin() -> bevy::app::TaskPoolPlugin {
     let mut task_pool_options = bevy::app::TaskPoolOptions::default();
     let threads = compute_threads(bevy::tasks::available_parallelism());
@@ -899,6 +864,9 @@ pub fn register(app: &mut App, r: Registration) {
         crate::render::swap_chain::SwapChainPlugin,
         crate::render::surface_guard::SurfaceGuardPlugin,
     ));
+    if let Some(perf) = crate::shell::perf::PerfPlugin::from_env() {
+        app.add_plugins(perf);
+    }
     if r.viewer_hud {
         app.add_plugins(crate::shell::viewer_hud::HudPlugin);
     }
@@ -945,15 +913,6 @@ fn tag_node(add: On<Add<Node>>, scope: Option<Res<LevelScope>>, mut commands: Co
     if scope.is_some() {
         commands.entity(add.entity).insert(LevelEntity);
     }
-}
-
-#[derive(Resource, Default)]
-struct LevelResources(Vec<fn(&mut World)>);
-
-pub fn scoped<R: Resource>(app: &mut App) {
-    app.world_mut().get_resource_or_init::<LevelResources>().0.push(|w: &mut World| {
-        w.remove_resource::<R>();
-    });
 }
 
 fn resources(world: &World) -> HashSet<ComponentId> {

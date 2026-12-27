@@ -1,7 +1,6 @@
 use bevy::prelude::{
-    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, Mat3, PostUpdate, PreUpdate, Quat, Res, Resource,
-    RunFixedMainLoop, RunFixedMainLoopSystems, SystemSet, Update, Vec2, Vec3, World, debug, info, not, resource_exists,
-    warn,
+    App, Assets, FixedUpdate, Image, IntoScheduleConfigs, KeyCode, PostUpdate, PreUpdate, Quat, Res, Resource,
+    RunFixedMainLoop, RunFixedMainLoopSystems, Update, Vec2, Vec3, World, debug, info, not, resource_exists, warn,
 };
 use ssx_assets::postfx_overlay::OverlayDrop;
 use ssx_physics::SIM_HZ;
@@ -169,8 +168,9 @@ impl MapRide {
     }
 }
 
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct RideStepSet;
+pub use ssx_bevy_core::{
+    CasterContact, RideStepSet, SnowContact, ground_orientation, trajectory_rotation, viewer_event_choice,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
@@ -237,93 +237,6 @@ pub fn snapshot_fraction(same: bool, t: f32) -> f32 {
         (false, true) => 0.0,
         (false, false) => 1.0,
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CasterContact {
-    pub orientation: Quat,
-    pub prev_orientation: Quat,
-    pub position: Vec3,
-    pub prev_position: Vec3,
-    pub ground: Quat,
-    pub spray: Vec3,
-    pub depth: f32,
-    pub active: bool,
-}
-
-impl Default for CasterContact {
-    fn default() -> Self {
-        CasterContact {
-            orientation: Quat::IDENTITY,
-            prev_orientation: Quat::IDENTITY,
-            position: Vec3::ZERO,
-            prev_position: Vec3::ZERO,
-            ground: Quat::IDENTITY,
-            spray: Vec3::ZERO,
-            depth: 0.0,
-            active: false,
-        }
-    }
-}
-
-impl CasterContact {
-    pub fn step(held: CasterContact, s: &ssx_physics::rider::RiderState, rewind_backwards: bool) -> CasterContact {
-        let ground = s.contact.as_ref().filter(|_| !rewind_backwards).map(|g| (g.contact, g.normal));
-        let snow = SnowContact {
-            coverage: s.weights[ssx_physics::surface::SNOW_COVERAGE],
-            depth: s.depth_below_snow,
-            spray: s.spray.carving,
-        };
-        Self::write(held, trajectory_rotation(s), ground, snow)
-    }
-
-    fn write(held: CasterContact, orientation: Quat, ground: Option<(Vec3, Vec3)>, snow: SnowContact) -> CasterContact {
-        let held = CasterContact { prev_orientation: held.orientation, orientation, ..held };
-        match ground {
-            Some((position, normal)) if snow.coverage > 0.0 => CasterContact {
-                prev_position: held.position,
-                position,
-                ground: ground_orientation(normal),
-                spray: -snow.spray,
-                depth: snow.depth,
-                active: true,
-                ..held
-            },
-            _ => CasterContact { active: false, ..held },
-        }
-    }
-
-    pub fn blend(a: &CasterContact, b: &CasterContact, f: f32, t: f32) -> CasterContact {
-        let rotation = crate::particles::blend_rotation;
-        CasterContact {
-            orientation: rotation(a.orientation, b.orientation, f),
-            prev_orientation: rotation(a.prev_orientation, b.prev_orientation, f),
-            position: a.position + (b.position - a.position) * f,
-            prev_position: a.prev_position + (b.prev_position - a.prev_position) * f,
-            ground: rotation(a.ground, b.ground, f),
-            spray: a.spray + (b.spray - a.spray) * t,
-            depth: a.depth + (b.depth - a.depth) * f,
-            active: a.active && b.active,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct SnowContact {
-    coverage: f32,
-    depth: f32,
-    spray: Vec3,
-}
-
-pub fn trajectory_rotation(s: &ssx_physics::rider::RiderState) -> Quat {
-    (s.traj_orientation * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)).normalize()
-}
-
-pub fn ground_orientation(n: Vec3) -> Quat {
-    let n = n.normalize();
-    let reference = if n.z >= n.x { Vec3::X } else { Vec3::Z };
-    let z = reference.cross(n).normalize();
-    Quat::from_mat3(&Mat3::from_cols(n.cross(z), n, z))
 }
 
 enum Clock {
@@ -633,9 +546,6 @@ impl RideLoad {
 // takes the drop's event `SSX_RIDE_EVENT` names, default `race`. The console always launches one (the FE meta
 // manager's +0xFB8, which 0x8239A550 hands `GameMode_StartDrop` 0x82483248), as the game shell does
 // (`RideSetup::event_key`).
-pub fn viewer_event_choice() -> String {
-    std::env::var("SSX_RIDE_EVENT").unwrap_or_else(|_| "race".into())
-}
 
 pub fn prepare(
     mut setup: RideSetup,

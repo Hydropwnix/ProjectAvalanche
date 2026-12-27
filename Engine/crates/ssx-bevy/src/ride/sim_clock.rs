@@ -1,66 +1,14 @@
 use bevy::prelude::*;
-use bevy::render::RenderApp;
-use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use ssx_physics::SIM_HZ;
 
 use super::Ride;
 
-pub const WRAP_NS: i64 = 0x7A0_FBC2_A800;
-
-#[derive(Resource, Clone, Debug, Default, ExtractResource)]
-#[extract_app(RenderApp)]
-pub struct GameTime {
-    newest: i64,
-    previous: i64,
-    seconds: f32,
-    held: Option<f32>,
-}
-
-impl GameTime {
-    pub fn step(&mut self, sim_dt_s: f32) {
-        self.previous = self.newest;
-        self.newest = self.newest.wrapping_add(step_ns(sim_dt_s));
-    }
-
-    pub fn draw_at(&mut self, t: f32) {
-        self.seconds =
-            self.held.unwrap_or_else(|| interpolate(view_seconds(self.previous), view_seconds(self.newest), t));
-    }
-
-    pub fn seconds(&self) -> f32 {
-        self.seconds
-    }
-}
-
-fn step_ns(sim_dt_s: f32) -> i64 {
-    (sim_dt_s * 1.0e9_f32) as i64
-}
-
-fn view_seconds(ns: i64) -> f32 {
-    ((ns % WRAP_NS) as f64 * 1e-9) as f32
-}
-
-fn interpolate(a: f32, b: f32, t: f32) -> f32 {
-    (b - a).mul_add(t, a)
-}
-
-// PORT(choice): a test option of the port (`SSX_GAME_TIME=<s>`): `gameTime` held at a value read from the console's
-// memory, so a frame of the port shows the waves at the scroll of a frame of the original (Xenia); the console had none.
-fn held_from_env() -> Option<f32> {
-    let text = std::env::var("SSX_GAME_TIME").ok()?;
-    let wrap_s = view_seconds(WRAP_NS - 1);
-    match text.trim().parse::<f32>() {
-        Ok(v) if v.is_finite() && (0.0..=wrap_s).contains(&v) => Some(v),
-        _ => {
-            warn!("SSX_GAME_TIME={text:?} ignored: not a number of seconds in [0, {wrap_s}]");
-            None
-        }
-    }
-}
+pub use ssx_bevy_core::GameTime;
+#[cfg(test)]
+use ssx_bevy_core::{WRAP_NS, interpolate, step_ns, view_seconds};
 
 pub(super) fn register(app: &mut App) {
-    app.insert_resource(GameTime { held: held_from_env(), ..default() })
-        .add_plugins(ExtractResourcePlugin::<GameTime>::default());
+    ssx_bevy_core::register_time(app);
 }
 
 pub(crate) fn register_viewer(app: &mut App) {

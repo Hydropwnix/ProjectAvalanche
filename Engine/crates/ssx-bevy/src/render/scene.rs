@@ -20,9 +20,6 @@ impl Plugin for ScenePlugin {
                 |commands: Commands, lighting: Option<Res<GameLighting>>| spawn_sun(commands, lighting.as_deref()),
             )
             .add_systems(Startup, cpu_clustering);
-        if let Some(perf) = crate::shell::perf::PerfPlugin::from_env() {
-            app.add_plugins(perf);
-        }
     }
 }
 

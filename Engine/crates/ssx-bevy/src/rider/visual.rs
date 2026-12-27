@@ -23,8 +23,7 @@ const BODY_RADIUS: f32 = 0.15;
 const BODY_LENGTH: f32 = 1.15;
 const BOARD_TOP: f32 = 0.06;
 
-#[derive(Component)]
-pub struct RiderRoot;
+pub use ssx_bevy_core::RiderRoot;
 
 #[derive(Component)]
 pub struct RiderBody;

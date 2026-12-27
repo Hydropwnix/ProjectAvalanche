@@ -9011,6 +9011,8 @@ name = "ssx-bevy-core"
 version = "0.5.0-dev"
 dependencies = [
  "bevy",
+ "ssx-formats",
+ "ssx-physics",
 ]
 
 [[package]]
