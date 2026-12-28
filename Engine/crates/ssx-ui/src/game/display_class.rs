@@ -95,7 +95,7 @@ fn reposition_if_sd(cx: &mut Ctx, _this: Value, a: &[Value]) -> R {
         // PORT(choice): for windows wider than 16:9 — the HUD's `RepositionIfSD` clips (its side panels, under an
         // `ssx_hud*` clip) move out by the window's extra stage width towards their side; the console's displays are
         // 16:9 or 4:3.
-        if in_hud(cx.player, id) {
+        if cx.player.in_hud(id) {
             move_out(cx, &clip, id, anchored_left)?;
         }
     }
@@ -122,23 +122,6 @@ pub fn place_side(cx: &mut Ctx, clip: &Value, over_hud: bool) -> R {
         }
     }
     Ok(Value::Undefined)
-}
-
-fn in_hud(player: &Player, id: InstanceId) -> bool {
-    let mut cur = Some(id);
-    let mut steps = 0;
-    while let Some(c) = cur {
-        let Some(i) = player.get(c) else { return false };
-        if i.name.starts_with("ssx_hud") {
-            return true;
-        }
-        cur = i.parent;
-        steps += 1;
-        if steps > 64 {
-            return false;
-        }
-    }
-    false
 }
 
 pub fn hud_extra_for(width: u32, height: u32) -> f64 {

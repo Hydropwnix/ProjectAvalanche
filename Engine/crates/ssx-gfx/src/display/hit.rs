@@ -103,6 +103,25 @@ impl Player {
         m
     }
 
+    /// Whether a clip is under one of the HUD's views (an `ssx_hud*` clip), whose `RepositionIfSD` side panels are
+    /// moved out with a window wider than 16:9.
+    pub fn in_hud(&self, id: InstanceId) -> bool {
+        let mut cur = Some(id);
+        let mut steps = 0;
+        while let Some(c) = cur {
+            let Some(i) = self.get(c) else { return false };
+            if i.name.starts_with("ssx_hud") {
+                return true;
+            }
+            cur = i.parent;
+            steps += 1;
+            if steps > super::MAX_NESTING {
+                return false;
+            }
+        }
+        false
+    }
+
     pub fn drawn_matrix(&self, id: InstanceId) -> Mat2d {
         self.placements_over(id).mul(&self.world_matrix(id))
     }

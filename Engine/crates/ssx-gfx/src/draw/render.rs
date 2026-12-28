@@ -730,7 +730,9 @@ const LEADERBOARD_MOVIES: [&str; 2] = ["components/hud/leaderboard.gfx", "compon
 
 // PORT(choice): for windows wider than 16:9 — the standings components place themselves outside `RepositionIfSD`, so
 // their topmost clip is shifted right by the window's extra stage width when drawn, as the HUD's `RepositionIfSD` side
-// panels are moved out; the console's displays are 16:9 or 4:3.
+// panels are moved out; the console's displays are 16:9 or 4:3. Under the HUD's own views (`Player::in_hud`) their
+// containers call `RepositionIfSD` themselves (hud.gfx's `OnLeaderboardLoaded` for the live event's board) and are
+// moved out there: shifted here as well, that board stood half off a 21:9 window's right edge.
 fn is_leaderboard_movie(lib: &Library, inst: &Instance) -> bool {
     LEADERBOARD_MOVIES.contains(&lib.movie(inst.movie).path.as_str())
 }
@@ -793,7 +795,7 @@ fn wide_leaderboard(lib: &Library, player: &Player, inst: &Instance) -> Option<M
     if inst.parent.and_then(|p| player.get(p)).is_some_and(|p| p.movie == inst.movie) {
         return None;
     }
-    if !is_leaderboard_movie(lib, inst) {
+    if !is_leaderboard_movie(lib, inst) || inst.parent.is_some_and(|p| player.in_hud(p)) {
         return None;
     }
     let mut cur = inst.parent;
