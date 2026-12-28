@@ -54,6 +54,7 @@ impl HudProvider {
         env: &mut HudEnv,
         records: Option<&crate::game::fe::hint::Records>,
         on: bool,
+        online: bool,
     ) {
         self.finish.example(cx, env, on);
         self.nis_prompt.example(cx, env, on);
@@ -61,12 +62,14 @@ impl HudProvider {
         self.hint.example(cx, env, records, on);
         self.meters.example(cx, env, on);
         self.dynlb.example(cx, env, on);
-        self.le_leaderboard.example(env, on);
+        self.le_leaderboard.example(env, on && online);
+        self.eventtimer.example(env, on && online);
     }
 
     pub fn lent_values<'a>(&'a self, values: &'a UiValues) -> impl Iterator<Item = (u16, Option<&'a UiValue>)> + 'a {
-        let board = self.le_leaderboard.example_lent();
-        self.trick_lent.held(values).chain(self.meters.example_lent().held(values)).chain(board.held(values))
+        let event = [self.le_leaderboard.example_lent(), self.eventtimer.example_lent()];
+        let event = event.into_iter().flat_map(|l| l.held(values));
+        self.trick_lent.held(values).chain(self.meters.example_lent().held(values)).chain(event)
     }
 
     fn trick_example(&mut self, env: &mut HudEnv, on: bool) {

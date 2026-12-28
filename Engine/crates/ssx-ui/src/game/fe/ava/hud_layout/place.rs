@@ -116,6 +116,9 @@ impl crate::game::GameUi {
         let Some(fe) = self.fe.as_mut() else { return };
         load_once(fe);
         let editing = fe.ava.hud.open;
+        if !editing {
+            fe.ava.hud.online = super::online(fe);
+        }
         let over_ride = chat::over_ride(fe);
         if !editing && fe.ava.hud.saved.is_default() {
             if !cx.player.hud_placements.is_empty() {
@@ -132,10 +135,12 @@ impl crate::game::GameUi {
         let h: &mut HudEditor = &mut fe.ava.hud;
         h.frozen.resize(ELEMENTS.len(), Frozen::default());
         h.visible = visible;
+        // (the event's timer is the menus' too: placed while the ride's HUD is up alone)
+        let riding = self.hud.bound_instance(cx, ELEMENTS[0].binding).is_some();
         let mut parts = Vec::new();
         for (k, e) in ELEMENTS.iter().enumerate() {
             let p = h.live().get(e.id);
-            if !editing && p.is_default() {
+            if !editing && p.is_default() || e.online && !h.online || e.id == layout::EVENT_TIMER && !riding {
                 continue;
             }
             let is_chat = e.id == layout::CHAT;

@@ -245,8 +245,8 @@ impl GameUi {
                 posts: &mut posts,
                 head_to_head,
             };
-            let examples = self.fe.as_ref().is_some_and(|f| f.ava.hud.open);
-            self.hud.examples(&mut cx, &mut env, self.fe.as_ref().map(|f| &f.hints.records), examples);
+            let (examples, online) = self.fe.as_ref().map_or((false, false), |f| (f.ava.hud.open, f.ava.hud.online));
+            self.hud.examples(&mut cx, &mut env, self.fe.as_ref().map(|f| &f.hints.records), examples, online);
             let active = |p: &str| self.store.active.iter().any(|x| x == p);
             if self.fe.is_none() || active("hud") {
                 self.hud.update(&mut cx, &mut env, dt);

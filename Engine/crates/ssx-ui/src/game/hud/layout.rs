@@ -21,21 +21,28 @@ pub struct Element {
     pub id: &'static str,
     pub binding: &'static str,
     pub label: &'static str,
+    /// Only an online ride's HUD has it.
+    pub online: bool,
 }
 
 const fn el(id: &'static str, binding: &'static str, label: &'static str) -> Element {
-    Element { id, binding, label }
+    Element { id, binding, label, online: false }
 }
 
-// PORT(choice): the parts the player can place are fifteen clips: those the HUD's components bind (the frame, the time panel,
+const fn online(id: &'static str, binding: &'static str, label: &'static str) -> Element {
+    Element { id, binding, label, online: true }
+}
+
+// PORT(choice): the parts the player can place are sixteen clips: those the HUD's components bind (the frame, the time panel,
 // the score, the trick combo, the grab's name, the wingsuit timer, the rewind, the gear meters, the boost notice, the
-// race leaderboard, the live event's leaderboard, the finish message, the hints and the cutscene prompt) and the text
+// race leaderboard, the live event's leaderboard and timer, the finish message, the hints and the cutscene prompt) and the text
 // chat's box ([`CHAT`], over the ride alone: beside the pause and the results it keeps its place). Each is drawn moved
 // by the player's offset, sized about its box's centre and faded by their opacity; the console's HUD has fixed places
 // and sizes, no opacity setting and no text chat.
 pub const CHAT: &str = "chat";
 pub const EVENT_BOARD: &str = "eventboard";
-pub const ELEMENTS: [Element; 15] = [
+pub const EVENT_TIMER: &str = "eventtimer";
+pub const ELEMENTS: [Element; 16] = [
     el("frame", "db_hud_frame", "TXT_AVA_HUD_FRAME"),
     el("time", "db_hud_time_panel", "TXT_AVA_HUD_TIME"),
     el("score", "db_hud_scoring_component", "TXT_AVA_HUD_SCORE"),
@@ -46,7 +53,8 @@ pub const ELEMENTS: [Element; 15] = [
     el("meters", "db_hud_meters", "TXT_AVA_HUD_METERS"),
     el("boost", "db_hud_boostnotification", "TXT_AVA_HUD_BOOST"),
     el("leaderboard", "db_hud_dynamic_leaderboard", "TXT_AVA_HUD_LEADERBOARD"),
-    el(EVENT_BOARD, "db_hud_leaderboard", "TXT_AVA_HUD_EVENTBOARD"),
+    online(EVENT_BOARD, "db_hud_leaderboard", "TXT_AVA_HUD_EVENTBOARD"),
+    online(EVENT_TIMER, "db_hud_timer_container", "TXT_AVA_HUD_EVENTTIMER"),
     el(CHAT, "", "TXT_AVA_HUD_CHAT"),
     el("finish", "db_hud_finishmessage_container", "TXT_AVA_HUD_FINISH"),
     el("hint", "db_hud_hint_container", "TXT_AVA_HUD_HINT"),

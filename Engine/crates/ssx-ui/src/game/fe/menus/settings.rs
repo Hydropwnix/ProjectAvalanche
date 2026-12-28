@@ -349,7 +349,7 @@ pub fn scheme_unlocked(fe: &FrontEnd) -> bool {
 pub const ENTRIES: [&str; 4] = ["gameplay", "audio", "calibration", "hud"];
 
 // PORT(choice): a ride's pause menu's settings list a fourth page, HUD Layout (the HUD layout screen,
-// `ava::hud_layout`; issue 154): in an online ride shown but not enabled, "HUD Layout (Single Player Only)", as the ride
+// `ava::hud_layout`; issue 154): on a server shown but not enabled, "HUD Layout (Not on a Server)", as the ride
 // goes on under the pause menu there; the game's settings menu has its three pages, the front end's the same three.
 const LABELS: [&str; 4] = ["TXT_GAMEPLAY_SETTINGS", "TXT_AUDIO_SETTINGS", "TXT_VIDEO_CALIBRATION", "TXT_AVA_HUD"];
 const HUD_PAGE: i32 = 4;

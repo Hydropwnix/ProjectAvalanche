@@ -60,6 +60,8 @@ struct Words {
 #[derive(Debug, Default)]
 pub struct HudEditor {
     pub saved: HudLayout,
+    /// The ride is an online one ([`online`]): its HUD has parts the others' don't.
+    pub online: bool,
     loaded: bool,
     pub open: bool,
     pub draft: HudLayout,
@@ -160,6 +162,11 @@ pub fn load_once(fe: &mut FrontEnd) {
     }
 }
 
+/// Whether the ride is an online one: a Global Event's (game mode 3) or a server's.
+pub fn online(fe: &FrontEnd) -> bool {
+    fe.game_mode == 3 || fe.network_session
+}
+
 pub fn offered(fe: &FrontEnd) -> bool {
     fe.settings.from_pause && !fe.network_session
 }
@@ -171,7 +178,9 @@ pub fn open(fe: &mut FrontEnd, env: &mut FeEnv) {
         return;
     }
     load_once(fe);
+    let online = online(fe);
     let h = &mut fe.ava.hud;
+    h.online = online;
     h.draft = h.saved.clone();
     h.open = true;
     h.focus = layout::element("time").unwrap_or(0);
@@ -285,9 +294,11 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
         "A_AvaHudMoveY" if d != 0.0 && !h.editing => h.step_focus(0.0, d),
         "A_AvaHudOpacity" if d != 0.0 && !h.editing => h.cycle(d),
         "A_AvaHudResetAll" if !h.editing => {
-            let was = !h.draft.is_default();
-            h.draft = HudLayout::default();
-            was
+            // (an online ride's own parts, not on this screen in the others, stay as they are)
+            let hidden = |id: &str| !h.online && layout::element(id).is_some_and(|k| ELEMENTS[k].online);
+            let shown: Vec<_> = h.draft.iter().map(|(id, _)| id).filter(|id| !hidden(id)).collect();
+            shown.iter().for_each(|id| h.draft.set(id, Placement::default()));
+            !shown.is_empty()
         }
         _ if !h.editing => return,
         "A_AvaHudMoveX" if d != 0.0 => h.nudge([d, 0.0], step),
@@ -318,7 +329,11 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx) -> Option<Value> {
     let name = w.labels.get(h.focus).cloned().unwrap_or_default();
     let mode = if h.editing { format!("{} · {} px", w.editing, h.step()) } else { String::new() };
     let pad = h.device == Device::Pad;
-    let ask = |label: &str, key: &str| if pad { label.to_string() } else { format!("{key}: {label}") };
+    let ask = |on_pad: bool, label: &str, key: &str| match (on_pad, on_pad == pad) {
+        (_, false) => String::new(),
+        (true, _) => label.to_string(),
+        (false, _) => format!("{key}: {label}"),
+    };
     let keys = match (h.device, h.editing) {
         (Device::Keyboard, false) => w.keys_choose.clone(),
         (Device::Keyboard, true) => w.keys_edit.clone(),
@@ -326,7 +341,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx) -> Option<Value> {
         (Device::Pad, _) => String::new(),
     };
     let g = &w.guide;
-    let fields: [(&str, Value); 25] = [
+    let fields: [(&str, Value); 28] = [
         ("part", Value::str(&name)),
         ("mode", Value::str(&mode)),
         ("opacityLabel", Value::str(&w.opacity)),
@@ -336,9 +351,12 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx) -> Option<Value> {
         ("posLabel", Value::str(&w.position)),
         ("pos", Value::str(&format!("{:+}, {:+}", p.x.round() as i32, p.y.round() as i32))),
         ("ask", Value::str(&w.ask)),
-        ("askSave", Value::str(&ask(&w.ask_save, "Space"))),
-        ("askDiscard", Value::str(&ask(&w.ask_discard, "X"))),
-        ("askKeep", Value::str(&ask(&w.ask_keep, "Backspace"))),
+        ("askSave", Value::str(&ask(true, &w.ask_save, ""))),
+        ("askDiscard", Value::str(&ask(true, &w.ask_discard, ""))),
+        ("askKeep", Value::str(&ask(true, &w.ask_keep, ""))),
+        ("askSaveKey", Value::str(&ask(false, &w.ask_save, "Space"))),
+        ("askDiscardKey", Value::str(&ask(false, &w.ask_discard, "X"))),
+        ("askKeepKey", Value::str(&ask(false, &w.ask_keep, "Backspace"))),
         ("bAsk", Value::Bool(h.asking)),
         ("bPad", Value::Bool(pad)),
         ("bPadGuide", Value::Bool(pad && !h.editing && !h.asking)),

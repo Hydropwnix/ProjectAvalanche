@@ -206,6 +206,32 @@ fn a_keyboard_player_edits_resets_and_saves() {
 }
 
 #[test]
+fn every_ride_shares_the_layout_and_the_online_parts_stay_in_it() {
+    let mut s = Screen::open();
+    s.act("A_AvaHudSelect", 0.0);
+    s.act("A_AvaHudSize", 1.0);
+    s.fe.ava.hud.draft.set(layout::EVENT_TIMER, Placement { y: 40.0, ..Placement::default() });
+    s.act("A_AvaHudSave", 0.0);
+    let reopen = |s: &mut Screen, mode| {
+        s.fe.game_mode = mode;
+        s.nav.clear();
+        s.call(super::open);
+    };
+    reopen(&mut s, 3);
+    let h = &s.fe.ava.hud;
+    assert!(h.online && h.draft.get(time()).size == 100 + SIZE_STEP, "an online ride has the same places");
+    s.call(super::close);
+    reopen(&mut s, 0);
+    s.act("A_AvaHudResetAll", 0.0);
+    let ids = |s: &Screen| s.fe.ava.hud.draft.iter().map(|(id, _)| id).collect::<Vec<_>>();
+    assert_eq!(ids(&s), [layout::EVENT_TIMER], "the parts not on the screen stay");
+    s.call(super::close);
+    reopen(&mut s, 3);
+    s.act("A_AvaHudResetAll", 0.0);
+    assert!(ids(&s).is_empty());
+}
+
+#[test]
 fn back_with_changes_asks_before_it_leaves() {
     let mut s = Screen::open();
     s.act("A_AvaHudSelect", 0.0);
@@ -315,7 +341,8 @@ fn the_views_data_names_the_devices_controls() {
     s.act("A_AvaHudSelect", 0.0);
     assert_eq!(field(&s, &mut cx, "bKeysEdit"), "true");
     assert_eq!(field(&s, &mut cx, "keys"), "TXT_AVA_HUD_KEYS_EDIT");
-    assert_eq!(field(&s, &mut cx, "askKeep"), "Backspace: TXT_AVA_HUD_ASK_KEEP");
+    assert_eq!(field(&s, &mut cx, "askKeepKey"), "Backspace: TXT_AVA_HUD_ASK_KEEP");
+    assert_eq!(field(&s, &mut cx, "askKeep"), "");
     s.fe.ava.hud.device = Device::Mouse;
     assert_eq!(field(&s, &mut cx, "keys"), "TXT_AVA_HUD_MOUSE");
     s.fe.ava.hud.open = false;

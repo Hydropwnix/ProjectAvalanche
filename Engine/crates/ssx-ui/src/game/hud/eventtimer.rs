@@ -1,9 +1,10 @@
+use super::examples::Lent;
 use super::text::TextObject;
 use super::{Component, HudEnv};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::clip::Clip;
-use crate::game::values::UiValues;
+use crate::game::values::{UiValue, UiValues};
 
 pub const ACTIVE: u16 = 0xEE;
 pub const SHOW_SPONSOR: u16 = 0xEF;
@@ -69,6 +70,7 @@ pub struct EventTimer {
     widescreen: bool,
     frame: i32,
     title_key: &'static str,
+    lent: Lent,
 }
 
 pub const TITLE: &str = "TXT_LE_RESULTS_TIME_LEFT";
@@ -100,6 +102,7 @@ impl Default for EventTimer {
             widescreen: false,
             frame: 0,
             title_key: TITLE,
+            lent: Lent::default(),
         }
     }
 }
@@ -108,6 +111,20 @@ impl EventTimer {
     pub fn construct(values: &UiValues, head_to_head: bool) -> Self {
         let title_key = if head_to_head { TITLE_302 } else { TITLE };
         EventTimer { widescreen: values.bool(IS_WIDESCREEN), title_key, ..Self::default() }
+    }
+
+    // PORT(choice): on the HUD layout screen the event's timer shows while the event keeps it hidden, by the value the
+    // event's manager sets, given back when the screen closes; the console's HUD has no layout screen.
+    pub fn example(&mut self, env: &mut HudEnv, on: bool) {
+        if !on {
+            self.lent.give_back(env.values);
+        } else if self.bound && !env.values.bool(ACTIVE) {
+            self.lent.set(env.values, ACTIVE, UiValue::Bool(true));
+        }
+    }
+
+    pub fn example_lent(&self) -> &Lent {
+        &self.lent
     }
 
     // PORT(choice): the port's window can change the display's class while the game runs, and the event timer takes
@@ -318,7 +335,8 @@ impl Component for EventTimer {
     }
 
     fn view_gone(&mut self) {
-        *self = EventTimer { widescreen: self.widescreen, title_key: self.title_key, ..Self::default() };
+        let lent = std::mem::take(&mut self.lent);
+        *self = EventTimer { widescreen: self.widescreen, title_key: self.title_key, lent, ..Self::default() };
     }
 }
 
@@ -429,6 +447,25 @@ mod tests {
             t.update(cx, env, 1.0 / 30.0);
             assert_eq!(text(cx, "over"), "TXT_LIVEEVENT_EVENT_WAITING_TO_START", "state 4: not started, time or not");
             assert_eq!(t.band, Band::Over);
+        });
+    }
+
+    #[test]
+    fn the_layout_screens_example_is_lent_and_given_back() {
+        with_hud(&PLACES, |cx, env| {
+            let mut t = EventTimer::construct(env.values, false);
+            t.example(env, true);
+            assert!(!env.values.bool(ACTIVE), "no timer in this ride");
+            bound(cx, env, &mut t);
+            t.example(env, true);
+            t.update(cx, env, 1.0 / 30.0);
+            assert!(t.shown && visible(cx, "container"));
+            t.example(env, false);
+            assert!(!env.values.bool(ACTIVE));
+            env.values.set_bool(ACTIVE, true);
+            t.example(env, true);
+            t.example(env, false);
+            assert!(env.values.bool(ACTIVE), "the event's own timer stays");
         });
     }
 
