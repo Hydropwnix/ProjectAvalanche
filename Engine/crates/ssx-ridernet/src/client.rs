@@ -35,6 +35,7 @@ pub struct Options {
     pub max_wait: Duration,
     pub backoff: Backoff,
     pub build: ssx_ridernet_proto::build::ClientBuild,
+    pub extensions: ssx_ridernet_proto::extensions::Extensions,
 }
 
 impl Default for Options {
@@ -47,6 +48,7 @@ impl Default for Options {
             max_wait: MAX_WAIT,
             backoff: Backoff::default(),
             build: ssx_ridernet_proto::build::ClientBuild::Disc,
+            extensions: ssx_ridernet_proto::extensions::Extensions::all(),
         }
     }
 }
@@ -253,6 +255,7 @@ struct Shared {
     backoff: Backoff,
     transfers: AtomicUsize,
     build: Option<String>,
+    extensions: Option<String>,
 }
 
 impl Shared {
@@ -287,6 +290,7 @@ impl Client {
             backoff: options.backoff,
             transfers: AtomicUsize::new(0),
             build: options.build.header(),
+            extensions: options.extensions.header(),
         });
         let (jobs, queue) = std::sync::mpsc::sync_channel(options.queue);
         let worker = Arc::clone(&shared);
@@ -396,7 +400,7 @@ impl Client {
         let job: Arc<dyn Job> = Arc::clone(&slot) as Arc<dyn Job>;
         let spawned = std::thread::Builder::new().name("ridernet transfer".into()).spawn(move || {
             if !job.cancelled() {
-                let outcome = serve(&running.0, &*job);
+                let outcome = serve(&running.0, &*job, &mut None);
                 if !job.cancelled() {
                     job.finish(outcome.answer, outcome.pushed);
                 }
@@ -491,12 +495,26 @@ pub enum ClientError {
     Thread(String),
 }
 
+// PORT(choice): the worker's requests share one HTTPS connection (HTTP/1.1 keep-alive; ureq's pool keeps it idle up to
+// 15 s and probes it before it is used again), each request with its own deadline. A connection of its own for every
+// request cost its name lookup, TCP connect and TLS handshake each time, about 110 ms from a player's computer in
+// Germany (the project's service measured 2026-12-27: 114 ms for a first request, 19 ms for the next on the same
+// connection); the sign-in's board read sends one request per Explore drop (168 with both DLC ranges), and its 18.5 s
+// held the intro (the player's log of build 13). A request that is cancelled shuts the connection down (the agent with
+// it) and one that fails drops it, so the next request opens a new one. The console's Blaze hub kept one connection
+// open for all its requests.
+struct Kept {
+    agent: Agent,
+    cancel: https::CancelSlot,
+}
+
 fn work(shared: &Shared, queue: &Receiver<Arc<dyn Job>>) {
+    let mut kept: Option<Kept> = None;
     while let Ok(job) = queue.recv() {
         if job.cancelled() {
             continue;
         }
-        let outcome = serve(shared, &*job);
+        let outcome = serve(shared, &*job, &mut kept);
         if !job.cancelled() {
             job.finish(outcome.answer, outcome.pushed);
         }
@@ -523,8 +541,8 @@ struct Outcome {
     pushed: Option<Vec<u8>>,
 }
 
-fn serve(shared: &Shared, job: &dyn Job) -> Outcome {
-    match reach(shared, job) {
+fn serve(shared: &Shared, job: &dyn Job, kept: &mut Option<Kept>) -> Outcome {
+    match reach(shared, job, kept) {
         Ok(mut answer) => {
             let pushed = answer.pushed.take();
             Outcome { answer: judge(shared, answer), pushed }
@@ -533,7 +551,7 @@ fn serve(shared: &Shared, job: &dyn Job) -> Outcome {
     }
 }
 
-fn reach(shared: &Shared, job: &dyn Job) -> Result<Answer, Failure> {
+fn reach(shared: &Shared, job: &dyn Job, kept: &mut Option<Kept>) -> Result<Answer, Failure> {
     let limit = job.spec().limit;
     let deadline = limit.next_deadline();
     if Instant::now() >= deadline {
@@ -549,11 +567,11 @@ fn reach(shared: &Shared, job: &dyn Job) -> Result<Answer, Failure> {
     }
     let held = access_token(shared, false, deadline)?;
     shared.link().sending();
-    let answer = exchange(shared, job, &held)?;
+    let answer = exchange(shared, job, &held, kept)?;
     drop(held);
     if answer.status == 401 {
         let fresh = access_token(shared, true, limit.next_deadline())?;
-        return exchange(shared, job, &fresh);
+        return exchange(shared, job, &fresh, kept);
     }
     Ok(answer)
 }
@@ -586,22 +604,29 @@ fn access_token(shared: &Shared, fresh: bool, until: Instant) -> Result<AccessTo
     }
 }
 
-fn exchange(shared: &Shared, job: &dyn Job, token: &AccessToken) -> Result<Answer, Failure> {
+fn exchange(shared: &Shared, job: &dyn Job, token: &AccessToken, kept: &mut Option<Kept>) -> Result<Answer, Failure> {
     let spec = job.spec();
-    let agent = match spec.limit {
+    let (agent, left) = match spec.limit {
         Limit::Until(deadline) => {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(Failure::TimedOut);
             }
-            https::agent(&shared.origin, &shared.roots, left, job.cancel_flag())
+            let held = kept.get_or_insert_with(|| {
+                let cancel = https::CancelSlot::new(job.cancel_flag());
+                let agent = https::kept_agent(&shared.origin, &shared.roots, shared.timeout, cancel.clone());
+                Kept { agent, cancel }
+            });
+            held.cancel.set(job.cancel_flag());
+            (held.agent.clone(), Some(left))
         }
-        Limit::Idle(idle) => https::transfer_agent(&shared.origin, &shared.roots, idle, job.cancel_flag()),
+        Limit::Idle(idle) => (https::transfer_agent(&shared.origin, &shared.roots, idle, job.cancel_flag()), None),
     };
     if !job.arm(&agent) {
         return Err(Failure::TimedOut);
     }
-    let result = send(&agent, spec, token, shared.build.as_deref()).and_then(|mut response| {
+    let identity = Identity { build: shared.build.as_deref(), extensions: shared.extensions.as_deref() };
+    let result = send(&agent, spec, token, identity, left).and_then(|mut response| {
         let status = response.status().as_u16();
         let max = if (200..300).contains(&status) { spec.max_answer } else { MAX_ERROR_BODY };
         let retry_after = https::retry_after(&response);
@@ -629,6 +654,9 @@ fn exchange(shared: &Shared, job: &dyn Job, token: &AccessToken) -> Result<Answe
         }
     });
     job.disarm();
+    if result.is_err() || job.cancelled() {
+        *kept = None;
+    }
     match result {
         Ok(answer) => Ok(answer),
         Err(_) if job.cancelled() => Err(Failure::TimedOut),
@@ -643,42 +671,73 @@ fn exchange(shared: &Shared, job: &dyn Job, token: &AccessToken) -> Result<Answe
     }
 }
 
+#[derive(Clone, Copy)]
+struct Identity<'a> {
+    build: Option<&'a str>,
+    extensions: Option<&'a str>,
+}
+
 fn send(
     agent: &Agent,
     spec: &Spec,
     token: &AccessToken,
-    build: Option<&str>,
+    identity: Identity<'_>,
+    left: Option<Duration>,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let header = token.header();
     let auth = header.as_str();
     let accept = "application/json, application/octet-stream";
     match (spec.method, &spec.body) {
         (Method::Get, _) => {
-            with_build(agent.get(&spec.url), build).header("authorization", auth).header("accept", accept).call()
+            prepared(left, identity, agent.get(&spec.url)).header("authorization", auth).header("accept", accept).call()
         }
-        (Method::Delete, _) => {
-            with_build(agent.delete(&spec.url), build).header("authorization", auth).header("accept", accept).call()
+        (Method::Delete, _) => prepared(left, identity, agent.delete(&spec.url))
+            .header("authorization", auth)
+            .header("accept", accept)
+            .call(),
+        (Method::Post, None) => {
+            prepared(left, identity, agent.post(&spec.url)).header("authorization", auth).send_empty()
         }
-        (Method::Post, None) => with_build(agent.post(&spec.url), build).header("authorization", auth).send_empty(),
-        (Method::Put, None) => with_build(agent.put(&spec.url), build).header("authorization", auth).send_empty(),
+        (Method::Put, None) => {
+            prepared(left, identity, agent.put(&spec.url)).header("authorization", auth).send_empty()
+        }
         (Method::Post, Some((body, kind))) => {
-            let request =
-                with_build(agent.post(&spec.url), build).header("authorization", auth).header("content-type", *kind);
+            let request = prepared(left, identity, agent.post(&spec.url))
+                .header("authorization", auth)
+                .header("content-type", *kind);
             match &spec.frame {
                 Some(frame) => request.header(FRAME_HEADER, frame.as_str()).send(&body[..]),
                 None => request.send(&body[..]),
             }
         }
-        (Method::Put, Some((body, kind))) => with_build(agent.put(&spec.url), build)
+        (Method::Put, Some((body, kind))) => prepared(left, identity, agent.put(&spec.url))
             .header("authorization", auth)
             .header("content-type", *kind)
             .send(&body[..]),
     }
 }
 
-fn with_build<B>(request: ureq::RequestBuilder<B>, build: Option<&str>) -> ureq::RequestBuilder<B> {
-    match build {
+fn prepared<B>(
+    left: Option<Duration>,
+    identity: Identity<'_>,
+    request: ureq::RequestBuilder<B>,
+) -> ureq::RequestBuilder<B> {
+    let request = match left {
+        Some(left) => {
+            request.config().timeout_global(Some(left)).timeout_connect(Some(https::CONNECT_TIMEOUT.min(left))).build()
+        }
+        None => request,
+    };
+    with_identity(request, identity)
+}
+
+fn with_identity<B>(request: ureq::RequestBuilder<B>, identity: Identity<'_>) -> ureq::RequestBuilder<B> {
+    let request = match identity.build {
         Some(value) => request.header(ssx_ridernet_proto::build::HEADER, value),
+        None => request,
+    };
+    match identity.extensions {
+        Some(value) => request.header(ssx_ridernet_proto::extensions::HEADER, value),
         None => request,
     }
 }
@@ -769,6 +828,7 @@ mod tests {
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
+            extensions: None,
         };
         let now = Instant::now();
         assert_eq!(access_token(&shared, true, now).err(), Some(Failure::TimedOut));
@@ -800,6 +860,7 @@ mod tests {
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
+            extensions: None,
         };
         let until = Instant::now() + Duration::from_secs(10);
         for fresh in [false, true] {
@@ -835,6 +896,7 @@ mod tests {
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
             build: None,
+            extensions: None,
         };
         let answer = |said: ErrorAnswer| Answer {
             status: said.status(),

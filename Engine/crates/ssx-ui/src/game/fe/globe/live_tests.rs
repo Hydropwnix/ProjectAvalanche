@@ -47,26 +47,43 @@ fn with_env<R>(
 
 #[test]
 fn the_global_drop_rule_follows_0x825ec100() {
-    assert_eq!(global_drop(false, 600, 500, false, 2, 2), GlobalDrop::NotEnoughMoney);
-    assert_eq!(global_drop(true, 600, 500, false, 2, 2), GlobalDrop::Equip { fee: 0 }, "a member pays nothing");
-    assert_eq!(global_drop(false, 600, 500, true, 2, 2), GlobalDrop::Equip { fee: 600 }, "the switches let it pass");
-    assert_eq!(global_drop(false, 400, 500, true, 1, 2), GlobalDrop::CustomPending);
+    assert_eq!(global_drop(false, false, 600, 500, 2, 2), GlobalDrop::NotEnoughMoney);
+    assert_eq!(global_drop(false, true, 600, 500, 2, 2), GlobalDrop::Equip { fee: 0 }, "a member pays nothing");
+    assert_eq!(global_drop(false, false, 500, 500, 2, 2), GlobalDrop::Equip { fee: 500 }, "the whole bank");
+    assert_eq!(global_drop(false, false, 400, 500, 1, 2), GlobalDrop::CustomPending);
+    assert_eq!(global_drop(false, false, 600, 500, 1, 2), GlobalDrop::NotEnoughMoney, "the bank's check comes first");
     for state in [0, 4, -1] {
-        assert_eq!(global_drop(false, 400, 500, true, 2, state), GlobalDrop::Stays, "time state {state}");
+        assert_eq!(global_drop(false, false, 400, 500, 2, state), GlobalDrop::Stays, "time state {state}");
+        assert_eq!(global_drop(false, true, 400, 500, 2, state), GlobalDrop::Stays, "a member: time state {state}");
     }
     for state in 1..=3 {
-        assert_eq!(global_drop(false, 400, 500, true, 2, state), GlobalDrop::Equip { fee: 400 });
+        assert_eq!(global_drop(false, false, 400, 500, 2, state), GlobalDrop::Equip { fee: 400 });
     }
+}
+
+#[test]
+fn a_3_02_head_to_head_event_checks_its_fee_and_takes_none() {
+    assert_eq!(global_drop(true, true, 600, 500, 2, 2), GlobalDrop::NotEnoughMoney, "a member too");
+    assert_eq!(global_drop(true, false, 600, 500, 2, 2), GlobalDrop::NotEnoughMoney);
+    assert_eq!(global_drop(true, true, 400, 500, 2, 2), GlobalDrop::HeadToHead);
+    assert_eq!(global_drop(true, false, 400, 500, 2, 2), GlobalDrop::HeadToHead);
+    assert_eq!(global_drop(true, false, 400, 500, 2, 4), GlobalDrop::Stays);
+    assert_eq!(global_drop(true, false, 400, 500, 1, 2), GlobalDrop::CustomPending);
+}
+
+fn drop_screen(cost: i32, member: bool) -> UiValues {
+    let mut v = UiValues::new();
+    v.set_int(ui::DROP_COST, cost);
+    v.set_bool(ui::DROP_IS_MEMBER, member);
+    v.set_int(ui::REMAINING_TIME_STATE, 2);
+    v
 }
 
 #[test]
 fn the_drop_screen_takes_the_fee_or_shows_the_popup() {
     let mut fe = front_end();
-    let mut v = UiValues::new();
+    let mut v = drop_screen(1200, false);
     let mut cache = EventCache::default();
-    v.set_int(ui::DROP_COST, 1200);
-    v.set_bool(ui::DROP_IS_MEMBER, false);
-    v.set_int(ui::REMAINING_TIME_STATE, 2);
     let bank = fe.profile.credits();
     let (taken, nav) = with_env(&mut fe, &mut v, &mut cache, |fe, env| live::select_global_drop(fe, env, DROP));
     assert!(taken && nav.is_empty());
@@ -77,6 +94,69 @@ fn the_drop_screen_takes_the_fee_or_shows_the_popup() {
     assert!(!taken);
     assert_eq!(nav, ["go_to_drop_cost_not_enough_money_popup"]);
     assert_eq!(fe.profile.credits(), bank - 1200, "nothing taken");
+    assert_eq!(v.int(live::RESERVED_DROP_COST), 1200, "nothing reserved");
+}
+
+#[test]
+fn a_member_s_select_takes_nothing() {
+    let mut fe = front_end();
+    let mut v = drop_screen(1200, true);
+    let mut cache = EventCache::default();
+    let bank = fe.profile.credits();
+    let (taken, nav) = with_env(&mut fe, &mut v, &mut cache, |fe, env| live::select_global_drop(fe, env, DROP));
+    assert!(taken && nav.is_empty());
+    assert_eq!(fe.profile.credits(), bank);
+    assert_eq!((v.int(live::RESERVED_DROP_COST), crate::game::bank::adjustment(&v)), (0, 0));
+}
+
+#[test]
+fn a_3_02_head_to_head_select_takes_nothing_and_needs_the_buy_in() {
+    let mut fe = front_end();
+    fe.executable = ssx_physics::executable::Executable::TITLE_UPDATE_3_02;
+    let mut cache = EventCache::default();
+    let bank = fe.profile.credits();
+    for member in [false, true] {
+        let mut v = drop_screen(1200, member);
+        v.set_bool(ui::IS_HEAD_TO_HEAD_EVENT, true);
+        let (taken, nav) = with_env(&mut fe, &mut v, &mut cache, |fe, env| live::select_global_drop(fe, env, DROP));
+        assert!(taken && nav.is_empty(), "member {member}");
+        assert_eq!(fe.profile.credits(), bank, "member {member}");
+        assert_eq!((v.int(live::RESERVED_DROP_COST), crate::game::bank::adjustment(&v)), (0, 0));
+        v.set_int(ui::DROP_COST, i32::try_from(bank).expect("a bank") + 1);
+        let (taken, nav) = with_env(&mut fe, &mut v, &mut cache, |fe, env| live::select_global_drop(fe, env, DROP));
+        assert!(!taken && nav == ["go_to_drop_cost_not_enough_money_popup"], "member {member}");
+    }
+    fe.executable = ssx_physics::executable::Executable::DISC;
+    let mut v = drop_screen(1200, false);
+    v.set_bool(ui::IS_HEAD_TO_HEAD_EVENT, true);
+    let (taken, _) = with_env(&mut fe, &mut v, &mut cache, |fe, env| live::select_global_drop(fe, env, DROP));
+    assert!(taken);
+    assert_eq!(fe.profile.credits(), bank - 1200, "the disc reads no UI 0x1A9");
+}
+
+#[test]
+fn the_fee_taken_is_given_back_by_a_back_out_and_kept_by_the_launch() {
+    use crate::game::fe::{ActionParam, equipment};
+    let mut fe = front_end();
+    let mut v = drop_screen(1200, false);
+    let mut cache = EventCache::default();
+    let bank = fe.profile.credits();
+    let (taken, _) = with_env(&mut fe, &mut v, &mut cache, |fe, env| live::select_global_drop(fe, env, DROP));
+    assert!(taken);
+    fe.equipment.rider_count = 1;
+    with_env(&mut fe, &mut v, &mut cache, |fe, env| {
+        equipment::action(fe, env, "A_EquipmentBackReady", &ActionParam::number(0.0))
+    });
+    assert_eq!((fe.profile.credits(), v.int(live::RESERVED_DROP_COST)), (bank, 0), "given back");
+    assert_eq!(crate::game::bank::adjustment(&v), 0, "−1200 then +1200 on FE_BankAmount");
+    let (taken, _) = with_env(&mut fe, &mut v, &mut cache, |fe, env| live::select_global_drop(fe, env, DROP));
+    assert!(taken);
+    fe.equipment.state = equipment::state::ADVANCE;
+    fe.equipment.drop = DROP;
+    with_env(&mut fe, &mut v, &mut cache, equipment::save_ended);
+    assert_eq!((fe.profile.credits(), v.int(live::RESERVED_DROP_COST)), (bank - 1200, 0), "kept, the reserve cleared");
+    with_env(&mut fe, &mut v, &mut cache, crate::game::liveevents::disconnect::refund_reserved_fee);
+    assert_eq!(fe.profile.credits(), bank - 1200, "nothing reserved, nothing given back");
 }
 
 #[test]

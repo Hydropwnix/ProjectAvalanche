@@ -4428,8 +4428,8 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
             Some(_) => Vec::new(),
             None => pictures,
         };
-        crate::draw::render::set_favourite_pictures(pictures);
-        crate::draw::render::set_full_list_pictures(
+        crate::render::set_favourite_pictures(pictures);
+        crate::render::set_full_list_pictures(
             fe.equipment
                 .inv
                 .as_ref()
@@ -4577,8 +4577,7 @@ fn back_out(fe: &mut FrontEnd, env: &mut FeEnv) {
 fn refund_reserved_fee(fe: &mut FrontEnd, env: &mut FeEnv) {
     let fee = env.values.int(0x231);
     if fee >= 0 {
-        fe.profile.add_credits(i64::from(fee), false);
-        crate::game::bank::adjust(env.values, i64::from(fee));
+        crate::game::liveevents::fee::credit(&mut fe.profile, env.values, fee, false, true);
     }
     env.values.set_int(0x231, 0);
 }

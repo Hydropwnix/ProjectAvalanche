@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 use crate::error::AuthError;
 
 pub(crate) const CALLBACK_PATH: &str = "/callback";
+pub(crate) const SIGNED_OUT_PATH: &str = "/signed-out";
 pub(crate) const MAX_CONNECTIONS: usize = 8;
 pub(crate) const CONNECTION_TIME: Duration = Duration::from_secs(10);
 pub(crate) const MAX_REFUSED: usize = 64;
@@ -18,6 +19,22 @@ const POLL: Duration = Duration::from_millis(50);
 pub(crate) enum Callback {
     Code(Zeroizing<String>),
     Error { error: String, description: Option<String> },
+    SignedOut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Redirect {
+    SignIn,
+    SignOut,
+}
+
+impl Redirect {
+    pub fn path(self) -> &'static str {
+        match self {
+            Redirect::SignIn => CALLBACK_PATH,
+            Redirect::SignOut => SIGNED_OUT_PATH,
+        }
+    }
 }
 
 pub(crate) enum Outcome {
@@ -37,6 +54,7 @@ pub(crate) struct Expect {
     pub issuer: String,
     pub port: u16,
     pub program: Program,
+    pub redirect: Redirect,
 }
 
 pub(crate) struct Listener {
@@ -65,8 +83,8 @@ impl Listener {
         self.port
     }
 
-    pub fn redirect_uri(&self) -> String {
-        format!("http://127.0.0.1:{}{CALLBACK_PATH}", self.port)
+    pub fn redirect_uri(&self, redirect: Redirect) -> String {
+        format!("http://127.0.0.1:{}{}", self.port, redirect.path())
     }
 
     pub fn wait(&self, expect: Expect, deadline: Instant, cancel: &AtomicBool) -> Result<Callback, AuthError> {
@@ -134,6 +152,8 @@ pub(crate) const MAX_HEADER_LINES: usize = 64;
 pub(crate) enum Page {
     Received,
     NotSignedIn,
+    SignedOut,
+    NotSignedOut,
     Refused,
     NotFound,
     MethodNotAllowed,
@@ -145,7 +165,7 @@ pub(crate) enum Page {
 impl Page {
     fn status(self) -> &'static str {
         match self {
-            Page::Received | Page::NotSignedIn => "200 OK",
+            Page::Received | Page::NotSignedIn | Page::SignedOut | Page::NotSignedOut => "200 OK",
             Page::Refused | Page::BadRequest => "400 Bad Request",
             Page::NotFound => "404 Not Found",
             Page::MethodNotAllowed => "405 Method Not Allowed",
@@ -154,10 +174,10 @@ impl Page {
         }
     }
 
-    // PORT(choice): the loopback page names the program the sign-in was started in — "Go back to the launcher" for
-    // the launcher's Account section, "Go back to the game" for the game's sign-in at RiderNet's gate — in English as
-    // the launcher's pages are; the console signed in to Xbox Live through its own guide, outside the game, and had no
-    // such page.
+    // PORT(choice): the loopback page names the program the sign-in (or the launcher's browser sign-out) was started
+    // in — "Go back to the launcher" for the launcher's Account section, "Go back to the game" for the game's sign-in at
+    // RiderNet's gate — in English as the launcher's pages are; the console signed in to Xbox Live through its own
+    // guide, outside the game, and had no such page.
     fn words(self, program: Program) -> (&'static str, &'static str) {
         match (self, program) {
             (Page::Received, Program::Launcher) => (
@@ -175,6 +195,24 @@ impl Page {
             (Page::NotSignedIn, Program::Game) => (
                 "Not signed in",
                 "The sign-in did not finish. Go back to the game, which says why, and sign in again from there.",
+            ),
+            (Page::SignedOut, Program::Launcher) => (
+                "Signed out in this browser",
+                "This browser is no longer signed in to RiderNet's account server. Go back to the launcher. You can \
+                 close this tab.",
+            ),
+            (Page::SignedOut, Program::Game) => (
+                "Signed out in this browser",
+                "This browser is no longer signed in to RiderNet's account server. Go back to the game. You can close \
+                 this tab.",
+            ),
+            (Page::NotSignedOut, Program::Launcher) => (
+                "Not signed out in this browser",
+                "The account server's answer to the sign-out did not read. Go back to the launcher, which says why.",
+            ),
+            (Page::NotSignedOut, Program::Game) => (
+                "Not signed out in this browser",
+                "The account server's answer to the sign-out did not read. Go back to the game, which says why.",
             ),
             (_, Program::Launcher) => (
                 "Not a sign-in",
@@ -308,7 +346,7 @@ pub(crate) fn judge(head: &[u8], expect: &Expect) -> (Page, Outcome) {
     if target.contains(&b'#') {
         return refused(Page::BadRequest);
     }
-    if path != CALLBACK_PATH.as_bytes() {
+    if path != expect.redirect.path().as_bytes() {
         return refused(Page::NotFound);
     }
     let Some(found) = query.and_then(parse_query) else { return refused(Page::Refused) };
@@ -319,9 +357,16 @@ pub(crate) fn judge(head: &[u8], expect: &Expect) -> (Page, Outcome) {
     if !ours {
         return refused(Page::Refused);
     }
-    let malformed = |why: &str| (Page::NotSignedIn, Outcome::Final(Err(AuthError::Malformed(why.into()))));
+    let not = if expect.redirect == Redirect::SignOut { Page::NotSignedOut } else { Page::NotSignedIn };
+    let malformed = |why: &str| (not, Outcome::Final(Err(AuthError::Malformed(why.into()))));
     if found.iss.as_deref().is_some_and(|iss| iss != expect.issuer) {
         return malformed("its redirect names another issuer (iss)");
+    }
+    if expect.redirect == Redirect::SignOut {
+        return match (found.code, found.error) {
+            (None, None) => (Page::SignedOut, Outcome::Final(Ok(Callback::SignedOut))),
+            _ => malformed("its sign-out's redirect carries a code or an error"),
+        };
     }
     match (found.code, found.error) {
         (Some(code), None) => {

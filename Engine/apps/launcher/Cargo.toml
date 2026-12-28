@@ -20,6 +20,8 @@ ssx-core = { workspace = true, features = ["dev-ridernet"] }
 
 [dependencies]
 ssx-assets = { path = "../../crates/ssx-assets", default-features = false, features = ["pipeline", "shader"] }
+ssx-config = { workspace = true, features = ["content"] }
+ssx-modtool.workspace = true
 ssx-content.workspace = true
 ssx-formats.workspace = true
 ssx-modindex.workspace = true

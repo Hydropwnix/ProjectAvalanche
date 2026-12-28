@@ -89,7 +89,8 @@ fn a_service_that_stops_answering_during_the_op_ends_it_and_cancel_goes_back() {
     assert_eq!(menu.frames_until_raised(&mut fake, 40), [SIGNIN_FAILED]);
     assert!(!menu.fe.signin.running() && !menu.fe.signin.logged_in());
     action(&mut menu, &mut fake, DO_RECONNECT_CANCEL);
-    assert_eq!((menu.raised(), menu.values.int(RECONNECTING_MODE)), (vec!["go_to_menu".to_string()], 0));
+    let hub = crate::game::fe::ava::hub::OPEN.to_string();
+    assert_eq!((menu.raised(), menu.values.int(RECONNECTING_MODE)), (vec![hub], 0));
 }
 
 #[test]
@@ -153,4 +154,59 @@ fn the_friends_screen_offers_its_disconnect_popup_outside_global_events() {
             assert_eq!(menu.values.str(POPUP_BODY), body, "not connected: the first party's text");
         }
     }
+}
+
+#[test]
+fn the_friends_screen_raises_its_disconnect_popup_once_and_none_after_the_close() {
+    use crate::game::fe::ridernet::friends::{self, Disconnect, NETWORK_DISCONNECT_POPUP_NAME};
+    use crate::game::signin::online::hub;
+    const RAISED: &str = "go_to_activityfeed_networkdisconnect_popup";
+    let online_status = crate::game::value_names::ui_key("USER_onlinestatus");
+    let count = |raised: Vec<String>| raised.iter().filter(|e| *e == RAISED).count();
+    let (mut menu, mut fake) = logged_in();
+    menu.fe.friend_screen.active = true;
+    menu.values.clear_dirty();
+    fake.link = Link::Unreachable;
+    assert_eq!(count(menu.frames_until_raised(&mut fake, POSTED)), 1, "the loss: one popup");
+    assert_eq!(menu.fe.friend_screen.disconnect, Disconnect::Raised);
+    menu.fe.popups.push(NETWORK_DISCONNECT_POPUP_NAME, "");
+
+    menu.values.clear_dirty();
+    fake.link = Link::Connecting;
+    menu.fe.signin.hub.set(hub::NETWORK_INITIALIZE_TRANSITION, 0);
+    let mut raised = menu.frames_until_raised(&mut fake, POSTED);
+    assert!(menu.values.is_dirty(online_status) && menu.values.int(online_status) == 0, "6, 7, 8 posted");
+    menu.call(&mut fake, friends::update);
+    raised.extend(menu.raised());
+    assert_eq!(count(raised), 0, "no second popup over the first");
+    menu.values.clear_dirty();
+    fake.link = Link::Unreachable;
+    let mut raised = menu.frames_until_raised(&mut fake, POSTED);
+    assert_eq!(menu.fe.signin.hub.state(), hub::INITIALIZED);
+    assert!(menu.values.is_dirty(online_status), "the fall to 3 posted");
+    menu.call(&mut fake, friends::update);
+    raised.extend(menu.raised());
+    assert_eq!(count(raised), 0, "none after the connect job's fall either");
+
+    menu.fe.popups.stack.clear();
+    menu.values.set_int(online_status, 0);
+    menu.call(&mut fake, friends::update);
+    assert_eq!(count(menu.raised()), 1, "raised again once it left the stack");
+    menu.fe.popups.push(NETWORK_DISCONNECT_POPUP_NAME, "");
+
+    menu.fe.popups.pop(NETWORK_DISCONNECT_POPUP_NAME);
+    menu.call(&mut fake, friends::network_disconnect);
+    assert_eq!(menu.fe.friend_screen.disconnect, Disconnect::Continued);
+    menu.values.set_int(online_status, 0);
+    menu.call(&mut fake, friends::update);
+    assert_eq!(count(menu.raised()), 0, "none while the feed closes");
+    menu.call(&mut fake, friends::save_ended);
+    assert_eq!(menu.raised(), ["close_activity_feed"]);
+    assert!(menu.fe.popups.stack.is_empty(), "no popup left over the closed feed");
+
+    menu.call(&mut fake, friends::deactivate);
+    assert_eq!(menu.fe.friend_screen.disconnect, Disconnect::None);
+    menu.values.set_int(online_status, 0);
+    menu.call(&mut fake, friends::update);
+    assert!(menu.raised().is_empty(), "the screen closed: no popup");
 }

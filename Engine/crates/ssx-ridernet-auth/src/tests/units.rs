@@ -3,7 +3,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::error::AuthError;
 use crate::issuer::Issuer;
-use crate::loopback::{Callback, Expect, Outcome, Page, judge, response};
+use crate::loopback::{Callback, Expect, Outcome, Page, Redirect, judge, response};
 use crate::session::Session;
 use crate::token::{Failure, read_answer};
 use crate::{discovery, id_token};
@@ -33,6 +33,8 @@ fn an_issuer_is_https_or_a_development_builds_loopback_written_as_it_reads() {
     let issuer = Issuer::at(ISSUER).expect("the project's");
     assert!(issuer.is_official());
     assert_eq!(issuer.account_console(), format!("{ISSUER}/account"));
+    assert_eq!(issuer.account_page(), "https://projavalanche.com/account/");
+    assert_eq!(issuer.applications_page(), "https://projavalanche.com/account/security/#rn-apps");
 }
 
 fn document(issuer: &str, edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
@@ -68,6 +70,12 @@ fn a_discovery_document_must_name_this_issuer_and_endpoints_on_its_origin() {
         d.as_object_mut().map(|o| o.remove("code_challenge_methods_supported"));
     });
     assert!(discovery::read(&issuer, &none).is_ok());
+    assert_eq!(discovery::read(&issuer, &document(ISSUER, |_| {})).expect("without").end_session, None);
+    let logout = format!("{ISSUER}/protocol/openid-connect/logout");
+    let with = document(ISSUER, |d| d["end_session_endpoint"] = logout.clone().into());
+    assert_eq!(discovery::read(&issuer, &with).expect("with").end_session.map(String::from), Some(logout));
+    assert!(refused(|d| d["end_session_endpoint"] = "https://evil.example/realms/community/logout".into()));
+    assert!(refused(|d| d["end_session_endpoint"] = "https://account.projavalanche.com/logout?next=x".into()));
 }
 
 #[test]
@@ -179,6 +187,7 @@ fn expect() -> Expect {
         issuer: "http://127.0.0.1:9/realms/community".into(),
         port: 4000,
         program: crate::Program::Launcher,
+        redirect: Redirect::SignIn,
     }
 }
 
@@ -226,12 +235,38 @@ fn the_redirect_is_judged_by_its_state_then_its_code_or_error() {
 }
 
 #[test]
+fn a_sign_outs_redirect_is_judged_by_its_path_and_state() {
+    let out = Expect { redirect: Redirect::SignOut, ..expect() };
+    let (page, outcome) = judge(&head("/signed-out?state=S"), &out);
+    assert!(matches!((page, outcome), (Page::SignedOut, Outcome::Final(Ok(Callback::SignedOut)))));
+    for (target, page) in [
+        ("/signed-out?state=T", Page::Refused),
+        ("/signed-out", Page::Refused),
+        ("/callback?state=S&code=abc", Page::NotFound),
+        ("/signed-out/?state=S", Page::NotFound),
+        ("/signed-out?state=S&code=abc", Page::NotSignedOut),
+        ("/signed-out?state=S&error=access_denied", Page::NotSignedOut),
+        ("/signed-out?state=S&iss=https%3A%2F%2Fevil.example", Page::NotSignedOut),
+        ("/signed-out?state=S&state=S", Page::Refused),
+    ] {
+        assert_eq!(judge(&head(target), &out).0, page, "{target}");
+    }
+    assert_eq!(judge(&head("/signed-out?state=S"), &expect()).0, Page::NotFound);
+}
+
+#[test]
 fn the_pages_are_fixed_words_with_strict_headers() {
     let programs = [crate::Program::Launcher, crate::Program::Game];
-    for (page, program) in [Page::Received, Page::NotSignedIn, Page::Refused, Page::NotFound, Page::MethodNotAllowed]
-        .into_iter()
-        .flat_map(|page| programs.map(|program| (page, program)))
-    {
+    let pages = [
+        Page::Received,
+        Page::NotSignedIn,
+        Page::SignedOut,
+        Page::NotSignedOut,
+        Page::Refused,
+        Page::NotFound,
+        Page::MethodNotAllowed,
+    ];
+    for (page, program) in pages.into_iter().flat_map(|page| programs.map(|program| (page, program))) {
         let text = String::from_utf8(response(page, program)).expect("UTF-8");
         let (head, body) = text.split_once("\r\n\r\n").expect("a head");
         let (back, other) = match program {

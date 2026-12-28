@@ -143,7 +143,7 @@ fn the_copy_takes_the_players_files_and_leaves_the_old_folder_as_it_was() {
     assert!(Store::new(s.new_dir()).read().unwrap().is_some(), "the profiles list reads in the new folder");
     let last = seen.lock().unwrap().last().copied().unwrap();
     assert_eq!(last.done, last.total);
-    let merged = crate::settings_file::read_object(&s.new_dir().join(SETTINGS)).unwrap();
+    let merged = ssx_config::settings_file::read_object(&s.new_dir().join(SETTINGS)).unwrap();
     assert_eq!(merged["iso"], "/rl/ssx.iso", "the new folder's own member stays");
     assert_eq!(merged["vsync"], false, "the old folder's fills in");
     assert_eq!(merged["display"], json!({"monitor": "DP-1", "mode": "Windowed"}), "merged member by member");
@@ -161,7 +161,7 @@ fn the_game_data_used_where_it_is_is_named() {
     let o = offer(&s.folder(Source::Portable), Ok(s.old())).unwrap();
     copy(&o, Some(GameDataChoice::UseWhereItIs), &AtomicBool::new(false), &|_| {}).unwrap();
     assert!(!s.new_dir().join(GAME_DATA).exists());
-    let merged = crate::settings_file::read_object(&s.new_dir().join(SETTINGS)).unwrap();
+    let merged = ssx_config::settings_file::read_object(&s.new_dir().join(SETTINGS)).unwrap();
     assert_eq!(merged["game_data"], s.old().join(GAME_DATA).to_str().unwrap());
 }
 
@@ -195,7 +195,7 @@ fn a_cut_copy_is_removed_or_finished() {
     assert_eq!(std::fs::read(s.new_dir().join("mods.toml")).unwrap(), b"m");
     assert_eq!(std::fs::read(s.new_dir().join("Tuner/tuner.bin")).unwrap(), b"own", "the new folder's own stays");
     assert_eq!(std::fs::read(s.new_dir().join(KEPT).join("Tuner/tuner.bin")).unwrap(), b"t", "and the copy's is kept");
-    let merged = crate::settings_file::read_object(&s.new_dir().join(SETTINGS)).unwrap();
+    let merged = ssx_config::settings_file::read_object(&s.new_dir().join(SETTINGS)).unwrap();
     assert_eq!((&merged["iso"], &merged["vsync"]), (&json!("/new.iso"), &json!(false)));
     assert!(copied.notes.iter().any(|n| n.contains("Tuner")), "{copied:?}");
     assert!(!s.new_dir().join(READY).exists());
@@ -236,7 +236,7 @@ fn a_dev_builds_copy_is_made_once() {
     assert!(dev::filled(&copy));
     assert_eq!(std::fs::read(copy.join("mods.toml")).unwrap(), LIST);
     assert!(!copy.join(GAME_DATA).exists());
-    let settings = crate::settings_file::read_object(&copy.join(SETTINGS)).unwrap();
+    let settings = ssx_config::settings_file::read_object(&copy.join(SETTINGS)).unwrap();
     assert_eq!(settings["game_data"].as_str(), s.old().join(GAME_DATA).to_str(), "used where it is");
     assert_eq!(settings["host"], json!({ "port": 7777 }));
     let left: Vec<_> = tree(&s.old()).into_iter().filter(|(p, _)| !p.starts_with("old/Dev")).collect();

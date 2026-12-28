@@ -47,7 +47,7 @@ pub(super) fn flow_ids(c: &mut Catalogue, big: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn flow_files(big: &Path) -> Result<BTreeMap<String, PathBuf>> {
+pub fn flow_files(big: &Path) -> Result<BTreeMap<String, PathBuf>> {
     let mut out = BTreeMap::new();
     for ext in ["pop", "vm", "dd", "nav"] {
         for (stem, holders) in members(big, "data/common/fe", ext)? {
@@ -236,7 +236,7 @@ fn music(c: &mut Catalogue, big: &Path) -> Result<()> {
     let info = members(big, "data/xenon/audio/music", "bin")?;
     if let Some(holders) = info.get("music_musicboxsonginfo") {
         let path = &holders[0];
-        for s in crate::musicbox::parse_song_info(&std::fs::read(path)?)? {
+        for s in crate::song_info::parse_song_info(&std::fs::read(path)?)? {
             c.add(Kind::Music, &format!("licensed/{}", s.id), format!("{}#MBSI {}", rel(big, path), s.id));
         }
     } else {

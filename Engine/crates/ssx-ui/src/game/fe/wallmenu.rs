@@ -88,7 +88,9 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     if entries.is_empty() || env.values.int(ONLINE_STATUS) != 2 {
         let dest = env.values.int(BYPASS_SCREEN) as u32;
         fe.note(format!("wall menu bypassed to screen {dest:#x}"));
-        fe.go_to_screen(env, dest);
+        if dest != super::screens::id::MAIN_MENU || !super::ava::hub::back_from_mode(fe, env, mode) {
+            fe.go_to_screen(env, dest);
+        }
         return;
     }
     fe.note(format!("wall menu: {} entries (game mode {mode})", entries.len()));

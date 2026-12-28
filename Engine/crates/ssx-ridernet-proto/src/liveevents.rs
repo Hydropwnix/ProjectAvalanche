@@ -34,14 +34,14 @@ pub const MAX_GEAR_LEVEL: u8 = 10;
 // and the drop screen shows it in an int (UI 0x191, 0x8239FE40 at 0x82427458). The console stored COST as an int32
 // (cache +0x230) and showed a negative one as it came.
 pub const MAX_RIDE_COST: i32 = i32::MAX;
-// PORT(choice): EFEE 0 to MAX_CREATE_FEE (1 000 000), the creator's own range: every custom event's fee is the
-// creator's, at most min(bank, 1 000 000) (0x82607040). The game takes the fee whole: the create's answer hands the
-// negated int to Profile_AddCredits (0x8242A5A4-0x8242A5E4: `cmpwi`/`ble`, `neg`), which empties the bank at most but
-// adds the whole amount to LifetimeSpending (stat 44); a join adds it to EventDropCost_Track by the stats' unsigned
-// saturating add (0x8242A144-0x8242A154; 0x82587F10), whose 1 000 000 awards globalevents_badge_10_gold
-// (stats/awards.lua), and writes it to the joined post's uint32 EFEE (0x8245DDF8). A negative fee would add its 32
-// bits there. The console tested only EFEE > 0 and took the server's fee.
-pub const MAX_ENTRY_FEE: i32 = MAX_CREATE_FEE;
+// PORT(choice): EFEE 0 to 0x7FFFFFFF, what the game charges whole as a charge: the Global Events drop screen's select
+// reads DROP_DropCost (UI 0x59, the record's EFEE) as an int (0x825EC524, 0x825E6620), compares it with the bank
+// signed (0x825EC54C `cmpw`, `ble`: the not-enough-money popup above it) and takes its negation through the FE
+// manager's +0xA0 (0x825EC6C4 `neg`), where a word above 0x7FFFFFFF would be a credit; the create's answer hands the
+// creator's negated int to Profile_AddCredits the same way (0x8242A5A4-0x8242A5E4). A join adds it to
+// EventDropCost_Track by the stats' unsigned saturating add (0x8242A144-0x8242A154; 0x82587F10) and writes it to the
+// joined post's uint32 EFEE (0x8245DDF8). The console tested only EFEE > 0 and took the server's fee.
+pub const MAX_ENTRY_FEE: i32 = i32::MAX;
 // PORT(choice): POOL 0 to 0x7FFFFFFF: the pot is paid out through the brackets' pots (BracketInfo.BPOT, uint32 a
 // player), each pay credited as Profile_AddCredits' (0x824A9DF8) 32-bit int, where a word above 0x7FFFFFFF would be a
 // charge (the port's balance itself has no cap). The console kept POOL as an int64 (cache +0x240) and showed it with

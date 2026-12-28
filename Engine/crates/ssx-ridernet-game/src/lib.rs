@@ -80,6 +80,7 @@ enum Check {
     Pending(Pending<FetchClientConfig>),
     Answered,
     Failed,
+    Lost,
 }
 
 pub struct GameRiderNet {
@@ -146,11 +147,12 @@ impl GameRiderNet {
     }
 
     // PORT(choice): the game counts as connected to RiderNet once the service answered a check that a connect job
-    // sends (`RiderNet::connect`: a sign-in op's first check since the count's reset, the entitlement job below 4);
-    // the requests since keep it so or not (the client's state). The check is Util `fetchClientConfig` (`CFID` "ssx",
-    // no body), its answer kept for the online managers. The console was connected through its Blaze hub over Xbox
-    // Live, which the port does not have (the sign-in and HTTPS replace Blaze's session); its connect job 0x828A8BC8
-    // connected below 8 (0x8289BD70) and sent the same request (0x828A8CC0 → 0x8289CC30) once CONNECTED.
+    // sends (`RiderNet::connect`: a sign-in op's first check since the count's reset, the entitlement job below 4),
+    // until a request since does not reach the service; then it stays down until a connect job sends the check again
+    // (`GameRiderNet::lost`). The check is Util `fetchClientConfig` (`CFID` "ssx", no body), its answer kept for the
+    // online managers. The console was connected through its Blaze hub over Xbox Live, which the port does not have
+    // (the sign-in and HTTPS replace Blaze's session); its connect job 0x828A8BC8 connected below 8 (0x8289BD70) and
+    // sent the same request (0x828A8CC0 → 0x8289CC30) once CONNECTED.
     fn send_check(&mut self) {
         let Some(current) = self.current.as_mut() else { return };
         current.check = match ssx_ridernet_proto::online::send::<FetchClientConfig>(&mut self.online, &Empty::default())
@@ -243,6 +245,24 @@ impl GameRiderNet {
                 let why = ssx_core::text::shown_max(&why, 160);
                 self.notes.push(format!("ridernet: not connected: the connection's check: {why}"));
             }
+        }
+    }
+
+    // PORT(choice): a request that does not reach the service after the check's answer is the connection's loss,
+    // shown by the link at once (the client's state) and kept from the next frame on (the client tries again only
+    // after its wait, 4 s at the least: `ssx_ridernet::state`); the client's own later attempts do not connect the
+    // game again, only the next connect job's check does. The console's hub lost its connection in one step to INITIALIZED 3 (the online service's setter
+    // 0x82C59298 from the network's loss in the timer 0x82C5C5B0, a ping's failure 0x82C59818, the connection's
+    // disconnect 0x82C59378), and only a connect job moved it up again (6 by 0x82C5A420, whose one live caller is the
+    // connect job's 0x828A8D50 at 0x82FA6F38); Blaze's own reconnect (0x82BF2868 → 0x82BF2298) either ended the same
+    // way or came back without a change of state. The port's client tries its requests again by itself, which Blaze's
+    // hub did not.
+    fn lost(&mut self) {
+        let Some(current) = self.current.as_mut() else { return };
+        let down = matches!(self.online.state(), ConnectionState::Connecting | ConnectionState::Unreachable);
+        if matches!(current.check, Check::Answered) && down {
+            current.check = Check::Lost;
+            self.notes.push("ridernet: the connection was lost (a request did not reach the service)".into());
         }
     }
 
@@ -372,12 +392,11 @@ impl RiderNet for GameRiderNet {
         let Some(current) = &self.current else { return Link::SignedOut };
         match current.check {
             Check::Pending(_) => Link::Connecting,
-            Check::NotSent | Check::Failed => Link::Unreachable,
+            Check::NotSent | Check::Failed | Check::Lost => Link::Unreachable,
             Check::Answered => match self.online.state() {
                 ConnectionState::Online => Link::Connected,
-                ConnectionState::Connecting => Link::Connecting,
-                ConnectionState::Unreachable => Link::Unreachable,
                 ConnectionState::NotSignedIn => Link::SignedOut,
+                ConnectionState::Connecting | ConnectionState::Unreachable => Link::Unreachable,
             },
         }
     }
@@ -415,6 +434,7 @@ impl RiderNet for GameRiderNet {
             let why = current.tokens.take_ended().unwrap_or_else(|| "the session ended".into());
             self.offline(&why);
         }
+        self.lost();
         self.retry_me(now);
         self.poll_notifications();
     }

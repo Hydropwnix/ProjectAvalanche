@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui;
-use ssx_ridernet_auth::{AuthError, Issuer, SignIn, Stored};
+use ssx_ridernet_auth::{AuthError, BrowserSignOut, Issuer, Program, SignIn, Stored};
 
 use crate::account_words as words;
 use crate::jobs::Background;
@@ -21,6 +21,14 @@ pub enum Busy {
     Reading,
     SigningIn,
     SigningOut,
+}
+
+#[derive(Debug)]
+pub enum BrowserEnd {
+    SignedOut,
+    Skipped,
+    NoEndpoint,
+    Failed(AuthError),
 }
 
 struct Done {
@@ -75,7 +83,9 @@ impl AccountPage {
 
     pub fn browser_page(&self) -> Option<String> {
         match self.busy {
-            Some(Busy::SigningIn) => self.page.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+            Some(Busy::SigningIn | Busy::SigningOut) => {
+                self.page.lock().unwrap_or_else(PoisonError::into_inner).clone()
+            }
             _ => None,
         }
     }
@@ -119,14 +129,21 @@ impl AccountPage {
         self.run(ctx, Busy::Reading, move || Done { state: read(&app_dir, &issuer), message: None });
     }
 
-    pub fn sign_in(&mut self, ctx: &egui::Context, app_dir: &Path) {
-        let Ok(issuer) = self.issuer.clone() else { return };
+    fn fresh_wait(&mut self, ctx: &egui::Context) -> (Arc<AtomicBool>, Arc<Mutex<Option<String>>>, egui::Context) {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.page = Arc::new(Mutex::new(None));
         self.opened = false;
         self.message = None;
-        let (cancel, page, repaint, app_dir) =
-            (self.cancel.clone(), self.page.clone(), ctx.clone(), app_dir.to_owned());
+        (self.cancel.clone(), self.page.clone(), ctx.clone())
+    }
+
+    pub fn sign_in(&mut self, ctx: &egui::Context, app_dir: &Path) {
+        let Ok(issuer) = self.issuer.clone() else { return };
+        if self.job.is_some() {
+            return;
+        }
+        let (cancel, page, repaint) = self.fresh_wait(ctx);
+        let app_dir = app_dir.to_owned();
         self.run(ctx, Busy::SigningIn, move || sign_in(&issuer, &app_dir, &cancel, &page, &repaint));
     }
 
@@ -142,19 +159,51 @@ impl AccountPage {
 
     pub fn manage(&self, ctx: &egui::Context) {
         if let Ok(issuer) = &self.issuer {
-            ctx.open_url(egui::OpenUrl::new_tab(issuer.account_console()));
+            ctx.open_url(egui::OpenUrl::new_tab(issuer.account_page()));
         }
     }
 
     pub fn sign_out(&mut self, ctx: &egui::Context, app_dir: &Path) {
         let Ok(issuer) = self.issuer.clone() else { return };
-        self.message = None;
+        if self.job.is_some() {
+            return;
+        }
+        let (cancel, page, repaint) = self.fresh_wait(ctx);
         let app_dir: PathBuf = app_dir.to_owned();
-        self.run(ctx, Busy::SigningOut, move || {
-            let result = ssx_ridernet_auth::sign_out(&app_dir, &issuer);
-            let message = words::signed_out(&result, &issuer.account_console());
-            Done { state: read(&app_dir, &issuer), message: Some(message) }
-        });
+        self.run(ctx, Busy::SigningOut, move || sign_out(&issuer, &app_dir, &cancel, &page, &repaint));
+    }
+}
+
+fn sign_out(
+    issuer: &Issuer,
+    app_dir: &Path,
+    cancel: &AtomicBool,
+    page: &Mutex<Option<String>>,
+    repaint: &egui::Context,
+) -> Done {
+    let result = ssx_ridernet_auth::sign_out(app_dir, issuer);
+    let browser = result.is_ok().then(|| browser_sign_out(issuer, cancel, page, repaint));
+    let message = words::signed_out(&result, browser.as_ref(), &issuer.applications_page(), issuer.is_official());
+    Done { state: read(app_dir, issuer), message: Some(message) }
+}
+
+fn browser_sign_out(
+    issuer: &Issuer,
+    cancel: &AtomicBool,
+    page: &Mutex<Option<String>>,
+    repaint: &egui::Context,
+) -> BrowserEnd {
+    let flow = match BrowserSignOut::begin(issuer, Program::Launcher) {
+        Ok(Some(flow)) => flow,
+        Ok(None) => return BrowserEnd::NoEndpoint,
+        Err(e) => return BrowserEnd::Failed(e),
+    };
+    *page.lock().unwrap_or_else(PoisonError::into_inner) = Some(flow.browser_url().to_owned());
+    repaint.request_repaint();
+    match flow.finish(cancel) {
+        Ok(()) => BrowserEnd::SignedOut,
+        Err(AuthError::Cancelled) => BrowserEnd::Skipped,
+        Err(e) => BrowserEnd::Failed(e),
     }
 }
 

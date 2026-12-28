@@ -110,7 +110,7 @@ fn update(fe: &mut FrontEnd, cache: &mut EventCache, loc: &mut Localization, mod
 }
 
 fn published(fe: &FrontEnd, loc: &mut Localization, names: &[&str]) -> Vec<Vec<String>> {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let list = super::data::globe_data(fe, &mut cx, &UiValues::new(), loc);

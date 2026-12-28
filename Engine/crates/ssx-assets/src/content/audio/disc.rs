@@ -85,7 +85,7 @@ impl DiscMusic {
         let mut by_id = BTreeMap::new();
         let info = members(big_root, "data/xenon/audio/music", "bin")?;
         if let Some(holders) = info.get("music_musicboxsonginfo") {
-            for s in crate::musicbox::parse_song_info(&std::fs::read(&holders[0])?)? {
+            for s in crate::song_info::parse_song_info(&std::fs::read(&holders[0])?)? {
                 if let Ok(id) = ContentId::new(BASE_NAMESPACE, Kind::Music, &format!("licensed/{}", s.id)) {
                     by_id.insert(id, DiscTrack::Licensed(s.id));
                 }

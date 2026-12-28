@@ -1,0 +1,33 @@
+[package]
+name = "ssx-bevy-audio"
+description = "The game on Bevy, its audio: the mixer's device, the music, the scripts' songs and the sound effects of a ride."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+scripts = ["dep:ssx-script"]
+testkit = []
+
+[dependencies]
+ssx-bevy-core.workspace = true
+ssx-core = { workspace = true, features = ["log"] }
+ssx-assets.workspace = true
+ssx-audio.workspace = true
+ssx-content.workspace = true
+ssx-formats.workspace = true
+ssx-physics.workspace = true
+ssx-ui.workspace = true
+bevy = { workspace = true, features = ["std", "multi_threaded", "async_executor", "bevy_log"] }
+cpal.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+ssx-script = { workspace = true, optional = true }
+
+[lints]
+workspace = true

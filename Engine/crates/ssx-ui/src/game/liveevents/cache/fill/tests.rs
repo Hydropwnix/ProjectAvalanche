@@ -64,6 +64,7 @@ fn run(cache: &mut EventCache, class: &mut Records, e: &mut Entry, d: &EventData
         messages: &mut messages,
         notifications: &notifications,
         drops: class,
+        executable: Default::default(),
     };
     let (_, mut g) = cache.split();
     fill(&mut g, e, &mut f, d);
@@ -80,6 +81,7 @@ fn tick(cache: &mut EventCache, class: &mut Records) {
         messages: &mut messages,
         notifications: &notifications,
         drops: class,
+        executable: Default::default(),
     };
     cache.tick(&mut f);
 }
@@ -176,6 +178,7 @@ fn the_created_event_returns_its_generated_drop() {
         messages: &mut messages,
         notifications: &notifications,
         drops: &mut c,
+        executable: Default::default(),
     };
     let key = cache.insert_created(&mut f, &data(13, 0x50, ScoreId::Descended, Network::Friends), true);
     assert_eq!(key, generated(4));

@@ -79,7 +79,7 @@ pub fn launcher_data_dir() -> PathBuf {
 }
 
 pub fn data_dir_of(app: &Path) -> PathBuf {
-    crate::settings_file::read_object(&app.join("settings.json"))
+    ssx_config::settings_file::read_object(&app.join("settings.json"))
         .ok()
         .and_then(|m| m.get("game_data")?.as_str().map(PathBuf::from))
         .filter(|p| p.is_absolute())

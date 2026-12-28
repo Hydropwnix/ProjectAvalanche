@@ -1,4 +1,4 @@
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 
 use crate::avm1::object::Kind;
 use crate::avm1::value::{Str, Value};
@@ -122,7 +122,7 @@ fn string(cx: &Ctx, obj: &Value, name: &str) -> Option<Str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::display::tests::empty_lib;
+    use ssx_gfx::testkit::empty_lib;
 
     const XBOX: [Option<&str>; 3] =
         [None, Some("assets/button_icons/button_xbox_a.dds"), Some("assets/button_icons/button_xbox_b.dds")];

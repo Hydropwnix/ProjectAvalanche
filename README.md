@@ -28,7 +28,7 @@ formats and behaviour were reverse-engineered from the retail Xbox 360 disc and 
 [Bevy](https://bevy.org) engine. It runs natively on Windows and Linux and sets up its game data from your own Xbox 360
 disc image.
 
-The port is built with help from Claude and is playable from start to finish: the boot movies, the menus and a new
+The port is built with help from Claude and is playable from start to finish: the intro, the menus and a new
 profile, World Tour and Explore, the rider physics decoded from the game's own code, the HUD, the music, speech and
 sound effects, the results and your saved progress. Players have finished all nine World Tour chapters and ridden
 every track on the disc in Explore. The DLC tracks have seen less play. Each release fixes details that still differ
@@ -287,7 +287,7 @@ On Windows: `winget install NASM.NASM` (or `choco install nasm`), then add `C:\P
 Then, in `Engine/`:
 
 ```sh
-cargo build --release -p avalanche-game -p avalanche-launcher -p ssx-movie   # the game, the launcher, the movie decoder
+cargo build --release -p avalanche-game -p avalanche-launcher -p avalanche-movie   # the game, the launcher, the movie decoder
 cargo build --release -p asset-viewer                           # optional: the asset viewer
 cargo build --release -p avalanche-server                       # optional: the dedicated server (headless)
 target/release/project-avalanche                                # the launcher: set up the game data, then Play
@@ -312,9 +312,9 @@ both):
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p ssx-movie --all-targets --features sandbox-probe -- -D warnings
+cargo clippy -p avalanche-movie --all-targets --features sandbox-probe -- -D warnings
 cargo test --workspace
-cargo test -p ssx-movie --features sandbox-probe --test sandbox   # the movie decoder's sandbox (Linux x64, Windows, macOS)
+cargo test -p avalanche-movie --features sandbox-probe --test sandbox   # the movie decoder's sandbox (Linux x64, Windows, macOS)
 ```
 
 ## Open questions in the code
@@ -346,13 +346,30 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-files` | the files the programs write, replaced whole or not at all across a crash or a power cut: a partial file synced, renamed over the old one, the folder synced |
 | `crates/ssx-formats` | parsers for the disc's file formats |
 | `crates/ssx-assets` | the game data: extraction from the disc image and conversion |
+| `crates/ssx-audio` | the audio split out of `ssx-assets`: the sound effects engine, speech, DSP, the music box, the interactive score and the packages' sounds and music |
+| `crates/ssx-config` | shared settings: port options, `settings.json`, display settings, mod menu records |
+| `crates/ssx-modtool` | the mod tooling split out of `ssx-assets`: package checks, templates, packing, installation, exports and reports |
 | `crates/ssx-physics` | the collision world and the rider's physics |
 | `crates/ssx-rules` | the game's rules data for the simulation and the dedicated server: the tracks' vault records, placements, locators and trigger volumes, the riders' tuning, the events and the trick table |
 | `crates/ssx-lua` | a Lua 5.1 implementation for the game's scripts |
-| `crates/ssx-ui` | the Scaleform player: the menus and the HUD |
-| `crates/ssx-bevy` | the game on Bevy: rendering, audio, the game shell |
+| `crates/ssx-ui` | the menus and the HUD: the game's side of the Scaleform UI over `ssx-gfx` |
+| `crates/ssx-gfx` | the Scaleform GFx drawing core split out of `ssx-ui`: movies, display list, timelines, tessellation, fonts and the ActionScript 2 VM |
+| `crates/ssx-bevy-core` | the game on Bevy, its lowest layer: the level's scope, the game camera's projection, the values the layers share |
+| `crates/ssx-bevy-render` | the game on Bevy: rendering (terrain, objects, lighting, shadows, sky, post) and the drawn things' materials |
+| `crates/ssx-bevy-ui` | the game on Bevy: the Scaleform UI's drawing, the globe, movies |
+| `crates/ssx-bevy-audio` | the game on Bevy: music, sound effects and speech on the game's output |
+| `crates/ssx-bevy-world` | the game on Bevy: the ride, the riders, the cameras, the particles, the model views |
+| `crates/ssx-bevy-shell` | the game on Bevy: the game shell (the front end, the levels, the HUD's flow) |
+| `crates/ssx-bevy-net` | the game on Bevy: the network session |
+| `crates/ssx-bevy-script` | the game on Bevy: the client mods' script host |
+| `crates/ssx-bevy` | the game on Bevy's layers together: their features and the tests over all of them |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |
 | `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d or macOS VideoToolbox in the sandboxed `avalanche-movie` helper, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
+| `tools/avalanche-movie` | the `avalanche-movie` helper program (the sandboxed movie decoder) and its sandbox probe |
+| `tools/ssx-assets-cli` | the `ssx-assets` program: the asset pipeline and mod tools on the command line |
+| `tools/ssx-map-check` | the `ssx-map-check` program: the maps check `ssx-assets mod check` runs |
+| `tools/ssx-script-check` | the `ssx-script-check` program: the Luau scripts check `ssx-assets mod check` runs |
+| `tools/ssx-shader-check` | the `ssx-shader-check` program: the shader hooks check `ssx-assets mod check` runs |
 | `crates/ssx-gameplay` | the multiplayer rules the server applies: instances and their rounds, the chat's and the poses' checks |
 | `crates/ssx-script` | the mods' Luau scripts: the sandboxed runtime on `mlua` (Luau), the budgets, the API, the client host the game runs |
 | `crates/ssx-net-proto` | the multiplayer wire: the pose sample, the join's sealed request and answer, the keys, the names |

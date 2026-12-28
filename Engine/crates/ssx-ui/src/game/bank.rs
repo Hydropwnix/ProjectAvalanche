@@ -38,6 +38,21 @@ pub fn clear_adjustment(values: &mut UiValues) {
     values.set_long(ADJUSTMENT, 0);
 }
 
+pub fn credit(
+    profile: &mut ssx_assets::career::Profile,
+    values: &mut UiValues,
+    amount: i32,
+    earned: bool,
+    shown: bool,
+) {
+    profile.add_credits(i64::from(amount), earned);
+    if shown {
+        adjust(values, i64::from(amount));
+    } else {
+        set_balance(values, profile.credits());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

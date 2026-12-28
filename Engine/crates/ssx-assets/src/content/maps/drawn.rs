@@ -100,7 +100,7 @@ impl GameContent {
         let names = records.names().map_err(anyhow::Error::msg)?;
         let &(_, key) =
             names.by_id.get(lighting).with_context(|| format!("{lighting}: no lighting preset of the disc"))?;
-        for track in super::super::modtool::tracks::tracks(self.big_root()) {
+        for track in crate::track_objects::tracks(self.big_root()) {
             let drops = crate::track_lighting::load_track_drops(self.big_root(), &track)?;
             if let Some(d) = drops.iter().find(|d| d.lighting_key == Some(key)) {
                 return Ok(d.postfx.clone());

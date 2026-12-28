@@ -1,5 +1,5 @@
-use ssx_assets::port_options::{
-    AnisotropicFiltering, AntiAliasing, BootMovie, ButtonIcons, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies,
+use ssx_config::port_options::{
+    AnisotropicFiltering, AntiAliasing, ButtonIcons, GraphicsLevers, GraphicsPreset, MenuFocus, RangeMovies,
     ResolutionScale, ShadowQuality, UiAntiAliasing, ViewDistance,
 };
 
@@ -75,13 +75,6 @@ fn range_movies_label(r: RangeMovies) -> &'static str {
     }
 }
 
-fn boot_movie_label(b: BootMovie) -> &'static str {
-    match b {
-        BootMovie::EveryStart => "Every start",
-        BootMovie::Skip => "Skip",
-    }
-}
-
 fn menu_focus_label(m: MenuFocus) -> &'static str {
     match m {
         MenuFocus::FirstItem => "First item",
@@ -118,7 +111,7 @@ const EFFECTS: [(Key, &str, &str); 5] = [
 ];
 
 // PORT(choice): the approved mockup's names and lines of the five switches (app.js `S.GAME.Gameplay`), each checked
-// against what the switch does (`ssx_assets::port_options::Qol`): the close camera hangs 8 m back and 11 m in the air
+// against what the switch does (`ssx_config::port_options::Qol`): the close camera hangs 8 m back and 11 m in the air
 // instead of 4 m and 8 m, its place and aim steadied; the kept camera is the one a failed run, a Freeride's next lap
 // or death, the pause menu and a rewind used to bring back; the gear is grouped by perk, each group by value. The
 // console had none of the five (the original game is each one off).
@@ -452,14 +445,6 @@ impl Launcher {
         )
         .original(s.range_movies == RangeMovies::default())
         .words("intro skip cutscene");
-        let boot = Row::new(
-            Key::BootMovie,
-            "Boot movie",
-            "The movie at every start",
-            choice_of(&BootMovie::ALL, &s.boot_movie, |b| boot_movie_label(*b).to_owned()),
-        )
-        .original(s.boot_movie == BootMovie::default())
-        .words("intro skip logo");
         let menus = Row::new(
             Key::OpenMenus,
             "Open menus",
@@ -496,7 +481,7 @@ impl Launcher {
             GAMEPLAY_LEAD,
             vec![
                 Group::new("Language", vec![language]),
-                Group::new("Movies", vec![range, boot]),
+                Group::new("Movies", vec![range]),
                 Group::new("Menus", vec![menus, icons]),
                 Group::new("Quality of life (off is the original)", qol),
             ],
@@ -562,7 +547,6 @@ impl Launcher {
                 }
             }
             Key::RangeMovies => s.range_movies = picked(input, &RangeMovies::ALL).unwrap_or(s.range_movies),
-            Key::BootMovie => s.boot_movie = picked(input, &BootMovie::ALL).unwrap_or(s.boot_movie),
             Key::OpenMenus => s.menu_focus = picked(input, &MenuFocus::ALL).unwrap_or(s.menu_focus),
             Key::ButtonIcons => s.button_icons = picked(input, &ButtonIcons::ALL).unwrap_or(s.button_icons),
             Key::Binding(..) | Key::Pads => {}

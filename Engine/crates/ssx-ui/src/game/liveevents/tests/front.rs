@@ -189,19 +189,27 @@ fn the_create_s_posts_reach_the_front_end_in_the_manager_s_order() {
         unk_floats: [0.0; 3],
     };
     let mut fe = FrontEnd::without_data(CareerDb { events, peaks: vec![p], ..Default::default() });
+    fe.profile.add_credits(5000, true);
     (fe.game_mode, fe.screen, fe.globe.drop) = (3, 6, seed);
     ui.fe = Some(fe);
     ui.store.load_for_tests("customevent", &["customevent"]);
     let id = EventId::new(90).expect("an id");
     let mut e = Entry::new(id);
     e.drop = DropHandle { collection: created, run_time: false, word: 0x72 };
+    e.entry_fee = 2000;
     ui.live_events.cache.entries.push(e);
+    ui.live_events.cache.answered = true;
+    let mut before = Entry::new(EventId::new(12).expect("an id"));
+    before.entry_fee = 300;
+    ui.live_events.select(before);
     ui.live_events.messages = vec![
         Message::EntryFilled { track: DropKey(seed), event: id },
         Message::SelectedGlobeNode { event: id },
+        Message::CreateFee,
         Message::CreateResult(0),
     ];
     let fe = ui.fe.as_mut().expect("the front end");
+    let bank = fe.profile.credits();
     front::answers(&mut ui.live_events, fe, ui.ridernet.get(), &mut ui.values, &mut ui.loc);
     ui.live_posts();
 
@@ -214,10 +222,13 @@ fn the_create_s_posts_reach_the_front_end_in_the_manager_s_order() {
         "game action A_TrackGlobalEventInfoChanged: no loaded view model's registrant has it",
         "0xDB93F5D1",
         "slot +0x24 (0x82429400)",
+        "0x8242A300's fee behind the node's post (the record's EFEE 2000)",
         "0x5D5875E2 {0}",
         "customevent: created",
     ];
     assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{:?}", fe.log);
+    assert_eq!(ui.live_events.event(), Some(id), "the node handler's selection copied the created event");
+    assert_eq!(fe.profile.credits(), bank - 2000, "the creator paid the created event's fee");
     assert_eq!((fe.globe.range, fe.globe.peak, fe.globe.drop), (range, peak, created), "the node handler's focus");
     assert_eq!((fe.equipment.drop, fe.current_drop), (created, created), "0x82606F28 read the node handler's drop");
     assert_eq!(ui.values.str(POPUP_BODY), "TXT_GLOBAL_EVENT_CREATE_SUCCESS");
@@ -432,4 +443,57 @@ fn a_join_s_result_no_view_registered_does_nothing() {
     assert_eq!(fe.equipment.state, crate::game::fe::equipment::state::ADVANCE);
     ui.nav.run();
     assert!(ui.nav.is_active("equipment"), "{:?}", ui.nav.active_leaves());
+}
+
+#[test]
+fn a_removed_rides_message_comes_up_and_pauses_the_ride() {
+    use crate::game::fe::pause::reason;
+    let id = EventId::new(12).expect("an id");
+    let mut values = UiValues::new();
+    let mut loc = Localization::empty(Language::English);
+    let mut rn = crate::game::ridernet::NoRiderNet::default();
+    let files = crate::game::port::files::PortFiles;
+    let pop = crate::game::port::read_text(
+        &files,
+        &format!("{}popups/ava_event_removed.pop", crate::game::port::files::ROOT),
+    )
+    .expect("the port's popup");
+    for with_popup in [false, true] {
+        let mut live = LiveEvents {
+            record: Some(Entry::new(id)),
+            removed_ride: Some(id),
+            in_event_level: true,
+            notice: true,
+            ..LiveEvents::default()
+        };
+        let mut fe = FrontEnd::without_data(CareerDb::default());
+        fe.simulation = true;
+        if with_popup {
+            let def = crate::game::fe::popup::parse(front::REMOVED_MESSAGE, &pop).expect("parsed");
+            fe.popups.add(def).expect("added");
+        }
+        front::answers(&mut live, &mut fe, &mut rn, &mut values, &mut loc);
+        assert_eq!(fe.live_posts, [Post::EventRemoved]);
+        front::answers(&mut live, &mut fe, &mut rn, &mut values, &mut loc);
+        assert_eq!(fe.live_posts, [Post::EventRemoved], "posted once");
+        let mut cache = crate::game::liveevents::cache::EventCache::default();
+        let geocache = crate::game::geocache::GeoCache::new(0);
+        let mut nav = Vec::new();
+        let mut env = crate::game::fe::FeEnv {
+            values: &mut values,
+            loc: &mut loc,
+            nav_events: &mut nav,
+            nav_idle: true,
+            ridernet: &mut rn,
+            live_events: (&mut cache, 0),
+            geocache: &geocache,
+        };
+        for post in std::mem::take(&mut fe.live_posts) {
+            front::deliver(&mut fe, &mut env, post);
+        }
+        let raised = if with_popup { front::REMOVED_MESSAGE } else { front::QUIT_FOR_DISCONNECTION };
+        assert_eq!(nav, [raised.to_string()], "with the popup: {with_popup}");
+        assert_eq!(values.str(POPUP_BODY), "TXT_AVA_EVENT_REMOVED");
+        assert!(fe.game_pause.requests[reason::R2], "the ride paused for the message");
+    }
 }

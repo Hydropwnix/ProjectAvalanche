@@ -83,7 +83,7 @@ fn the_settings_menu_lists_the_hud_page_in_a_pause() {
     let menu = ssx_content::ui::flow::menus::MENUS.iter().find(|m| m.name == "settings").unwrap();
     assert_eq!(menu.entries, settings::ENTRIES);
     assert!(!menu.keep_one_of.contains(&"hud"), "the page is listed only in a pause: never the one kept open");
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let mut s = Screen::new();
@@ -298,7 +298,7 @@ fn a_move_stops_at_the_windows_edge() {
 
 #[test]
 fn the_views_data_names_the_devices_controls() {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let mut s = Screen::open();

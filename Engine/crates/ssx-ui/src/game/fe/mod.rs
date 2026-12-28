@@ -220,10 +220,10 @@ pub struct FrontEnd {
     pub fader_by_ride: bool,
     pub network_session: bool,
     pub withheld_popups: Vec<String>,
-    pub range_movies: ssx_assets::port_options::RangeMovies,
-    pub menu_focus: ssx_assets::port_options::MenuFocus,
-    pub qol: ssx_assets::port_options::Qol,
-    pub button_icons: ssx_assets::port_options::ButtonIcons,
+    pub range_movies: ssx_config::port_options::RangeMovies,
+    pub menu_focus: ssx_config::port_options::MenuFocus,
+    pub qol: ssx_config::port_options::Qol,
+    pub button_icons: ssx_config::port_options::ButtonIcons,
     pub hidden: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<&'static str>>,
     pub pending_strings: Vec<(String, String)>,
     pub loop_fade_in: bool,
@@ -390,7 +390,7 @@ impl FrontEnd {
     }
 
     pub fn new(big_root: &Path, profile: Profile) -> Result<Self> {
-        Self::with_files(&crate::fs::Disc::new(big_root)?, big_root, profile)
+        Self::with_files(&crate::sources::Disc::new(big_root)?, big_root, profile)
     }
 
     pub fn with_files(files: &dyn crate::fs::FileSource, big_root: &Path, profile: Profile) -> Result<Self> {
@@ -742,9 +742,8 @@ impl FrontEnd {
         self.time += dt;
         self.updates += 1;
         ssx_assets::content::data::dev_peak::set_drop_screen(globe::test_peak_drop_screen(self));
-        crate::draw::render::set_test_peak_path(globe::test_peak_path(self));
-        crate::draw::render::LOADING_SCREEN
-            .store(self.screen == screens::id::LOADING, std::sync::atomic::Ordering::Relaxed);
+        crate::render::set_test_peak_path(globe::test_peak_path(self));
+        crate::render::LOADING_SCREEN.store(self.screen == screens::id::LOADING, std::sync::atomic::Ordering::Relaxed);
         if self.level_loading() {
             self.level_loading_first(env, dt);
             return UpdateHead { held: self.movie.is_some() };

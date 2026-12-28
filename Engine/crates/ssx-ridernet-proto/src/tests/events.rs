@@ -259,8 +259,8 @@ fn an_events_numbers_keep_their_bounds() {
     out(EventData { ride_cost: i32::MIN, ..event_data(1) });
     ok(EventData { entry_fee: 0, ..event_data(1) });
     ok(EventData { entry_fee: MAX_ENTRY_FEE, ..event_data(1) });
-    assert_eq!(MAX_ENTRY_FEE, 1_000_000, "the creator's cap (0x82607040)");
-    out(EventData { entry_fee: MAX_ENTRY_FEE + 1, ..event_data(1) });
+    assert_eq!(MAX_ENTRY_FEE, 0x7FFF_FFFF, "the int the drop screen charges (0x825EC54C, 0x825EC6C4)");
+    out(EventData { entry_fee: i32::MIN, ..event_data(1) });
     out(EventData { entry_fee: -1, ..event_data(1) });
     ok(EventData { pool: 0, ..event_data(1) });
     ok(EventData { pool: MAX_POOL, ..event_data(1) });
@@ -273,8 +273,7 @@ fn an_events_numbers_keep_their_bounds() {
     for (duration_ms, ends_at) in [(0, 0), (u32::MAX, u32::MAX)] {
         ok(EventData { duration_ms, ends_at, ..event_data(1) });
     }
-    let answer =
-        CreateEventResponse { event: EventData { entry_fee: MAX_ENTRY_FEE + 1, ..event_data(9) }, joined: true };
+    let answer = CreateEventResponse { event: EventData { entry_fee: -1, ..event_data(9) }, joined: true };
     assert_eq!(reason(&answer), Reason::OutOfRange);
 
     let state = |pool, players| CompetingState { pool, players, ..competing() };

@@ -130,6 +130,31 @@ fn the_player_s_own_join_against_its_best() {
     assert_eq!(w.events.joined, [event()]);
 }
 
+fn deleted(w: &World) -> Vec<u32> {
+    (0..w.online.sent().len())
+        .filter_map(|i| w.online.sent_request::<DeleteWallPosts>(i))
+        .map(|r| r.expect("reads").post.get())
+        .collect()
+}
+
+#[test]
+fn the_player_s_own_post_read_again_stays_and_a_newer_one_replaces_it() {
+    let mut w = world();
+    cached(&mut w, 5_000, 42, &[]);
+    assert!(w.push(post(ME, None, 42, joined(DROP, Some(5_000), 1)), false).is_empty());
+    assert_eq!(paths(&w), [SubscribeBrackets::PATH]);
+    assert!(deleted(&w).is_empty(), "the post read again is not deleted");
+    assert_eq!(w.events.get(event()).map(|e| e.post), Some(42));
+    assert_eq!(w.wall.items(List::Feed).iter().map(|i| i.post.get()).collect::<Vec<_>>(), [42]);
+    assert!(w.push(post(ME, None, 43, joined(DROP, Some(4_900), 1)), false).is_empty());
+    assert_eq!(deleted(&w), [42]);
+    let e = w.events.get(event()).expect("cached");
+    assert_eq!((e.best, e.post), (4_900, 43));
+    w.push(post(ME, None, 43, joined(DROP, Some(4_900), 1)), false);
+    assert_eq!(deleted(&w), [42]);
+    assert_eq!(w.events.get(event()).map(|e| e.post), Some(43));
+}
+
 #[test]
 fn no_time_left_deletes_the_post_and_takes_nothing() {
     let mut w = world();

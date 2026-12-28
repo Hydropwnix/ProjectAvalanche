@@ -124,7 +124,7 @@ impl crate::game::GameUi {
             let Some(id) = self.hud.bound_instance(cx, e.binding) else { continue };
             let world = cx.player.world_matrix(id);
             let moves = side_moves(cx, id, sd);
-            let wide = crate::draw::render::wide_shift(cx.lib, cx.player, id);
+            let wide = crate::render::wide_shift(cx.lib, cx.player, id);
             let measured = if editing {
                 let rules = Drawn { as_example: true, light: LIT.contains(&e.id) };
                 let b = drawn_bounds_with(cx.player, cx.lib, id, rules);

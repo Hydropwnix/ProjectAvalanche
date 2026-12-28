@@ -73,7 +73,7 @@ fn the_first_billboard_takes_the_kept_object_once() {
         mode_3(&mut s, finished);
         s.values.set_int(0x17F, 4);
         global_event::check(&mut s.fe, &s.values, &mut s.loc).expect("built");
-        let mut lib = crate::display::tests::empty_lib();
+        let mut lib = ssx_gfx::testkit::empty_lib();
         let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
         let mut cx = vm.ctx(&mut lib, &mut player);
         let list = build(&mut s.fe, &mut cx, &s.values, &mut s.loc, DP_BILLBOARDS).expect("the billboards");
@@ -120,7 +120,7 @@ fn the_check_comes_after_the_frame_s_publishes() {
         worded: false,
     };
     ui.store.subscribers = vec![sub(DP_BILLBOARDS), sub(GE_PUBLISH)];
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let wall = |ui: &crate::game::GameUi| ui.fe.as_ref().map(|f| (f.wall_menu.kept.is_some(), f.wall_menu.kept_new));

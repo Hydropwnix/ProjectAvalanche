@@ -49,18 +49,19 @@ pub enum GlobalDrop {
     CustomPending,
     Stays,
     Equip { fee: i32 },
+    HeadToHead,
 }
 
 pub fn global_drop(
+    head_to_head: bool,
     member: bool,
     cost: i32,
     bank: i32,
-    affords: bool,
     custom_status: i64,
     time_state: i32,
 ) -> GlobalDrop {
-    let fee = if member { 0 } else { cost };
-    if fee > bank && !affords {
+    let fee = if head_to_head || !member { cost } else { 0 };
+    if fee > bank {
         return GlobalDrop::NotEnoughMoney;
     }
     if custom_status == 1 {
@@ -69,18 +70,21 @@ pub fn global_drop(
     if !(1..=3).contains(&time_state) {
         return GlobalDrop::Stays;
     }
+    if head_to_head {
+        return GlobalDrop::HeadToHead;
+    }
     GlobalDrop::Equip { fee }
 }
 
 pub fn select_global_drop(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) -> bool {
+    use crate::game::liveevents::ui;
     let bank = crate::game::bank::word(fe.profile.credits());
-    let member = env.values.bool(crate::game::liveevents::ui::DROP_IS_MEMBER);
-    let cost = env.values.int(crate::game::liveevents::ui::DROP_COST);
-    let switches = ssx_assets::career::switches::current();
-    let affords = switches.affords(i64::from(if member { 0 } else { cost }), fe.profile.credits());
+    let member = env.values.bool(ui::DROP_IS_MEMBER);
+    let cost = env.values.int(ui::DROP_COST);
+    let head_to_head = fe.executable.runs_head_to_head() && env.values.bool(ui::IS_HEAD_TO_HEAD_EVENT);
     let status = fe.career.event(drop).map_or(0, |e| e.custom_status);
-    let time_state = env.values.int(crate::game::liveevents::ui::REMAINING_TIME_STATE);
-    let choice = global_drop(member, cost, bank, affords, status, time_state);
+    let time_state = env.values.int(ui::REMAINING_TIME_STATE);
+    let choice = global_drop(head_to_head, member, cost, bank, status, time_state);
     fe.note(format!("Globe_SelectDrop (0x825EC100) on screen 0x11: {choice:?}"));
     match choice {
         GlobalDrop::NotEnoughMoney => {
@@ -98,10 +102,14 @@ pub fn select_global_drop(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) -> bool
             false
         }
         GlobalDrop::Equip { fee } => {
-            let taken = fe.profile.spend(i64::from(fee));
-            crate::game::bank::adjust(env.values, taken.saturating_neg());
+            crate::game::liveevents::fee::credit(&mut fe.profile, env.values, fee.wrapping_neg(), true, true);
             env.values.set_int(RESERVED_DROP_COST, fee);
             fe.note(format!("message 0x2D28E498 {{{drop:#010x}, {fee}, {bank}}}; message 0x03C0FC45"));
+            fe.play_sound(2);
+            true
+        }
+        GlobalDrop::HeadToHead => {
+            fe.note("a head-to-head event: nothing taken (TU2 0x825B9E38…0x825B9E68); message 0x03C0FC45");
             fe.play_sound(2);
             true
         }

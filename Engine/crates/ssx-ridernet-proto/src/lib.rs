@@ -8,6 +8,7 @@ pub mod authentication;
 pub mod bigworld;
 pub mod build;
 pub mod error;
+pub mod extensions;
 pub mod gamereporting;
 pub mod geocache;
 pub mod ghost;

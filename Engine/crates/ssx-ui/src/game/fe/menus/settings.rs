@@ -1,4 +1,4 @@
-use ssx_assets::port_options::MenuFocus;
+use ssx_config::port_options::MenuFocus;
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;

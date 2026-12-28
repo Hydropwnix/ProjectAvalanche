@@ -53,6 +53,7 @@ struct Table {
     next: u64,
     poll_soon: bool,
     arrivals: u64,
+    connections: u64,
 }
 
 struct Holder {
@@ -84,6 +85,18 @@ impl Notifications {
         holder.held.push_back((arrival, notification));
         table.arrivals = arrival.wrapping_add(1);
         true
+    }
+
+    // PORT(choice): the poll's connection count is the port's signal to re-validate what a lost push could have
+    // changed (the live events' removal); the console's Blaze connection had no such count, a lost connection lost what
+    // was pushed to it.
+    pub fn connections(&self) -> u64 {
+        self.lock().connections
+    }
+
+    fn connected_anew(&self) {
+        let mut table = self.lock();
+        table.connections = table.connections.wrapping_add(1);
     }
 
     fn take_poll_soon(&self) -> bool {

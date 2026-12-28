@@ -328,7 +328,7 @@ fn the_update_republishes() {
 fn the_published_objects() {
     let mut s = Screen::with_posts(1);
     s.call(activate);
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let mode = build(&mut s.fe, &mut cx, &s.values, &mut s.loc, DP_TYPE).expect("the type");

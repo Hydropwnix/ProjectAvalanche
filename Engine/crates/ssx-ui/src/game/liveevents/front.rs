@@ -23,6 +23,7 @@ pub enum Call {
     ReadyUpToggle,
     Repost(u32),
     Listener { event: ssx_ridernet_proto::liveevents::EventId, drop: u32 },
+    CreateFee,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,9 +32,14 @@ pub enum Post {
     EntryChanged(u32),
     Info { event: ssx_ridernet_proto::liveevents::EventId, drop: u32 },
     Node(u32),
+    CreateFee,
     CreateResult(i32),
     JoinResult(i32),
+    EventRemoved,
 }
+
+pub const REMOVED_MESSAGE: &str = "ava_event_removed";
+pub const QUIT_FOR_DISCONNECTION: &str = "go_to_quit_stage_for_disconnection";
 
 pub fn with_screen<R>(
     fe: &mut FrontEnd,
@@ -201,6 +207,11 @@ pub fn calls(
                 fe.note(format!("live events: 0x82428790 {{{}, {drop:#010x}}} behind a post", u32::from(event)));
                 listen(live, fe, rn, values, loc, event, drop);
             }
+            Call::CreateFee => {
+                let fee = live.record.as_ref().map_or(0, |r| r.entry_fee);
+                fe.note(format!("live events: 0x8242A300's fee behind the node's post (the record's EFEE {fee})"));
+                with_parts(fe, rn, values, loc, |p| live.create_fee(p));
+            }
             Call::Queued(n) => {
                 let event_mode = fe.game_mode == 3;
                 fe.note(format!(
@@ -243,12 +254,16 @@ pub fn answers(
                 let drop = live.cache.entries.iter().rev().find(|e| e.event == event).map_or(0, |e| e.drop.key());
                 fe.live_posts.push(Post::Node(drop));
             }
+            Message::CreateFee => fe.live_posts.push(Post::CreateFee),
             Message::InfoUpdated { event, drop } if fe.live_posts.len() == posted => {
                 listen(live, fe, rn, values, loc, event, drop);
             }
             Message::InfoUpdated { event, drop } => fe.live_posts.push(Post::Info { event, drop }),
             _ => {}
         }
+    }
+    if live.removed_notice() {
+        fe.live_posts.push(Post::EventRemoved);
     }
 }
 
@@ -281,12 +296,32 @@ pub fn deliver(fe: &mut FrontEnd, env: &mut FeEnv, post: Post) {
             fe.game_actions.push(("A_TrackGlobalEventInfoChanged".into(), param));
         }
         Post::Info { event, drop } => fe.live_calls.push(Call::Listener { event, drop }),
+        Post::CreateFee => fe.live_calls.push(Call::CreateFee),
         Post::Node(drop) => {
             fe.note(format!("live events: 0xDB93F5D1 {{3, {drop:#010x}}} (0x8242A300) → 0x8238B320"));
             crate::game::fe::globe::custom_list::node_message(fe, env, Selection::Drop(drop));
         }
         Post::CreateResult(code) => create_result(fe, env.values, env.loc, code),
         Post::JoinResult(code) => join_result(fe, code),
+        Post::EventRemoved => event_removed(fe, env),
+    }
+}
+
+// PORT(choice): a ride in a withdrawn event ends cleanly with a plain message of the port's own, then the gameplay's
+// quit for a disconnection without its main-menu return (`QuitStaging`'s `doQuit`: the run not posted, back on the
+// drop screen); the console had no withdrawal (its disconnect popup's title, TXT_NETWORK_DISCONNECT_POPUP_TITLE, would
+// name a network fault that did not happen).
+fn event_removed(fe: &mut FrontEnd, env: &mut FeEnv) {
+    env.values.set_str(crate::game::fe::popup::POPUP_BODY, env.loc.text("TXT_AVA_EVENT_REMOVED"));
+    if fe.simulation {
+        fe.game_pause.set(crate::game::fe::pause::reason::R2, true);
+    }
+    if fe.popups.defs.iter().any(|d| d.name == REMOVED_MESSAGE) {
+        fe.note("live events: the ride's event was removed: its message (ava_event_removed)");
+        env.nav_events.push(REMOVED_MESSAGE.into());
+    } else {
+        fe.note("live events: the ride's event was removed: the gameplay's quit for a disconnection");
+        env.nav_events.push(QUIT_FOR_DISCONNECTION.into());
     }
 }
 

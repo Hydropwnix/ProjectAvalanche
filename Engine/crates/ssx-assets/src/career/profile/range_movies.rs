@@ -2,7 +2,7 @@ use ssx_content::ContentId;
 use ssx_content::profile_state::StateValue;
 
 use super::Profile;
-use crate::port_options::RangeMovies;
+use ssx_config::port_options::RangeMovies;
 
 pub const FIELD: &str = "range_movie_played";
 

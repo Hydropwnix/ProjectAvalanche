@@ -23,4 +23,4 @@ pub use issuer::Issuer;
 pub use loopback::Program;
 pub use session::{SESSION_FILE, SESSION_FOLDER, SESSION_FORMAT, Stored, session_path, stored};
 pub use sign_in::{BROWSER_TIME_LIMIT, SignIn};
-pub use sign_out::{SignOut, sign_out};
+pub use sign_out::{BrowserSignOut, SignOut, sign_out};

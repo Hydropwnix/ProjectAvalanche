@@ -270,8 +270,8 @@ impl GameUi {
 mod tests {
     use super::*;
     use crate::avm1::natives::set_game_globals;
-    use crate::display::hit::tests::{at, hit_movie};
-    use crate::display::tests::empty_lib;
+    use ssx_gfx::testkit::empty_lib;
+    use ssx_gfx::testkit::{at, hit_movie};
 
     fn is_widescreen_global(cx: &mut Ctx, _: Value, _: &[Value]) -> R {
         let global = Value::Object(cx.vm.global);

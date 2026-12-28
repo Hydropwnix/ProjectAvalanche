@@ -401,7 +401,7 @@ impl GameUi {
         // TODO(guess): a move only when the position changed (the game's handler 0x825757F0 posts one every read; whether GFx's mouse state 0x82667938 reports an unchanged point to the movies was not read); settle: 0x82667938 and the AS2 root's mouse processing.
         // (a port mod (the 3D Rider Select mod): on the gear steps, a part drawn moved is found where it's drawn)
         let raw = (pos.0 * 20.0, pos.1 * 20.0);
-        let stage = crate::draw::render::pointer_place(raw);
+        let stage = crate::render::pointer_place(raw);
         // (the Custom Event Menus mod: a suit's or board's perks dropped down over it in the shop: they take the mouse
         // (the list under them not): a row under it highlighted, a click on it buys with that perk, a click off them
         // (or the right button) shuts them, the wheel moves their highlight)
@@ -414,8 +414,8 @@ impl GameUi {
             let guide = if middle_down {
                 Some(Button::DigitalThree)
             } else if left_down {
-                use crate::draw::render::HintIcon as H;
-                crate::draw::render::perk_menu_hint_at(raw).and_then(|h| match h {
+                use crate::render::HintIcon as H;
+                crate::render::perk_menu_hint_at(raw).and_then(|h| match h {
                     H::A => Some(Button::DigitalOne),
                     H::B => Some(Button::DigitalTwo),
                     H::X => Some(Button::DigitalFour),
@@ -437,7 +437,7 @@ impl GameUi {
             // (a window up beside a custom suit's rows, the keys on those: pressed on, they're in it)
             if left_down
                 && !self.fe.as_ref().is_some_and(crate::game::fe::equipment::perk_menu_window)
-                && crate::draw::render::perk_menu_over(raw, true)
+                && crate::render::perk_menu_over(raw, true)
             {
                 self.fe_call(|fe, _| crate::game::fe::equipment::perk_window_enter(fe));
             }
@@ -445,38 +445,38 @@ impl GameUi {
             // (the rows beside the window: one clicked (or one of its swatches), on to that)
             if left_down
                 && self.fe.as_ref().is_some_and(crate::game::fe::equipment::perk_menu_window)
-                && let Some(r) = crate::draw::render::perk_menu_row_at(raw, true)
+                && let Some(r) = crate::render::perk_menu_row_at(raw, true)
             {
-                let part = crate::draw::render::perk_menu_swatch_at(raw, true).map(|s| s.1);
+                let part = crate::render::perk_menu_swatch_at(raw, true).map(|s| s.1);
                 self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_beside(fe, Some((r, part))));
                 left_down = false;
             }
             if !wheel || (!left_down && !latch.down[0]) {
                 SLIDER_HELD.store(false, std::sync::atomic::Ordering::Relaxed);
-            } else if left_down && crate::draw::render::colour_slider_at(raw, false).is_some() {
+            } else if left_down && crate::render::colour_slider_at(raw, false).is_some() {
                 SLIDER_HELD.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             // (a piece's colour's finish's sliders (gloss, metal): pressed on one, it follows the mouse across till let go)
             static FINISH_HELD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
             if !wheel || (!left_down && !latch.down[0]) {
                 FINISH_HELD.store(0, std::sync::atomic::Ordering::Relaxed);
-            } else if left_down && let Some((which, _)) = crate::draw::render::finish_slider_at(raw, None) {
+            } else if left_down && let Some((which, _)) = crate::render::finish_slider_at(raw, None) {
                 FINISH_HELD.store(which, std::sync::atomic::Ordering::Relaxed);
             }
             let finish_held = FINISH_HELD.load(std::sync::atomic::Ordering::Relaxed);
             if finish_held != 0 {
-                if let Some((which, at)) = crate::draw::render::finish_slider_at(raw, Some(finish_held)) {
+                if let Some((which, at)) = crate::render::finish_slider_at(raw, Some(finish_held)) {
                     self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_finish(fe, which, at));
                 }
                 left_down = false;
             } else if SLIDER_HELD.load(std::sync::atomic::Ordering::Relaxed) {
-                if let Some(at) = crate::draw::render::colour_slider_at(raw, true) {
+                if let Some(at) = crate::render::colour_slider_at(raw, true) {
                     self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_brightness(fe, at));
                 }
                 left_down = false;
             } else if wheel
                 && (left_down || latch.down[0])
-                && let Some((hue, sat)) = crate::draw::render::colour_wheel_at(raw)
+                && let Some((hue, sat)) = crate::render::colour_wheel_at(raw)
             {
                 self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_colour(fe, hue, sat));
                 if left_down {
@@ -485,7 +485,7 @@ impl GameUi {
             }
             // (the recent colours under the wheel: one under the mouse highlighted (shown on the 3-D rider), clicked
             // taken)
-            if wheel && let Some(i) = crate::draw::render::colour_recent_at(raw) {
+            if wheel && let Some(i) = crate::render::colour_recent_at(raw) {
                 if left_down {
                     self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_recent(fe, i, true));
                     left_down = false;
@@ -495,7 +495,7 @@ impl GameUi {
             }
             // (a custom suit's piece's swatches (each part of its design's colour): one pointed at highlighted, clicked
             // its colour's wheel opened)
-            if let Some((r, k)) = crate::draw::render::perk_menu_swatch_at(raw, false) {
+            if let Some((r, k)) = crate::render::perk_menu_swatch_at(raw, false) {
                 if left_down {
                     self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_swatch(fe, r, k, true));
                     left_down = false;
@@ -503,16 +503,16 @@ impl GameUi {
                     self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_swatch(fe, r, k, false));
                 }
             }
-            let row = crate::draw::render::perk_menu_row_at(raw, false);
+            let row = crate::render::perk_menu_row_at(raw, false);
             // (a colour wheel's drop-down's wheel or sliders under the mouse: highlighted)
             let control = if !wheel {
                 None
-            } else if crate::draw::render::colour_wheel_at(raw).is_some() {
+            } else if crate::render::colour_wheel_at(raw).is_some() {
                 Some(0)
-            } else if crate::draw::render::colour_slider_at(raw, false).is_some() {
+            } else if crate::render::colour_slider_at(raw, false).is_some() {
                 Some(1)
             } else {
-                crate::draw::render::finish_slider_at(raw, None).map(|(which, _)| which)
+                crate::render::finish_slider_at(raw, None).map(|(which, _)| which)
             };
             if moved
                 && !latch.down[0]
@@ -527,7 +527,7 @@ impl GameUi {
                 && !latch.down[0]
                 && row.is_none()
                 && control.is_none()
-                && crate::draw::render::colour_recent_at(raw).is_none()
+                && crate::render::colour_recent_at(raw).is_none()
             {
                 self.fe_call(|fe, _| crate::game::fe::equipment::perk_menu_unhover(fe));
             }
@@ -557,28 +557,28 @@ impl GameUi {
         // (the Custom Event Menus mod: a list all shown's scroll bar: the left button pressed on it takes its thumb, the
         // list scrolled as it's dragged, till let go; meanwhile the mouse does nothing else)
         if self.fe.as_ref().is_some_and(crate::game::fe::equipment::view_more_open) {
-            if left_down && crate::draw::render::list_bar_grab(raw) {
+            if left_down && crate::render::list_bar_grab(raw) {
                 self.pointer.note("pointer: the list's scroll bar taken".into());
-            } else if crate::draw::render::list_bar_held() && moved {
-                crate::draw::render::list_bar_drag(raw);
+            } else if crate::render::list_bar_held() && moved {
+                crate::render::list_bar_drag(raw);
             }
-            if crate::draw::render::list_bar_held() {
+            if crate::render::list_bar_held() {
                 if left_up || !latch.down[0] {
-                    crate::draw::render::list_bar_release();
+                    crate::render::list_bar_release();
                 }
                 self.pointer.focus = None;
                 self.pointer.click = None;
                 return;
             }
         } else {
-            crate::draw::render::list_bar_release();
+            crate::render::list_bar_release();
         }
         if moved {
             cx.vm.pointer_event(PointerEvent::Move { x: stage.0 / 20.0, y: stage.1 / 20.0 });
         }
         // (the Custom Event Menus mod: the shop's window's kinds' buttons (left of its list): highlighted under the
         // mouse, a click that kind's list; off them, the list's highlight back)
-        if let Some(kind) = crate::draw::render::shop_window_button_at(raw) {
+        if let Some(kind) = crate::render::shop_window_button_at(raw) {
             if moved {
                 self.fe_call(|fe, _| super::fe::equipment::shop_button_hover(fe, kind as i64));
             }
@@ -596,7 +596,7 @@ impl GameUi {
         }
         // (the black round them, left of the list: nothing highlighted for it (not the list's nearest item), what is
         // kept)
-        if crate::draw::render::shop_window_blank_at(raw) {
+        if crate::render::shop_window_blank_at(raw) {
             self.pointer.focus = None;
             self.pointer.click = None;
             if left_up {
@@ -613,7 +613,7 @@ impl GameUi {
         // (the Custom Event Menus mod: the shop button left of the Suit and the Board: highlighted under the mouse, a
         // click the shop; not the menus')
         let focused = self.fe.as_ref().is_some_and(|fe| fe.equipment.shop_focus);
-        if crate::draw::render::shop_button_at(raw, focused) {
+        if crate::render::shop_button_at(raw, focused) {
             self.pointer.options_owed = 0;
             if moved && !focused {
                 self.fe_call(|fe, _| super::fe::equipment::set_shop_focus(fe, true));
@@ -662,10 +662,10 @@ impl GameUi {
         let order = lists::paint_order(cx);
         let reach = lists::reach(cx, &subscribers, &order);
         // (the entries whose drawn places the drawing notes, for the next read)
-        crate::draw::render::pointer_watch(reach.lists.iter().flat_map(|l| l.cells.iter().map(|c| c.clip)));
+        crate::render::pointer_watch(reach.lists.iter().flat_map(|l| l.cells.iter().map(|c| c.clip)));
         // (the Custom Event Menus mod: the suit and shop windows' bottom prompts too: where they're drawn)
-        let gear_prompts = crate::draw::render::gear_prompt_clips();
-        crate::draw::render::pointer_watch_more(gear_prompts.iter().map(|p| p.0));
+        let gear_prompts = crate::render::gear_prompt_clips();
+        crate::render::pointer_watch_more(gear_prompts.iter().map(|p| p.0));
         let globe = self.globe_level().map(|level| (level, self.globe_nodes()));
         let mut under = under(cx, &order, &reach, raw);
         if let Some((level, nodes)) = &globe {
@@ -767,7 +767,7 @@ impl GameUi {
         // (the Custom Event Menus mod: a click on one of the suit or shop window's bottom prompts ("(A) Equip",
         // "(X) Sell", "(Y) Favorite", "(A) Purchase", "(X) Legendary", ...) where it's drawn is its button)
         let gear_prompt = gear_prompts.iter().find_map(|&(id, b)| {
-            let (r, p) = crate::draw::render::pointer_drawn(id, raw)?;
+            let (r, p) = crate::render::pointer_drawn(id, raw)?;
             let inside = (r.x0..=r.x1).contains(&p.0) && (r.y0..=r.y1).contains(&p.1) && lists::drawn(cx, id);
             inside.then_some(match b {
                 0 => Button::DigitalOne,
@@ -800,7 +800,7 @@ impl GameUi {
             self.fe_call(|fe, _| list = crate::game::fe::equipment::view_more_open(fe));
         }
         if list {
-            crate::draw::render::gear_view_scroll(-w);
+            crate::render::gear_view_scroll(-w);
         }
         if list {
             self.pointer.wheel_queue = 0;
@@ -826,7 +826,7 @@ impl GameUi {
         // (the highlight not drawn while it's on its way to a slot other than the first: the option's own first, then
         // the slot, would show)
         let stepping = self.pointer.slot.is_some_and(|f| f.switching && f.slot > 0);
-        crate::draw::render::set_slot_stepping(stepping);
+        crate::render::set_slot_stepping(stepping);
         #[cfg(feature = "net")]
         self.tab_step();
         self.mods_tab_step();
@@ -979,7 +979,7 @@ impl GameUi {
             }
             _ => Vec::new(),
         };
-        crate::draw::render::set_test_peak_markers(markers);
+        crate::render::set_test_peak_markers(markers);
     }
 
     fn pointer_press(&mut self, b: Button, why: &str) {
@@ -1210,7 +1210,7 @@ impl GameUi {
     }
 
     fn click_at(&mut self, cx: &mut Ctx, stage: (f32, f32), under: &Under, reach: &Reach, order: &[InstanceId]) {
-        let flash = cx.pointer_pick_at(stage);
+        let flash = pointer_pick_at(cx, stage);
         if let Some((b, _)) = under.prompt {
             self.pointer_press(b, "a click on a button prompt");
             return;
@@ -1419,7 +1419,7 @@ impl GameUi {
             && ssx_core::rider_showcase::favourite_cells().1.iter().any(|&f| f)
         {
             let menus: Vec<InstanceId> =
-                crate::draw::render::full_list_grids().into_iter().filter(|&m| cx.player.get(m).is_some()).collect();
+                crate::render::full_list_grids().into_iter().filter(|&m| cx.player.get(m).is_some()).collect();
             let mut cells = Vec::new();
             for &m in &menus {
                 // (each cell the list hands out, with the item it shows: the grid's first cells (its rows kept empty
@@ -1466,7 +1466,7 @@ impl GameUi {
                 "pointer: the full list's favourites {favs:?}; cells for items {lo}..{hi}; favourites' cells [{}]; stars \
                  drawn {}",
                 shown.join(", "),
-                crate::draw::render::full_list_stars()
+                crate::render::full_list_stars()
             );
             static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
             if let Ok(mut l) = SAID.lock()
@@ -1478,8 +1478,8 @@ impl GameUi {
         }
         // (each cell with whether its item is a favourite, by the favourites as they are now, and its item's picture)
         let favourites = ssx_core::rider_showcase::favourite_cells().1;
-        let pictures = crate::draw::render::full_list_pictures();
-        crate::draw::render::set_full_list_cells(
+        let pictures = crate::render::full_list_pictures();
+        crate::render::set_full_list_cells(
             full_cells
                 .into_iter()
                 .map(|(c, i)| {
@@ -1487,8 +1487,8 @@ impl GameUi {
                 })
                 .collect(),
         );
-        let seen = crate::draw::render::take_star_seen();
-        let calls = crate::draw::render::take_star_calls();
+        let seen = crate::render::take_star_seen();
+        let calls = crate::render::take_star_calls();
         if ssx_core::rider_showcase::full_list_view() {
             let seen = if seen.is_empty() {
                 vec![format!("nothing ({})", if calls > 0 { "items drawn" } else { "no items drawn" })]
@@ -1504,7 +1504,7 @@ impl GameUi {
                 self.pointer.note(line);
             }
         }
-        if let Some(miss) = crate::draw::render::take_star_miss() {
+        if let Some(miss) = crate::render::take_star_miss() {
             static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
             if let Ok(mut l) = LAST.lock()
                 && *l != miss
@@ -1637,28 +1637,25 @@ fn equipment_slot_under(
     }
     // (where the slots were drawn, when they were seen drawn (the highlighted option is drawn grown, and the options
     // moved), else where the menus have them)
-    crate::draw::render::pointer_watch_more(slots.iter().flat_map(|s| s.2.iter().copied()));
+    crate::render::pointer_watch_more(slots.iter().flat_map(|s| s.2.iter().copied()));
     let drawn: Option<Vec<(f32, f32, Vec<InstanceId>)>> = slots
         .iter()
         .map(|s| {
             let mut span: Option<(f32, f32)> = None;
             for &k in &s.2 {
-                if let Some((r, _)) = crate::draw::render::pointer_drawn(k, raw) {
+                if let Some((r, _)) = crate::render::pointer_drawn(k, raw) {
                     span = Some(span.map_or((r.x0, r.x1), |(a, b)| (a.min(r.x0), b.max(r.x1))));
                 }
             }
             span.map(|(a, b)| (a, b, Vec::new()))
         })
         .collect();
-    let at_drawn = slots
-        .first()
-        .and_then(|s| s.2.first())
-        .and_then(|&k| crate::draw::render::pointer_drawn(k, raw))
-        .map(|(_, p)| p.0);
+    let at_drawn =
+        slots.first().and_then(|s| s.2.first()).and_then(|&k| crate::render::pointer_drawn(k, raw)).map(|(_, p)| p.0);
     let (x, slots, how) = match (drawn, at_drawn) {
         (Some(d), Some(x)) => (x, d, "drawn"),
         _ => {
-            let stage = crate::draw::render::pointer_place_for(cx.player, icons, raw);
+            let stage = crate::render::pointer_place_for(cx.player, icons, raw);
             (cx.player.to_local(icons, stage).ok_or("no local place")?.0, slots, "laid out")
         }
     };
@@ -1734,13 +1731,11 @@ fn find_named(player: &crate::display::Player, id: InstanceId, name: &str, depth
     kids.into_iter().find_map(|k| find_named(player, k, name, depth - 1))
 }
 
-impl Ctx<'_> {
-    pub fn pointer_pick_at(&mut self, stage: (f32, f32)) -> Option<InstanceId> {
-        let saved = std::mem::replace(&mut self.vm.pointer.position, stage);
-        let picked = self.pointer_pick();
-        self.vm.pointer.position = saved;
-        picked
-    }
+fn pointer_pick_at(cx: &mut Ctx, stage: (f32, f32)) -> Option<InstanceId> {
+    let saved = std::mem::replace(&mut cx.vm.pointer.position, stage);
+    let picked = cx.pointer_pick();
+    cx.vm.pointer.position = saved;
+    picked
 }
 
 // PORT(choice): an entry is hit anywhere in the slot its menu lays it out in (`mCellWidth` × the row's height from the
@@ -1774,21 +1769,21 @@ fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -
                     }
                     continue;
                 }
-                if crate::draw::render::pointer_hidden(cx.player, c.clip) {
+                if crate::render::pointer_hidden(cx.player, c.clip) {
                     continue;
                 }
                 // (each entry where it was drawn (on the gear steps, moved): else where the menus have it)
-                let on = match crate::draw::render::pointer_on_drawn(c.clip, stage) {
-                    Some(on) if crate::draw::render::pointer_map_on() => on && lists::drawn(cx, c.clip),
+                let on = match crate::render::pointer_on_drawn(c.clip, stage) {
+                    Some(on) if crate::render::pointer_map_on() => on && lists::drawn(cx, c.clip),
                     _ => {
-                        let stage = crate::draw::render::pointer_place_for(cx.player, c.clip, stage);
+                        let stage = crate::render::pointer_place_for(cx.player, c.clip, stage);
                         lists::cell_hit(cx, &mut hit, c, stage)
                     }
                 };
                 if !on {
                     continue;
                 }
-                let stage = crate::draw::render::pointer_place_for(cx.player, c.clip, stage);
+                let stage = crate::render::pointer_place_for(cx.player, c.clip, stage);
                 // (of entries one over another (a box reaching over its neighbour), the one the pointer's most inside
                 // wins: 0 at its middle, 1 at its edge; then the one drawn on top)
                 let depth =
@@ -1820,10 +1815,10 @@ fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -
         }
         out.arrow = cell.and_then(|c| lists::toggle_arrow(cx, &mut hit, c, stage));
         for id in prompts {
-            if menus && crate::draw::render::pointer_hidden(cx.player, id) {
+            if menus && crate::render::pointer_hidden(cx.player, id) {
                 continue;
             }
-            let stage = if menus { crate::draw::render::pointer_place_for(cx.player, id, stage) } else { stage };
+            let stage = if menus { crate::render::pointer_place_for(cx.player, id, stage) } else { stage };
             let area = cx.player.child_by_name(id, "mcHitArea", true);
             let inside = match area {
                 Some(a) => hit.bounds(a, stage),

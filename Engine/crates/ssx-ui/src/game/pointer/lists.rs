@@ -320,7 +320,7 @@ pub(super) fn read_equipment(cx: &mut Ctx, view: InstanceId) -> Option<(List, Ve
         }
         let mut r = r.transform(&bm);
         // (as wide as it's drawn: the 3D Rider Select mod draws it as wide as an option)
-        let k = crate::draw::render::pointer_stretch(b);
+        let k = crate::render::pointer_stretch(b);
         r.x1 = r.x0 + (r.x1 - r.x0) * k;
         Some(r.transform(&m))
     });

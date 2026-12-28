@@ -81,7 +81,7 @@ fn words(cx: &mut Ctx, o: &Value) -> Vec<String> {
 }
 
 fn object(fe: &FrontEnd) -> Vec<String> {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let o = menu::build(fe, &mut cx, DP_SPONSORED).expect("the object");
@@ -218,7 +218,7 @@ fn the_cache_s_change_fills_the_row_in_the_game_s_frame() {
     ui.live_events.cache.entries.push(e);
     ui.live_events.cache.answered = true;
     ui.live_events.cache.presentations.ask(ui.ridernet.get().online(), "pres");
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     ui.update(&mut vm, &mut lib, &mut player, 1.0 / 30.0);
     let fe = ui.fe.as_mut().expect("the front end");

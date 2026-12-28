@@ -240,7 +240,7 @@ pub(crate) fn view_map_files<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::display::tests::{empty_lib, movie};
+    use ssx_gfx::testkit::{empty_lib, movie};
 
     #[test]
     fn the_hud_view_models_are_hud_and_its_containers() {

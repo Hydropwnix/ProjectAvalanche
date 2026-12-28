@@ -13,7 +13,7 @@ pub(crate) struct Secrets {
     pub nonce: String,
 }
 
-fn random_text() -> Result<String, AuthError> {
+pub(crate) fn random_text() -> Result<String, AuthError> {
     let mut bytes = Zeroizing::new([0u8; SECRET_BYTES]);
     getrandom::fill(&mut bytes[..])
         .map_err(|e| AuthError::Loopback(format!("the system gave no random numbers: {e}")))?;

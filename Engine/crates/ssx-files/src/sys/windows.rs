@@ -1,3 +1,5 @@
+pub mod owner;
+
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -12,7 +14,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_ID_128, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     FILE_WRITE_ATTRIBUTES, FileIdInfo, GetDiskFreeSpaceExW, GetFileInformationByHandleEx, LOCKFILE_EXCLUSIVE_LOCK,
-    LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, UnlockFile,
+    LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    READ_CONTROL, UnlockFile,
 };
 use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
 
@@ -72,7 +75,10 @@ pub fn is_regular(file: &File) -> io::Result<bool> {
     Ok(a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) == 0)
 }
 
-pub fn create_new(path: &Path, _mode: u32) -> io::Result<File> {
+pub fn create_new(path: &Path, mode: u32) -> io::Result<File> {
+    if owner::wanted(mode) {
+        return owner::create(path);
+    }
     OpenOptions::new().read(true).write(true).create_new(true).open(path)
 }
 
@@ -111,8 +117,22 @@ pub fn id_of(path: &Path) -> io::Result<Option<FileId>> {
     id(&file).map(Some)
 }
 
-pub fn mode_of(_path: &Path) -> Option<u32> {
-    None
+pub fn mode_of(path: &Path) -> Option<u32> {
+    let file = OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .share_mode(SHARE_ALL)
+        .custom_flags(NO_FOLLOW)
+        .open(path)
+        .ok()?;
+    mode_of_file(&file)
+}
+
+pub fn mode_of_file(file: &File) -> Option<u32> {
+    if !is_regular(file).ok()? {
+        return None;
+    }
+    let kept = owner::dacl(file).ok()?.keeps_to(&owner::trustees().ok()?);
+    kept.then_some(owner::MODE)
 }
 
 fn verbatim(path: &Path) -> io::Result<Vec<u16>> {

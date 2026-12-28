@@ -271,7 +271,7 @@ impl LiveEvents {
             if !h2h {
                 let bill = u32::try_from(p.profile.credits().clamp(0, i64::from(u32::MAX))).unwrap_or(u32::MAX);
                 let amount = bill.min(r.ride_cost as u32);
-                fe_credit(p, -(amount as i32), false, true);
+                super::fee::credit(p.profile, p.values, -(amount as i32), false, true);
             }
             self.messages.push(Message::Save);
         }
@@ -326,12 +326,7 @@ impl LiveEvents {
 }
 
 pub(super) fn fe_credit(p: &mut Parts<'_>, amount: i32, earned: bool, shown: bool) {
-    p.profile.add_credits(i64::from(amount), earned);
-    if shown {
-        crate::game::bank::adjust(p.values, i64::from(amount));
-    } else {
-        crate::game::bank::set_balance(p.values, p.profile.credits());
-    }
+    crate::game::bank::credit(p.profile, p.values, amount, earned, shown);
 }
 
 fn raise_riders(profile: &mut ssx_assets::career::Profile, players: u32) {
@@ -621,6 +616,16 @@ impl LiveEvents {
 
     fn last_call(&mut self, event: EventId) {
         self.joined_count = self.joined_count.saturating_sub(1);
+        // PORT(choice): the last call the service sends the riders of a withdrawn event after its removal notice ends
+        // no run of a game that took the notice (its ride ends by the port's message, `removed_notice`); a game that
+        // does not read the notice ends the run here as at the event's end. The console had no withdrawal.
+        if self.cache.was_removed(event) {
+            self.notes.push(format!(
+                "liveevents: the last call of removed event {} (its ride ends by the notice)",
+                event.get()
+            ));
+            return;
+        }
         if let Some(r) = self.record.as_ref().filter(|r| r.event == event) {
             self.messages.push(Message::LastCall { score: score_kind(r.score) as u32 });
         }

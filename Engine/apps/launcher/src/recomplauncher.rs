@@ -69,7 +69,7 @@ fn every_setting_is_the_launchers_own() {
         }
         if let Some(slider) = row.get("slider") {
             let key = slider["key"].as_str().expect("a key");
-            use ssx_assets::port_options::ViewDistance;
+            use ssx_config::port_options::ViewDistance;
             assert_eq!(key, "view_distance", "{id}: the one slider the launcher has");
             let (min, max, step) = (slider["min"].as_u64(), slider["max"].as_u64(), slider["step"].as_u64());
             assert_eq!(

@@ -103,7 +103,7 @@ impl Screen {
     }
 
     fn items(&mut self) -> Vec<(Vec<String>, String, i32)> {
-        let mut lib = crate::display::tests::empty_lib();
+        let mut lib = ssx_gfx::testkit::empty_lib();
         let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
         let mut cx = vm.ctx(&mut lib, &mut player);
         let list = build(&mut self.fe, &mut cx, &mut self.loc, DP_ITEMS).expect("the items");
@@ -162,7 +162,7 @@ fn offline_the_provider_stays_as_the_front_end_had_it() {
     s.act(&mut none, "A_ActivityFeedFriendViewProfile", 0.0);
     s.act(&mut none, "A_ActivityFeedFriendBack", 0.0);
     assert!(s.fe.publish.is_empty() && s.nav.is_empty(), "{:?} {:?}", s.fe.publish, s.nav);
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     for dp in [DP_ITEMS, DP_DETAILS, DP_HEADING, DP_INDEX, DP_CHALLENGES, DP_CHALLENGE_INDEX, DP_LOCKED, DP_ONLINE] {
@@ -250,18 +250,21 @@ fn the_rows_are_the_records_and_the_ports_rows_with_the_builders_fields() {
     assert_eq!(got, [("ann", 0), ("zed", 0), ("pia", 2), ("sam", 2), ("Add a Rival", 1)]);
     let with = |extra: &[&str]| ROW_FIELDS.iter().chain(extra).map(|f| f.to_string()).collect::<Vec<_>>();
     assert_eq!(items[0].0, with(&["eventAdvance", "eventHideShow"]), "a friend's row (state 0)");
-    assert_eq!(items[2].0, with(&[]), "a request's row (state 2)");
+    assert_eq!(items[2].0, with(&["eventAdvance"]), "a request's row (state 2): its card with the port's layer");
+    assert_eq!(items[3].0, with(&["eventAdvance"]), "the port's sent request (state 2)");
     assert_eq!(items[4].0, with(&["eventAdvance"]), "a player to add (state 1)");
     s.act(&mut quiet(), "A_ActivityFeedFriendHighlightItem", 2.0);
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");
-    assert_eq!(s.detail("description"), Some(Field::Text("TXT_FRIEND_REQUEST_PENDING".into())));
+    let pia = "pia sent you a friend request. Press A to accept or decline it.";
+    assert_eq!(s.detail("description"), Some(Field::Text(pia.into())), "the port's text names the button");
     assert_eq!(s.detail("strOnline"), Some(Field::Text("TXT_ONLINE_STATUS_0".into())), "no presence (+0xC9)");
     s.act(&mut quiet(), "A_ActivityFeedFriendHighlightItem", 3.0);
     build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");
-    assert_eq!(s.detail("description"), Some(Field::Text("Friend request sent. It waits for an answer.".into())));
+    let sam = "Friend request sent. It waits for an answer. Press A to withdraw it.";
+    assert_eq!(s.detail("description"), Some(Field::Text(sam.into())));
     s.act(&mut quiet(), "A_ActivityFeedFriendHighlightItem", 40.0);
     build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");
     assert_eq!(s.detail("strItem"), Some(Field::Text("sam".into())));
@@ -270,7 +273,7 @@ fn the_rows_are_the_records_and_the_ports_rows_with_the_builders_fields() {
 #[test]
 fn the_port_s_rows_show_no_online_status() {
     let (mut s, _fake) = connected();
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     for (row, name, online) in [(2.0, "pia", "TXT_ONLINE_STATUS_0"), (3.0, "sam", ""), (4.0, "Add a Rival", "")] {
@@ -391,4 +394,107 @@ fn the_hide_and_show_and_the_card_s_sync_re_post_the_globe_s_node() {
     s.frames(&mut fake, 3);
     assert!(!s.fe.friends.card);
     assert_eq!(reposts(&s), 2, "{:#?}", s.fe.log);
+}
+
+fn advance(s: &mut Screen, row: usize) -> Option<(String, f64)> {
+    let mut lib = ssx_gfx::testkit::empty_lib();
+    let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
+    let mut cx = vm.ctx(&mut lib, &mut player);
+    let list = build(&mut s.fe, &mut cx, &mut s.loc, DP_ITEMS).expect("the items");
+    let o = cx.get_member(&list, &row.to_string()).unwrap_or_default();
+    let event = cx.get_member(&o, "eventAdvance").unwrap_or_default();
+    if matches!(event, Value::Undefined) {
+        return None;
+    }
+    let event = cx.to_string(&event).map(|e| e.to_string()).unwrap_or_default();
+    let param = cx.get_member(&o, "eventAdvanceParam").unwrap_or_default();
+    Some((event, cx.to_number(&param)))
+}
+
+#[test]
+fn a_on_a_received_request_opens_its_card_and_its_accept_makes_them_friends() {
+    let (mut s, mut fake) = connected();
+    let (event, param) = advance(&mut s, 2).expect("A on the request's row raises an action");
+    assert_eq!((event.as_str(), param), ("A_ActivityFeedFriendViewProfile", 2.0));
+    s.act(&mut fake, &event, param);
+    assert_eq!(s.nav, ["ava_friends_card_pending"], "pia's request: Accept, Decline, Back");
+    assert!(s.fe.log.iter().any(|l| l.ends_with("friends: the card of pia (ava_friends_card_pending)")));
+    s.nav.clear();
+    let accepted = UpdateListMembersResponse { added: vec![member(50, "pia")], removed: vec![] };
+    fake.net.answer::<AddUsersToList>(&accepted, 0).expect("an answer");
+    s.call(&mut fake, |fe, env| fe.nav_action(env, super::super::friend_card::ACCEPT, &[]));
+    let at = fake.net.sent().len() - 1;
+    let sent = fake.net.sent_request::<AddUsersToList>(at).expect("the accept").expect("decodes");
+    let pia = EntityId::new(50).expect("an id");
+    assert_eq!(
+        (sent.list, sent.members),
+        (FriendList::Friends, vec![ssx_ridernet_proto::association::MemberId::Entity(pia)])
+    );
+    s.frames(&mut fake, 2);
+    assert_eq!(s.nav, ["ava_friends_message"]);
+    s.nav.clear();
+    let lists = FriendLists { friends: vec![member(30, "zed"), member(10, "ann"), member(50, "pia")], pending: vec![] };
+    answer_sync(&mut fake.net, &lists);
+    fake.net.answer::<GetListForUser>(&ListMembers { members: vec![member(70, "sam")] }, 0).expect("an answer");
+    s.call(&mut fake, |fe, env| fe.nav_action(env, super::super::friend_card::DONE, &[]));
+    s.frames(&mut fake, 3);
+    assert_eq!(
+        named(&mut s)[..3],
+        [("ann".into(), 0), ("zed".into(), 0), ("pia".into(), 0)],
+        "refreshed in place (0x82470790)"
+    );
+}
+
+#[test]
+fn a_on_a_sent_request_opens_its_card_and_without_the_layer_a_request_row_stays_the_console_s() {
+    let (mut s, mut fake) = connected();
+    let (event, param) = advance(&mut s, 3).expect("A on the sent request's row raises an action");
+    assert_eq!((event.as_str(), param), ("A_ActivityFeedFriendViewProfile", 3.0));
+    s.act(&mut fake, &event, param);
+    assert_eq!(s.nav, ["ava_friends_card_sent"], "sam's request: Withdraw Request, Back");
+    assert_eq!(advance(&mut s, 0).map(|(e, _)| e).as_deref(), Some("A_ActivityFeedFriendSelectItem"), "a friend");
+    assert_eq!(advance(&mut s, 4).map(|(e, _)| e).as_deref(), Some("A_ActivityFeedFriendAddFriendItem"), "Add");
+    let mut off = Screen::new();
+    off.fe.ava.hub.on = false;
+    let lists = FriendLists { friends: vec![member(10, "ann")], pending: vec![member(50, "pia")] };
+    let (mut s, _fake) = connected_on(off, &lists, &[], PAGE_VIEW_MODEL, (10.0, 3.0));
+    assert_eq!(named(&mut s), [("ann".to_string(), 0), ("pia".to_string(), 2)]);
+    assert_eq!(advance(&mut s, 1), None, "the console's state-2 row");
+    s.act(&mut quiet(), "A_ActivityFeedFriendHighlightItem", 1.0);
+    let mut lib = ssx_gfx::testkit::empty_lib();
+    let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
+    let mut cx = vm.ctx(&mut lib, &mut player);
+    build(&mut s.fe, &mut cx, &mut s.loc, DP_DETAILS).expect("the details");
+    assert_eq!(s.detail("description"), Some(Field::Text("TXT_FRIEND_REQUEST_PENDING".into())));
+}
+
+#[test]
+fn a_refused_card_names_its_gate() {
+    let (mut s, mut fake) = connected();
+    let refusals =
+        |s: &Screen| s.fe.log.iter().filter(|l| l.contains("friends: no card of")).cloned().collect::<Vec<_>>();
+    s.values.set_int(0x22F, 1);
+    s.act(&mut fake, "A_ActivityFeedFriendViewProfile", 2.0);
+    assert!(s.nav.is_empty());
+    assert!(
+        refusals(&s)[0].ends_with("friends: no card of pia (row 2): USER_onlinestatus is 1, not 2"),
+        "{:?}",
+        refusals(&s)
+    );
+    s.values.set_int(0x22F, 2);
+    s.act(&mut fake, "A_ActivityFeedFriendViewProfile", 2.0);
+    assert_eq!(s.nav, ["ava_friends_card_pending"]);
+    s.act(&mut fake, "A_ActivityFeedFriendViewProfile", 0.0);
+    assert!(
+        refusals(&s)[1].ends_with("friends: no card of ann (row 0): a card is in progress (Open)"),
+        "{:?}",
+        refusals(&s)
+    );
+    s.fe.ava.hub.on = false;
+    s.act(&mut fake, "A_ActivityFeedFriendViewProfile", 0.0);
+    assert!(
+        refusals(&s)[2].ends_with("friends: no card of ann (row 0): the port's layer is off"),
+        "{:?}",
+        refusals(&s)
+    );
 }

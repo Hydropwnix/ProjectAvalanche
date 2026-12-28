@@ -49,7 +49,7 @@ fn rect_of(cx: &Ctx, id: InstanceId) -> Option<Rect> {
     pixels(stage_bounds(cx.player, cx.lib, id))
 }
 
-pub(super) fn pixels(b: crate::draw::geom::RectF) -> Option<Rect> {
+pub(super) fn pixels(b: crate::geom::RectF) -> Option<Rect> {
     let px = |v: f32| v / TWIPS_PER_PIXEL;
     let finite = [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite());
     (!b.is_empty() && finite).then(|| [px(b.x0), px(b.y0), px(b.x1 - b.x0), px(b.y1 - b.y0)])

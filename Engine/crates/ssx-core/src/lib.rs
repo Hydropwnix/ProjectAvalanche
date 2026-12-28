@@ -4,6 +4,7 @@ pub mod build;
 pub mod custom_boards;
 pub mod custom_suits;
 pub mod eastl;
+pub mod globe_markers;
 pub mod icon_studio;
 pub mod install;
 pub mod lag;
@@ -21,6 +22,7 @@ pub mod ridernet;
 pub mod screen_look;
 pub mod self_check;
 pub mod suit_colours;
+pub mod test_peak;
 pub mod text;
 
 pub use app_dir::{app_dir, set_app_dir};

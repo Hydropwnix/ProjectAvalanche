@@ -96,10 +96,25 @@ fn make_rows(fe: &mut FrontEnd) {
 }
 
 pub fn open(fe: &mut FrontEnd, env: &mut FeEnv, index: usize, row: &Record) {
-    if !fe.ava.hub.on || fe.friend_screen.card.stage != Stage::Idle || fe.friends.manage.busy() {
-        return;
-    }
-    if !fe.friends.open_card(env.values.int(USER_ONLINESTATUS)) {
+    let shown = ssx_core::text::shown_max(&row.name, 32).to_string();
+    let refused = if !fe.ava.hub.on {
+        Some("the port's layer is off".to_string())
+    } else if fe.friend_screen.card.stage != Stage::Idle {
+        Some(format!("a card is in progress ({:?})", fe.friend_screen.card.stage))
+    } else if fe.friends.manage.busy() {
+        Some("an action runs".to_string())
+    } else {
+        let status = env.values.int(USER_ONLINESTATUS);
+        (!fe.friends.open_card(status)).then(|| {
+            if fe.friends.card {
+                "the last card's sync has not ended (+0x1FF8)".to_string()
+            } else {
+                format!("USER_onlinestatus is {status}, not 2")
+            }
+        })
+    };
+    if let Some(why) = refused {
+        fe.note(format!("friends: no card of {shown} (row {index}): {why}"));
         return;
     }
     let port = index.checked_sub(fe.friends.records.len()).and_then(|i| fe.friend_screen.port_rows.get(i)).cloned();
@@ -126,7 +141,7 @@ pub fn open(fe: &mut FrontEnd, env: &mut FeEnv, index: usize, row: &Record) {
         (None, STATE_PENDING) => (CARD_PENDING, "TXT_AVA_FRIENDS_CARD_PENDING"),
         (None, _) => (CARD_POTENTIAL, "TXT_AVA_FRIENDS_CARD_POTENTIAL"),
     };
-    fe.note(format!("friends: the card of {} ({})", ssx_core::text::shown_max(&row.name, 32), popup.0));
+    fe.note(format!("friends: the card of {shown} ({})", popup.0));
     let body = env.loc.format(popup.1, &[&row.name]);
     show(fe, env, popup.0, &body);
 }

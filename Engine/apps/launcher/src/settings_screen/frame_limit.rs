@@ -1,5 +1,5 @@
-use ssx_assets::display::{DisplayList, DisplaySettings, WindowMode, hz_text};
-use ssx_assets::port_options::{Fps, FrameLimit};
+use ssx_config::display::{DisplayList, DisplaySettings, WindowMode, hz_text};
+use ssx_config::port_options::{Fps, FrameLimit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -77,7 +77,7 @@ pub fn pace_note(vsync: bool, limit: FrameLimit) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ssx_assets::display::{Backend, MonitorInfo, VideoMode};
+    use ssx_config::display::{Backend, MonitorInfo, VideoMode};
 
     fn monitor(name: &str, refresh_mhz: Option<u32>, primary: bool) -> MonitorInfo {
         MonitorInfo {

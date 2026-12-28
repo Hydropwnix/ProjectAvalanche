@@ -118,8 +118,7 @@ pub fn online_disconnected(fe: &mut FrontEnd, env: &mut FeEnv) {
 pub fn refund_reserved_fee(fe: &mut FrontEnd, env: &mut FeEnv) {
     let fee = env.values.int(crate::game::fe::globe::live::RESERVED_DROP_COST);
     if fee >= 0 {
-        fe.profile.add_credits(i64::from(fee), false);
-        crate::game::bank::adjust(env.values, i64::from(fee));
+        crate::game::liveevents::fee::credit(&mut fe.profile, env.values, fee, false, true);
         fe.note(format!("the refund (0x825EF450): {fee} back through the FE manager's +0xA0"));
     }
     env.values.set_int(crate::game::fe::globe::live::RESERVED_DROP_COST, 0);

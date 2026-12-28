@@ -1,3 +1,5 @@
+use ssx_audio::content::AudioContent;
+
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd};
@@ -40,7 +42,7 @@ pub struct LicensedSong {
     pub key: Option<ssx_content::ContentId>,
 }
 
-pub fn licensed_songs(mb: &ssx_assets::musicbox::MusicBox) -> Vec<LicensedSong> {
+pub fn licensed_songs(mb: &ssx_audio::musicbox::MusicBox) -> Vec<LicensedSong> {
     mb.menu_list()
         .into_iter()
         .map(|(id, key)| {
@@ -53,9 +55,8 @@ pub fn licensed_songs(mb: &ssx_assets::musicbox::MusicBox) -> Vec<LicensedSong> 
 }
 
 pub fn menu_songs(big_root: &std::path::Path) -> Vec<LicensedSong> {
-    let Ok(mut mb) = ssx_assets::musicbox::MusicBox::load(big_root) else { return Vec::new() };
-    let plan =
-        ssx_assets::content::GameContent::of(big_root).music_plan(&ssx_assets::content::audio::AudioScope::MusicMenu);
+    let Ok(mut mb) = ssx_audio::musicbox::MusicBox::load(big_root) else { return Vec::new() };
+    let plan = ssx_assets::content::GameContent::of(big_root).music_plan(&ssx_audio::content::AudioScope::MusicMenu);
     if !plan.music.is_empty() {
         mb.add_packages(&plan.music);
     }
@@ -196,8 +197,8 @@ impl Music {
         self.switches_changed();
     }
 
-    pub fn switches(&self) -> ssx_assets::musicbox::SongSwitches {
-        ssx_assets::musicbox::SongSwitches { disc: self.flags(), packages: self.package_switches() }
+    pub fn switches(&self) -> ssx_audio::musicbox::SongSwitches {
+        ssx_audio::musicbox::SongSwitches { disc: self.flags(), packages: self.package_switches() }
     }
 
     pub fn take_switches_changed(&mut self) -> bool {
@@ -731,7 +732,7 @@ mod tests {
         let mut songs: Vec<LicensedSong> = music(3).songs;
         for n in 1..=2 {
             songs.push(LicensedSong {
-                id: ssx_assets::musicbox::FIRST_PACKAGE_SONG + n - 1,
+                id: ssx_assets::song_info::FIRST_PACKAGE_SONG + n - 1,
                 title: format!("<b>package {n}</b>"),
                 on: true,
                 key: Some(key(n)),
@@ -742,7 +743,7 @@ mod tests {
         m.set_package_switches(&[(key(2), false), (key(9), false)]);
         assert_eq!(m.package_switches(), [(key(1), true), (key(2), false)]);
         assert_eq!(m.flags(), [(100, true), (101, true), (102, true)], "the disc's slots only");
-        m.set_flags(&[(100, false), (ssx_assets::musicbox::FIRST_PACKAGE_SONG, false)]);
+        m.set_flags(&[(100, false), (ssx_assets::song_info::FIRST_PACKAGE_SONG, false)]);
         assert!(m.songs[3].on, "a disc flag never reaches a package song");
         ready(&mut m);
         assert_eq!(m.page.rows.len(), 5);

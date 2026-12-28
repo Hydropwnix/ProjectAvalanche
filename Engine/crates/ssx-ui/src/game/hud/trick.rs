@@ -564,10 +564,10 @@ mod tests {
 
         use crate::avm1::Vm;
         use crate::display::Player;
-        use crate::display::tests::{empty_lib, movie, po};
         use crate::game::loc::{Language, Localization};
         use crate::game::values::UiValues;
         use crate::library::FrameTag;
+        use ssx_gfx::testkit::{empty_lib, movie, po};
 
         let mut lib = empty_lib();
         let mut p = po(1, Some(10), false, 0);

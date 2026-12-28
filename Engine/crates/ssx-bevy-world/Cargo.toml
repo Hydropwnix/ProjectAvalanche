@@ -1,0 +1,58 @@
+[package]
+name = "ssx-bevy-world"
+description = "The game on Bevy, its world: a ride on a loaded track, the riders' models and animation, the cameras, the particles and the model views."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+scripts = []
+net = []
+preview-server = []
+
+[dependencies]
+ssx-bevy-core.workspace = true
+ssx-bevy-render.workspace = true
+ssx-bevy-ui.workspace = true
+ssx-bevy-audio.workspace = true
+ssx-core = { workspace = true, features = ["log"] }
+ssx-assets.workspace = true
+ssx-audio.workspace = true
+ssx-config.workspace = true
+ssx-content = { workspace = true, features = ["shader"] }
+ssx-formats.workspace = true
+ssx-lua.workspace = true
+ssx-physics.workspace = true
+ssx-ui.workspace = true
+ssx-gfx.workspace = true
+bevy = { workspace = true, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "reflect_auto_register",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_ui",
+    "bevy_gilrs",
+    "bevy_gizmos",
+    "bevy_gizmos_render",
+    "png",
+] }
+anyhow.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "webp", "bmp", "tga", "tiff"] }
+wgpu = { version = "30.0.1", default-features = false }
+
+[dev-dependencies]
+ssx-bevy-render = { workspace = true, features = ["testkit"] }
+
+[lints]
+workspace = true

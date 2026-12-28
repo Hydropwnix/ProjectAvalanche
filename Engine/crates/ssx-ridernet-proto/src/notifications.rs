@@ -208,7 +208,15 @@ pub enum Notification {
     UserRemoved(UserRemoved),
     UserUpdated(UserStatus),
     UserExtendedDataUpdated(UserExtendedData),
+    // PORT(choice): a notification of the port's own, the event's id alone, pushed to every open connection whose
+    // client advertised it the moment the withdrawal commits (the user, 2026-12-27: the port's own best-practice
+    // way); its id 0xF000 lies outside every console component's ids (LiveEvents' 200…204). The console had no
+    // withdrawal: its LiveEvents switch 0x82AEE680 has the cases 200…203 (3.02's TU2 0x82ABF7D0 adds 204), and no
+    // notification removes a cache entry.
+    LiveEventRemoved(EventRef),
 }
+
+pub const LIVE_EVENT_REMOVED: u16 = 0xF000;
 
 impl Notification {
     pub const fn id(&self) -> u16 {
@@ -225,6 +233,7 @@ impl Notification {
             Self::UserRemoved(_) => 3,
             Self::UserUpdated(_) => 5,
             Self::UserExtendedDataUpdated(_) => 1,
+            Self::LiveEventRemoved(_) => LIVE_EVENT_REMOVED,
         }
     }
 
@@ -234,7 +243,8 @@ impl Notification {
             | Self::EventInfoUpdated(_)
             | Self::EventLastCall(_)
             | Self::EventOver(_)
-            | Self::HeatServerUpdate(_) => Component::LiveEvents,
+            | Self::HeatServerUpdate(_)
+            | Self::LiveEventRemoved(_) => Component::LiveEvents,
             Self::InterestingPlayers(_) => Component::BigWorld,
             Self::ListMembersUpdated(_) => Component::AssociationLists,
             Self::ServerActivity(_) => Component::ActivityFeed,
@@ -260,6 +270,14 @@ impl Notification {
             Self::UserRemoved(_) => "user_removed",
             Self::UserUpdated(_) => "user_updated",
             Self::UserExtendedDataUpdated(_) => "user_extended_data_updated",
+            Self::LiveEventRemoved(_) => "live_event_removed",
+        }
+    }
+
+    pub const fn extension(&self) -> Option<crate::extensions::Extension> {
+        match self {
+            Self::LiveEventRemoved(_) => Some(crate::extensions::Extension::LiveEventRemoved),
+            _ => None,
         }
     }
 
@@ -288,7 +306,7 @@ impl Validate for Notification {
             Self::EventInfoUpdated(info) => info.validate(),
             Self::HeatServerUpdate(update) => update.validate(),
             Self::InterestingPlayers(players) => players.validate(),
-            Self::EventLastCall(_) | Self::ReportResult(_) => Ok(()),
+            Self::EventLastCall(_) | Self::ReportResult(_) | Self::LiveEventRemoved(_) => Ok(()),
             Self::ListMembersUpdated(update) => update.validate(),
             Self::ServerActivity(post) => post.validate(),
             Self::UserAdded(added) => added.validate(),

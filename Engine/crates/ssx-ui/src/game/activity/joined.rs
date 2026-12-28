@@ -37,7 +37,15 @@ pub fn joined(wall: &mut Wall, j: &mut Joined<'_>, post: &WallPost, data: &LiveE
                     take = false;
                 } else {
                     kept = post.post.get();
-                    if let Some(old) = PostId::new(e.post).filter(|_| e.post != NONE) {
+                    // PORT(choice): the post the entry keeps (+0x260, its `MGID`) is deleted only when it is another
+                    // post than the one read; the same post read again stays (the user's decision of 2026-12-27). The
+                    // console deleted it unconditionally (retail 0x8245B2E8…0x8245B300, title update 3.02 +0x264 at
+                    // TU2 0x824236F8…0x82423710, no compare with the read post's `MGID`), and a second sync in one
+                    // session (a new friend's notice, the feed op 0x82460D20, keeps the cache's entries) reads the
+                    // creator's own joined post again, so the creator's client deleted it and its friends lost the
+                    // creator's custom events from their next session on. A newer post replacing an older one (each
+                    // result's re-post has a new `MGID`, 0x8245DDF8 from 0x82425C68) still deletes the older.
+                    if let Some(old) = PostId::new(e.post).filter(|_| e.post != NONE && e.post != kept) {
                         wall.delete(j.online, old);
                     }
                 }

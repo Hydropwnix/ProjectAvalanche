@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::display::tests::{empty_lib, movie, movie_with};
 use crate::library::{CharRef, Import};
+use ssx_gfx::testkit::{empty_lib, movie, movie_with};
 
 #[test]
 fn the_plan_of_each_phase_and_part() {

@@ -37,7 +37,7 @@ impl Front {
     }
 
     fn enabled(&self) -> Vec<(String, bool)> {
-        let mut lib = crate::display::tests::empty_lib();
+        let mut lib = ssx_gfx::testkit::empty_lib();
         let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
         let mut cx = vm.ctx(&mut lib, &mut player);
         let o = build(&mut cx, &self.values);

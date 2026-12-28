@@ -785,10 +785,10 @@ mod tests {
     use super::*;
     use crate::avm1::Vm;
     use crate::display::Player;
-    use crate::display::tests::{empty_lib, movie, po};
     use crate::game::loc::{Language, Localization};
     use crate::game::values::UiValues;
     use crate::library::FrameTag;
+    use ssx_gfx::testkit::{empty_lib, movie, po};
 
     #[test]
     fn a_component_bound_after_the_score_came_on_hides_with_the_hud() {

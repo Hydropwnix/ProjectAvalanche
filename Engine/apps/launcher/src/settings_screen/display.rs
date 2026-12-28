@@ -1,6 +1,6 @@
 use eframe::egui;
-use ssx_assets::display::{Backend, DEFAULT_WINDOW, DisplayList, VideoMode, WindowMode};
-use ssx_assets::port_options::{FrameLimit, PerfOverlay};
+use ssx_config::display::{Backend, DEFAULT_WINDOW, DisplayList, VideoMode, WindowMode};
+use ssx_config::port_options::{FrameLimit, PerfOverlay};
 
 use super::frame_limit::{self, Choice};
 use super::{choice_of, picked, select, switched};
@@ -230,9 +230,9 @@ impl Launcher {
                 None => frame_limit::pace_note(s.vsync, s.frame_limit).to_owned(),
             };
             let value =
-                s.frame_limit_custom.map_or(i64::from(ssx_assets::port_options::Fps::MIN), |f| i64::from(f.get()));
+                s.frame_limit_custom.map_or(i64::from(ssx_config::port_options::Fps::MIN), |f| i64::from(f.get()));
             let (min, max) =
-                (i64::from(ssx_assets::port_options::Fps::MIN), i64::from(ssx_assets::port_options::Fps::MAX));
+                (i64::from(ssx_config::port_options::Fps::MIN), i64::from(ssx_config::port_options::Fps::MAX));
             rows.push(
                 Row::new(Key::CustomLimit, "Custom limit", desc, Control::Stepper { value, min, max }).words("fps"),
             );

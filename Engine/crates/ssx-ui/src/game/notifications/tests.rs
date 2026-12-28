@@ -195,6 +195,41 @@ fn each_poll_names_the_connection_the_last_answer_named_and_a_new_link_starts_a_
 }
 
 #[test]
+fn each_new_connection_the_poll_is_answered_on_is_counted() {
+    struct Run {
+        notifications: Notifications,
+        online: Scripted,
+        poller: Poller,
+        t0: Instant,
+    }
+    impl Run {
+        fn round(&mut self, connection: u64, secs: u64) {
+            self.online.answer::<Poll>(&on(connection, &[], 1_000), 0).expect("scripted");
+            let at = self.t0 + Duration::from_secs(secs);
+            self.poller.update(&mut self.online, true, at, &self.notifications);
+            self.poller.update(&mut self.online, true, at, &self.notifications);
+        }
+    }
+    let mut run = Run {
+        notifications: Notifications::default(),
+        online: Scripted::new(),
+        poller: Poller::default(),
+        t0: Instant::now(),
+    };
+    assert_eq!(run.notifications.connections(), 0, "none before the first answer");
+    run.round(5, 0);
+    assert_eq!(run.notifications.connections(), 1, "the first");
+    run.round(5, 1);
+    assert_eq!(run.notifications.connections(), 1, "the same one kept");
+    run.round(8, 2);
+    assert_eq!(run.notifications.connections(), 2, "the service's new one in place of an ended one");
+    let lost = run.t0 + Duration::from_secs(3);
+    run.poller.update(&mut run.online, false, lost, &run.notifications);
+    run.round(9, 4);
+    assert_eq!(run.notifications.connections(), 3, "the link back: a new one");
+}
+
+#[test]
 fn what_was_pushed_with_an_answer_reaches_the_dispatcher_before_the_answer_and_commands_name_the_connection() {
     let notifications = Notifications::default();
     let mut held = notifications.subscribe(Lane::REPORT_RESULT);

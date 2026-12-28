@@ -48,6 +48,15 @@ pub struct FriendScreen {
     pub details: Vec<(&'static str, Field)>,
     pub port_rows: Vec<PortRow>,
     pub card: super::friend_card::Card,
+    pub disconnect: Disconnect,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Disconnect {
+    #[default]
+    None,
+    Raised,
+    Continued,
 }
 
 pub fn live(fe: &FrontEnd) -> bool {
@@ -271,6 +280,15 @@ fn items(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
                 fields.push(("eventHideShow", Value::str("A_ActivityFeedFriendHideShowItem")));
             }
             STATE_POTENTIAL => fields.push(("eventAdvance", Value::str("A_ActivityFeedFriendAddFriendItem"))),
+            // PORT(choice): with the port's layer a request's row (`friendState` 2: one received, and the port's row of
+            // one the account sent) advances to its card: `eventAdvance` = `A_ActivityFeedFriendViewProfile`, the action
+            // of the movie's gamer-card button (`DIGITAL_THREE`: the pad's Y, the keyboard's Y), so that A (the
+            // keyboard's Space) answers a request (Accept, Decline) or withdraws one. The console's builder 0x82617338
+            // gave a state-2 row no `eventAdvance`, so A on it only played the advance sound (`A_AudioPlaySFX` 2):
+            // Xbox Live's guide answered the requests.
+            STATE_PENDING if fe.ava.hub.on => {
+                fields.push(("eventAdvance", Value::str("A_ActivityFeedFriendViewProfile")))
+            }
             _ => {}
         }
         for (k, v) in fields {
@@ -295,6 +313,7 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
         (false, true) => loc.text("TXT_INV_LOGGED_IN"),
         (false, false) => loc.text("TXT_ONLINE_STATUS_0"),
     };
+    let layer = fe.ava.hub.on;
     let mut set = |k: &'static str, v: Field| match fe.friend_screen.details.iter_mut().find(|(n, _)| *n == k) {
         Some(slot) => slot.1 = v,
         None => fe.friend_screen.details.push((k, v)),
@@ -313,6 +332,13 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
     if port {
         let key = if r.state == STATE_PENDING { "TXT_AVA_FRIENDS_SENT_DESC" } else { "TXT_AVA_FRIENDS_ADD_DESC" };
         set("description", Field::Text(loc.text(key)));
+    } else if r.state == STATE_PENDING && layer {
+        // PORT(choice): with the port's layer a received request's description names its sender and the button that
+        // answers it (`TXT_AVA_FRIENDS_PENDING_DESC`: A opens its card, `items`): the movie hides the details' button
+        // prompt (`mcFriendInfo.mcButtonPrompt`) for `friendState` 2 and shows the description in its place
+        // (`ActivityFeedFriends` `Publish` 0x2E8D…0x2F40). The console's `TXT_FRIEND_REQUEST_PENDING` ("Friend
+        // request pending.") named no button: Xbox Live's guide answered the request.
+        set("description", Field::Text(loc.format("TXT_AVA_FRIENDS_PENDING_DESC", &[&r.name])));
     } else if r.state == STATE_PENDING {
         set("description", Field::Text(loc.text("TXT_FRIEND_REQUEST_PENDING")));
     } else if r.state == STATE_POTENTIAL {
@@ -323,9 +349,11 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
 
 pub const NETWORK_DISCONNECT_ACTION: &str = "do_activityfeed_networkdisconnect";
 const NETWORK_DISCONNECT_POPUP: &str = "go_to_activityfeed_networkdisconnect_popup";
+pub const NETWORK_DISCONNECT_POPUP_NAME: &str = "activityfeed_networkdisconnect";
 
 pub fn network_disconnect(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("friends: do_activityfeed_networkdisconnect (0x82618ED0): the save, then close_activity_feed");
+    fe.friend_screen.disconnect = Disconnect::Continued;
     save(fe, env, 0);
 }
 
@@ -334,26 +362,51 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
         fe.friends.records_dirty = false;
         return;
     }
+    let popup_up = fe.popups.stack.iter().any(|p| p == NETWORK_DISCONNECT_POPUP_NAME);
+    if fe.friend_screen.disconnect == Disconnect::Raised && env.nav_idle && !popup_up {
+        fe.friend_screen.disconnect = Disconnect::None;
+    }
     if env.values.is_dirty(USER_ONLINESTATUS) {
         fe.publish.push(DP_ONLINE.into());
         if env.values.int(USER_ONLINESTATUS) != 0 {
             fe.publish.push(DP_ITEMS.into());
         } else if fe.game_mode != 3 {
-            let (onln, plug) = crate::game::signin::status::platform_tags(env.ridernet.link());
-            let key = match onln && plug {
-                true => "TXT_ACTIVITYFEED_NETWORK_DISCONNECT_BODY",
-                false => "TXT_ACTIVITYFEED_FIRST_PARTY_DISCONNECT_BODY",
-            };
-            let text = env.loc.text(key).to_string();
-            env.values.set_str(crate::game::fe::popup::POPUP_BODY, text);
-            env.nav_events.push(NETWORK_DISCONNECT_POPUP.into());
-            fe.note(format!("friends: offline (0x8261B5C8): {key}, {NETWORK_DISCONNECT_POPUP}"));
+            disconnect_popup(fe, env);
         }
     }
     if std::mem::take(&mut fe.friends.records_dirty) {
         fe.publish.extend([DP_ITEMS, DP_DETAILS].map(String::from));
     }
     challenges::update(fe, env);
+}
+
+// PORT(choice): the popup is raised once while one raised on this screen waits for its Continue or that Continue has
+// been taken (the save, then `close_activity_feed`); it is raised again once it left the popup stack another way. The
+// console's update 0x8261B558 raised it on every update that saw UI 0x22F written at 0 (its dirty bit, 0x8261B584),
+// whatever the popup stack held, and the stack keeps each push (0x82F96A58); `popPopup` takes the top one whatever its
+// name (0x82F968C0), and `networkdisconnect_continue` has a transition only in `ActivityFeedFriends`, so a second popup
+// raised before the first one's Continue closed the feed was left over a nav state with no transition for its button,
+// and the provider's destructor 0x8261A0A8 had taken `do_activityfeed_networkdisconnect` off: nothing took its
+// Continue and the player was stuck. A second write of 0x22F at 0 while the screen is up comes from a connect job (its
+// 6 by 0x82C5A420, then the fall back to 3) or the server's disconnect (8, then 3: 0x82C59AF8).
+fn disconnect_popup(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if fe.friend_screen.disconnect != Disconnect::None {
+        fe.note(format!(
+            "friends: offline again, the disconnect popup not raised twice ({:?})",
+            fe.friend_screen.disconnect
+        ));
+        return;
+    }
+    let (onln, plug) = crate::game::signin::status::platform_tags(env.ridernet.link());
+    let key = match onln && plug {
+        true => "TXT_ACTIVITYFEED_NETWORK_DISCONNECT_BODY",
+        false => "TXT_ACTIVITYFEED_FIRST_PARTY_DISCONNECT_BODY",
+    };
+    let text = env.loc.text(key).to_string();
+    env.values.set_str(crate::game::fe::popup::POPUP_BODY, text);
+    env.nav_events.push(NETWORK_DISCONNECT_POPUP.into());
+    fe.friend_screen.disconnect = Disconnect::Raised;
+    fe.note(format!("friends: offline (0x8261B5C8): {key}, {NETWORK_DISCONNECT_POPUP}"));
 }
 
 pub fn frame(fe: &mut FrontEnd, env: &mut FeEnv) {

@@ -192,7 +192,7 @@ fn the_create_result_names_the_popup_and_makes_the_drop_current() {
 fn the_create_screen_s_objects_carry_title_label_and_enabled() {
     let mut w = World::new();
     custom_event::construct(&mut w.fe, &w.values);
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let fields = |cx: &mut Ctx, o: &Value| {
@@ -240,7 +240,7 @@ fn the_list_s_rows_are_the_names_then_the_create_row() {
     w.values.set(ui::CUSTOM_EVENT_NAMES, UiValue::List(vec!["A".into(), "B".into()]));
     w.fe.globe.custom_list_open = true;
     w.fe.globe.custom_list_index = 1;
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let list = custom_list::build(&w.fe, &mut cx, &w.values, &mut w.loc, custom_list::DP_DATA).expect("rows");
@@ -433,7 +433,7 @@ fn the_3_02_entry_fee_climbs_a_ladder_of_rungs() {
 
 #[test]
 fn the_3_02_screen_control_publishes_the_screen_type() {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let mut w = world_302();
@@ -469,7 +469,7 @@ fn the_3_02_advance_writes_its_ten_values_and_asks_for_the_creation() {
     for (dp, a) in actions {
         w.run(|fe, env| custom_event::data_action(fe, env, dp, a, &number(1.0)));
     }
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let o = custom_event::build(&w.fe, &mut cx, &mut w.loc, DP_ENTRY_FEE).expect("the fee");
@@ -505,7 +505,7 @@ fn the_3_02_advance_writes_its_ten_values_and_asks_for_the_creation() {
 #[test]
 fn the_3_02_list_offers_a_head_to_head_row() {
     let rows = |w: &World| {
-        let mut lib = crate::display::tests::empty_lib();
+        let mut lib = ssx_gfx::testkit::empty_lib();
         let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
         let mut cx = vm.ctx(&mut lib, &mut player);
         let mut loc = Localization::empty(Language::English);

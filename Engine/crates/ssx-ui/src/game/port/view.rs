@@ -5,7 +5,7 @@ use crate::avm1::Ctx;
 use crate::avm1::builtins::{R, arg};
 use crate::avm1::object::{ObjId, flags};
 use crate::avm1::value::Value;
-use crate::draw::geom::Cxform;
+use crate::geom::Cxform;
 use ssx_formats::gfx::types::ColorTransform;
 
 pub struct ViewClass {
@@ -17,16 +17,7 @@ pub struct CellClass {
     pub def: crate::author::CellDef,
 }
 
-pub fn global_path(cx: &mut Ctx, path: &str) -> Value {
-    let mut cur = Value::Object(cx.vm.global);
-    for p in path.split('.') {
-        cur = match cx.get_member(&cur, p) {
-            Ok(v) if !v.is_nullish() => v,
-            _ => return Value::Undefined,
-        };
-    }
-    cur
-}
+pub(super) use crate::render::global_path;
 
 pub(super) fn path_from(cx: &mut Ctx, base: &Value, path: &str) -> Value {
     let mut cur = base.clone();
