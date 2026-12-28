@@ -1,0 +1,32 @@
+# The chat filter's words: Italian. How a line is read: README.txt beside this file.
+vaffanculo: vaffanculi, vafanculo
+fanculo: affanculo
+figlio di puttana: figli di puttana, figlia di puttana, figlie di puttana, figli di puttane, figlio di puttane
+figlio di troia: figli di troia, figlia di troia, figlie di troia
+puttana: puttane, puttanone, puttanona
+troia: troie, troione, troiona
+mignotta: mignotte
+bagascia: bagasce
+baldracca: baldracche
+stronzo: stronza, stronzi, stronze
+coglione: coglioni, cogliona
+testa di cazzo: teste di cazzo
+leccaculo: leccaculi
+inculare: incula, inculato, inculata, inculati, inculate, inculatevi, inculati
+bocchinara: bocchinare, bocchinaro, bocchinari
+pompinara: pompinare, pompinaro, pompinari
+pompino: pompini
+frocio: froci, frocetto, frocetti
+froscio: frosci
+ricchione: ricchioni, recchione, recchioni
+culattone: culattoni
+busone: busoni
+terrone: terroni, terrona
+porco dio: porcoddio, dio porco
+dio cane
+dio boia
+dio bestia
+dio stronzo
+dio merda
+porca madonna: madonna porca
+madonna puttana: madonna troia

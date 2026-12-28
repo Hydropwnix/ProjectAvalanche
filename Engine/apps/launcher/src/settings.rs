@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
-use ssx_assets::port_options::{
-    AnisotropicFiltering, AntiAliasing, BootMovie, ButtonIcons, DiscordPresence, Fps, FrameLimit, MenuFocus,
-    PerfOverlay, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing, ViewDistance,
+use ssx_config::port_options::{
+    AnisotropicFiltering, AntiAliasing, ButtonIcons, DiscordPresence, Fps, FrameLimit, MenuFocus, PerfOverlay,
+    RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing, ViewDistance,
 };
-use ssx_assets::settings_file::{self, UpdateError};
+use ssx_config::settings_file::{self, UpdateError};
 use ssx_files::newer::Syntax;
 
 const MERGE_LEVELS: u32 = 2;
@@ -97,8 +97,6 @@ pub struct Settings {
     pub boost_meter: f32,
     #[serde(deserialize_with = "range_movies_in", serialize_with = "range_movies_out")]
     pub range_movies: RangeMovies,
-    #[serde(deserialize_with = "boot_movie_in", serialize_with = "boot_movie_out")]
-    pub boot_movie: BootMovie,
     #[serde(deserialize_with = "menu_focus_in", serialize_with = "menu_focus_out")]
     pub menu_focus: MenuFocus,
     #[serde(
@@ -115,6 +113,10 @@ pub struct Settings {
     #[serde(deserialize_with = "discord_presence_in", serialize_with = "discord_presence_out")]
     pub discord_presence: DiscordPresence,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_links: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discord_starts: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub player_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -127,7 +129,7 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resources: Option<serde_json::Value>,
     #[serde(deserialize_with = "display_leniently", serialize_with = "display_out")]
-    pub display: ssx_assets::display::DisplaySettings,
+    pub display: ssx_config::display::DisplaySettings,
     #[serde(skip)]
     pub display_notes: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,12 +143,12 @@ pub struct Settings {
     pub notes: Vec<String>,
 }
 
-fn display_leniently<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ssx_assets::display::DisplaySettings, D::Error> {
+fn display_leniently<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ssx_config::display::DisplaySettings, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    Ok(ssx_assets::display::DisplaySettings::from_json(Some(&value)).0)
+    Ok(ssx_config::display::DisplaySettings::from_json(Some(&value)).0)
 }
 
-fn display_out<S: serde::Serializer>(s: &ssx_assets::display::DisplaySettings, out: S) -> Result<S::Ok, S::Error> {
+fn display_out<S: serde::Serializer>(s: &ssx_config::display::DisplaySettings, out: S) -> Result<S::Ok, S::Error> {
     s.to_json().serialize(out)
 }
 
@@ -244,15 +246,6 @@ fn range_movies_out<S: serde::Serializer>(r: &RangeMovies, out: S) -> Result<S::
     out.serialize_str(r.name())
 }
 
-fn boot_movie_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BootMovie, D::Error> {
-    let name = String::deserialize(d)?;
-    BootMovie::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a boot movie choice"))
-}
-
-fn boot_movie_out<S: serde::Serializer>(b: &BootMovie, out: S) -> Result<S::Ok, S::Error> {
-    out.serialize_str(b.name())
-}
-
 fn perf_overlay_in<'de, D: serde::Deserializer<'de>>(d: D) -> Result<PerfOverlay, D::Error> {
     let name = String::deserialize(d)?;
     PerfOverlay::from_name(&name).ok_or_else(|| serde::de::Error::custom("not a performance overlay level"))
@@ -302,6 +295,9 @@ fn host_leniently<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::host:
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+pub const GAME_LINKS: &str = ssx_install::links::MEMBER;
+const DISCORD_STARTS: &str = "discord_starts";
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -341,7 +337,6 @@ impl Default for Settings {
             game_sky: true,
             boost_meter: 0.0,
             range_movies: RangeMovies::EveryTime,
-            boot_movie: BootMovie::EveryStart,
             menu_focus: MenuFocus::FirstItem,
             button_icons: ButtonIcons::Xbox360,
             camera_cycle_forward: false,
@@ -353,6 +348,8 @@ impl Default for Settings {
             // on, and the player can turn it off); the game without the launcher's flag shows none. The console had
             // no Discord.
             discord_presence: DiscordPresence::On,
+            game_links: None,
+            discord_starts: None,
             player_name: None,
             language: None,
             old_masters: false,
@@ -462,11 +459,18 @@ impl Settings {
             }
         };
         (s.display, s.display_notes) =
-            ssx_assets::display::DisplaySettings::from_json(m.get(ssx_assets::display::MEMBER));
+            ssx_config::display::DisplaySettings::from_json(m.get(ssx_config::display::MEMBER));
         // PORT(choice): a Discord presence member the launcher cannot read turns the presence off (it is noted with
         // the others): a switch the player may have turned off is not taken as on. The console had no Discord.
         if m.get(DiscordPresence::MEMBER).is_some_and(|v| v.as_str().and_then(DiscordPresence::from_name).is_none()) {
             s.discord_presence = DiscordPresence::Off;
+        }
+        // PORT(choice): likewise a links choice the launcher cannot read is an "off": the default (on) must not go over
+        // what may have been the player's no. The console had no links.
+        for (member, choice) in [(GAME_LINKS, &mut s.game_links), (DISCORD_STARTS, &mut s.discord_starts)] {
+            if m.get(member).is_some_and(|v| !v.is_boolean() && !v.is_null()) {
+                *choice = Some(false);
+            }
         }
         let unread;
         (s.anti_aliasing, unread) =
@@ -496,7 +500,7 @@ impl Settings {
             settings_file::merge_changes(m, &base, &ours, MERGE_LEVELS);
             m.remove("masters");
             m.remove("objects");
-            for member in ssx_assets::port_options::Qol::RETIRED_MEMBERS {
+            for member in ssx_config::port_options::RETIRED_MEMBERS {
                 m.remove(member);
             }
             Ok(())
@@ -610,6 +614,23 @@ mod tests {
     }
 
     #[test]
+    fn the_links_choices_are_none_until_the_player_makes_them() {
+        let read = |text: &str| {
+            let s = Settings::from_object(&serde_json::from_str(text).unwrap());
+            (s.game_links, s.discord_starts, s.notes.len())
+        };
+        assert_eq!((Settings::default().game_links, Settings::default().discord_starts), (None, None));
+        assert_eq!(read(r#"{"vsync": false, "discord_presence": "Off"}"#), (None, None, 0), "a file of before");
+        assert_eq!(read(r#"{"game_links": false, "discord_starts": true}"#), (Some(false), Some(true), 0));
+        assert_eq!(read(r#"{"game_links": "no", "discord_starts": null}"#), (Some(false), None, 1));
+        let written = Settings::default().object().unwrap();
+        assert!(!written.contains_key(GAME_LINKS) && !written.contains_key(DISCORD_STARTS), "no choice is written");
+        let chosen = Settings { game_links: Some(true), discord_starts: Some(false), ..Settings::default() };
+        let written = chosen.object().unwrap();
+        assert_eq!((&written[GAME_LINKS], &written[DISCORD_STARTS]), (&Json::Bool(true), &Json::Bool(false)));
+    }
+
+    #[test]
     fn the_discord_presence_switch_is_kept_and_an_unreadable_one_is_off() {
         assert_eq!(Settings::default().discord_presence, DiscordPresence::On);
         let none: Map<String, Json> = serde_json::from_str(r#"{"vsync": false}"#).unwrap();
@@ -624,21 +645,6 @@ mod tests {
             let s = Settings::from_object(&m);
             assert_eq!((s.discord_presence, s.vsync), (DiscordPresence::Off, false), "{bad}: off, the rest read");
             assert!(s.notes.len() == 1 && s.notes[0].contains("discord_presence"), "{bad}: {:?}", s.notes);
-        }
-    }
-
-    #[test]
-    fn the_boot_movie_choice_is_kept_by_its_name() {
-        let s: Settings = serde_json::from_str(r#"{"boot_movie": "Skip"}"#).unwrap();
-        assert_eq!(s.boot_movie, BootMovie::Skip);
-        assert!(serde_json::to_string(&s).unwrap().contains(r#""boot_movie":"Skip""#));
-        assert_eq!(Settings::default().boot_movie, BootMovie::EveryStart, "the game's by default");
-        for bad in [r#""skip""#, r#""Off""#, "true", "0", "null", r#"["Skip"]"#] {
-            let m: Map<String, Json> = serde_json::from_str(&format!(r#"{{"boot_movie": {bad}, "vsync": false}}"#))
-                .unwrap_or_else(|e| panic!("{bad}: {e}"));
-            let s = Settings::from_object(&m);
-            assert_eq!((s.boot_movie, s.vsync), (BootMovie::EveryStart, false), "{bad}: the rest read");
-            assert!(s.notes.len() == 1 && s.notes[0].contains("boot_movie"), "{bad}: {:?}", s.notes);
         }
     }
 
@@ -813,8 +819,8 @@ mod tests {
         }
     }
 
-    fn qol(s: &Settings) -> ssx_assets::port_options::Qol {
-        ssx_assets::port_options::Qol {
+    fn qol(s: &Settings) -> ssx_config::port_options::Qol {
+        ssx_config::port_options::Qol {
             camera_cycle_forward: s.camera_cycle_forward,
             smooth_close_camera: s.smooth_close_camera,
             keep_camera: s.keep_camera,
@@ -827,7 +833,7 @@ mod tests {
     fn the_quality_of_life_switches_are_the_games_members_and_off_unless_true() {
         assert!(qol(&Settings::default()).is_original(), "the original game by default");
         let names = Settings::default().object().unwrap();
-        for member in ssx_assets::port_options::Qol::MEMBERS {
+        for member in ssx_config::port_options::Qol::MEMBERS {
             assert_eq!(names.get(member), Some(&Json::Bool(false)), "{member} is written");
             let on: Map<String, Json> = serde_json::from_str(&format!(r#"{{"{member}": true}}"#)).unwrap();
             let s = Settings::from_object(&on);
@@ -965,26 +971,31 @@ mod tests {
     }
 
     #[test]
-    fn an_old_smooth_trails_switch_reads_without_a_note_and_is_dropped_at_the_save() {
-        let retired = ssx_assets::port_options::Qol::RETIRED_MEMBERS;
-        for old in ["true", "false", r#""on""#, "null", "[1]", r#"{"on": true}"#] {
-            let text = format!(r#"{{"vsync": false, "wireframe": true, "smooth_trails": {old}}}"#);
-            let m: Map<String, Json> = serde_json::from_str(&text).unwrap();
-            let s = Settings::from_object(&m);
-            assert!(s.notes.is_empty() && !s.vsync && s.wireframe, "{old}: {:?}", s.notes);
-            let back = s.object().unwrap();
-            assert!(retired.iter().all(|r| !back.contains_key(*r)), "{old}: {back:?}");
+    fn the_games_retired_members_read_without_a_note_and_are_dropped_at_the_save() {
+        let retired = ssx_config::port_options::RETIRED_MEMBERS;
+        assert_eq!(retired, ["smooth_trails", "boot_movie"]);
+        for member in retired {
+            for old in ["true", "false", r#""on""#, r#""Skip""#, r#""EveryStart""#, "null", "[1]", r#"{"on": true}"#] {
+                let text = format!(r#"{{"vsync": false, "wireframe": true, "{member}": {old}}}"#);
+                let m: Map<String, Json> = serde_json::from_str(&text).unwrap();
+                let s = Settings::from_object(&m);
+                assert!(s.notes.is_empty() && !s.vsync && s.wireframe, "{member} {old}: {:?}", s.notes);
+                let back = s.object().unwrap();
+                assert!(retired.iter().all(|r| !back.contains_key(*r)), "{member} {old}: {back:?}");
+            }
         }
         assert!(retired.iter().all(|r| !Settings::default().object().unwrap().contains_key(*r)));
 
-        let path = temp("smooth-trails");
-        std::fs::write(&path, r#"{"smooth_trails": true, "future": 1, "player_name": "Elise"}"#).unwrap();
+        let path = temp("retired");
+        let old = r#"{"smooth_trails": true, "boot_movie": "Skip", "future": 1, "player_name": "Elise"}"#;
+        std::fs::write(&path, old).unwrap();
         let saved = Settings::load_from(&path);
         assert!(saved.notes.is_empty(), "{:?}", saved.notes);
         let settings = Settings { sfx: false, ..saved.clone() };
         let written = settings.save_to(&path, &saved).unwrap();
         let v = file(&path);
-        assert!(v.get("smooth_trails").is_none() && v["future"] == 1 && v["player_name"] == "Elise", "{v}");
+        assert!(retired.iter().all(|r| v.get(r).is_none()), "{v}");
+        assert!(v["future"] == 1 && v["player_name"] == "Elise", "{v}");
         assert!(written.notes.is_empty() && !written.sfx);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -1011,10 +1022,10 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let base = ssx_assets::display::DisplaySettings::default();
-        let sized = ssx_assets::display::DisplaySettings { window: Some((1600, 900)), ..base.clone() };
-        ssx_assets::display::write_member(&path, &base, &sized).unwrap();
-        settings.display.mode = ssx_assets::display::WindowMode::Borderless;
+        let base = ssx_config::display::DisplaySettings::default();
+        let sized = ssx_config::display::DisplaySettings { window: Some((1600, 900)), ..base.clone() };
+        ssx_config::display::write_member(&path, &base, &sized).unwrap();
+        settings.display.mode = ssx_config::display::WindowMode::Borderless;
         let written = settings.save_to(&path, &saved).unwrap();
         (settings, saved) = (written.clone(), written);
         let v = file(&path);
@@ -1047,7 +1058,7 @@ mod tests {
 
     #[test]
     fn every_option_off_its_default_is_written_and_read_back() {
-        use ssx_assets::display::{DisplaySettings, VideoMode, WindowMode};
+        use ssx_config::display::{DisplaySettings, VideoMode, WindowMode};
         let path = temp("every-option");
         std::fs::write(&path, b"{}").unwrap();
         let base = Settings::load_from(&path);
@@ -1111,7 +1122,6 @@ mod tests {
             game_sky: false,
             boost_meter: 0.75,
             range_movies: RangeMovies::FirstTimeOnly,
-            boot_movie: BootMovie::Skip,
             menu_focus: MenuFocus::LastItem,
             button_icons: ButtonIcons::PlayStation3,
             camera_cycle_forward: true,
@@ -1120,6 +1130,8 @@ mod tests {
             globe_memory: true,
             gear_by_perk: true,
             discord_presence: DiscordPresence::Off,
+            game_links: Some(false),
+            discord_starts: Some(false),
             player_name: Some("Elise".into()),
             language: Some("ger_de".into()),
             old_masters: false,

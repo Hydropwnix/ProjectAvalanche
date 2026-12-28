@@ -1,4 +1,5 @@
 use super::*;
+use crate::join::Privacy;
 use crate::test_rng::Rng;
 
 #[test]
@@ -84,6 +85,30 @@ fn an_activity_has_at_most_two_buttons() {
     assert!(a.push_button(b.clone()));
     assert!(!a.push_button(b));
     assert_eq!(a.buttons().len(), 2);
+}
+
+#[test]
+fn an_image_is_an_https_address_discord_takes() {
+    let long = |n: usize| format!("https://{}", "a".repeat(n - 8));
+    assert!(Image::url(&long(IMAGE_MAX)).is_some());
+    for bad in
+        ["", "https://", "http://a.b/c.png", "logo", "https://a.b/c d", "https://a.b/\u{e9}", &long(IMAGE_MAX + 1)]
+    {
+        assert_eq!(Image::url(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_party_brings_its_banner() {
+    let mut a = Activity::new(ActivityType::Playing);
+    a.large_image = AssetKey::new("logo");
+    assert_eq!(a.to_json()["assets"], serde_json::json!({ "large_image": "logo" }));
+    let join = Join::new("p1", "0123456789abcdef", 3, 100, Privacy::Private).unwrap();
+    a.join = Some(join.clone());
+    assert_eq!(a.to_json()["assets"], serde_json::json!({ "large_image": "logo" }));
+    a.join = Some(join.with_cover(Image::url("https://example.com/a.png").unwrap()));
+    let both = serde_json::json!({ "large_image": "logo", "invite_cover_image": "https://example.com/a.png" });
+    assert_eq!(a.to_json()["assets"], both);
 }
 
 #[test]

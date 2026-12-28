@@ -75,7 +75,10 @@ impl Launcher {
         maps.hosted(m).map(Some)
     }
     fn host_save(&mut self, replace: bool) -> bool {
-        let problems = host::problems(&self.settings.host);
+        let mut problems = host::problems(&self.settings.host);
+        if self.tu_blocker().is_some() {
+            problems.push(crate::tu_words::HOST_NEEDS.into());
+        }
         if !problems.is_empty() {
             self.host.note = Some((false, problems.join("; ")));
             return false;

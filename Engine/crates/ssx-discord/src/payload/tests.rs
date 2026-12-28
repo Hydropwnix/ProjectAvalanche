@@ -84,11 +84,27 @@ fn the_games_payloads() {
 }
 
 #[test]
+fn the_joins_payloads() {
+    let v: Value = serde_json::from_slice(&subscribe("ACTIVITY_JOIN", 1)).unwrap();
+    assert_eq!(v, serde_json::json!({ "cmd": "SUBSCRIBE", "evt": "ACTIVITY_JOIN", "nonce": "1" }));
+    let asks = br#"{"cmd":"DISPATCH","data":{"user":{"id":"53908232506183680","username":"Mason"}},"evt":"ACTIVITY_JOIN_REQUEST"}"#;
+    let Ok(Inbound::JoinRequest(user)) = inbound(asks) else { panic!("not a request") };
+    assert_eq!(format!("{user:?}"), "UserId(..)", "never in a log");
+    let v: Value = serde_json::from_slice(&answer_request(user, true, 4)).unwrap();
+    let args = serde_json::json!({ "user_id": "53908232506183680" });
+    assert_eq!(v, serde_json::json!({ "cmd": "SEND_ACTIVITY_JOIN_INVITE", "args": args, "nonce": "4" }));
+    let v: Value = serde_json::from_slice(&answer_request(user, false, 5)).unwrap();
+    assert_eq!(v["cmd"], "CLOSE_ACTIVITY_REQUEST");
+}
+
+#[test]
 fn mutated_payloads_never_panic() {
     let seeds = [
         READY.to_string(),
         r#"{"cmd":"SET_ACTIVITY","data":{"code":4000,"message":"bad"},"evt":"ERROR","nonce":"8"}"#.to_string(),
         r#"{"code":1000,"message":"closed"}"#.to_string(),
+        r#"{"cmd":"DISPATCH","data":{"secret":"0123456789abcdef"},"evt":"ACTIVITY_JOIN"}"#.to_string(),
+        r#"{"cmd":"DISPATCH","data":{"user":{"id":"53908232506183680"}},"evt":"ACTIVITY_JOIN_REQUEST"}"#.to_string(),
     ];
     let mut rng = Rng::new(99);
     for i in 0..30_000 {
@@ -101,8 +117,10 @@ fn mutated_payloads_never_panic() {
                 _ => bytes.insert(at.min(bytes.len()), b"{}[]\":,0\\"[rng.below(9)]),
             }
         }
-        if let Ok(Inbound::Reply { error: Some(e), .. }) = inbound(&bytes) {
-            assert!(e.message.len() <= 4 * (MESSAGE_CHARS + 64));
+        match inbound(&bytes) {
+            Ok(Inbound::Reply { error: Some(e), .. }) => assert!(e.message.len() <= 4 * (MESSAGE_CHARS + 64)),
+            Ok(Inbound::Join(secret)) => assert!(valid_word(&secret)),
+            _ => {}
         }
         let _ = close_reason(&bytes);
     }

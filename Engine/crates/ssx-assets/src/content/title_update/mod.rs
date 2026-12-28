@@ -10,6 +10,7 @@ use ssx_content::path::check_package_path;
 use ssx_files::newer::Syntax;
 use ssx_formats::tu::{TitleUpdatePackage, TuIdentity, version_text};
 
+pub use crate::content::dlc::intake::Staging;
 pub use install::{
     InstallTuError, TuInstallReport, TuInstalled, install, install_files, install_into, installed_folders,
 };
@@ -171,6 +172,7 @@ pub struct TuSet {
     pub skipped: Vec<TuSkip>,
     pub list_error: Option<String>,
     pub applied: Option<usize>,
+    pub refused: std::collections::BTreeMap<String, String>,
 }
 
 impl TuSet {
@@ -192,7 +194,14 @@ impl TuSet {
                 }
             }
         }
-        let mut set = TuSet { root: tu_root.to_path_buf(), entries, skipped, list_error, applied: None };
+        let mut set = TuSet {
+            root: tu_root.to_path_buf(),
+            entries,
+            skipped,
+            list_error,
+            applied: None,
+            refused: std::collections::BTreeMap::new(),
+        };
         set.choose();
         set.skipped.sort_by(|a, b| a.folder.cmp(&b.folder));
         set
@@ -203,7 +212,7 @@ impl TuSet {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.enabled && e.ready)
+            .filter(|(_, e)| e.enabled && e.ready && !self.refused.contains_key(&e.folder))
             .max_by_key(|(_, e)| e.target_version)
             .map(|(i, _)| i);
         self.applied = best;
@@ -214,7 +223,9 @@ impl TuSet {
             if !e.enabled {
                 continue;
             }
-            let reason = if !e.ready {
+            let reason = if let Some(why) = self.refused.get(&e.folder) {
+                format!("REFUSED, not applied: {why}")
+            } else if !e.ready {
                 "not ready (its extracted data is missing); reinstall it".to_string()
             } else {
                 let chosen = &self.entries[best.expect("a ready entry exists")];
@@ -227,6 +238,16 @@ impl TuSet {
             };
             self.skipped.push(TuSkip { folder: e.folder.clone(), reason });
         }
+    }
+
+    pub fn refuse_applied(&mut self, why: String) {
+        let Some(folder) = self.mounted().map(|e| e.folder.clone()) else { return };
+        self.refused.insert(folder, why);
+        let entries: BTreeSet<&str> = self.entries.iter().map(|e| e.folder.as_str()).collect();
+        let kept: Vec<TuSkip> = self.skipped.drain(..).filter(|s| !entries.contains(s.folder.as_str())).collect();
+        self.skipped = kept;
+        self.choose();
+        self.skipped.sort_by(|a, b| a.folder.cmp(&b.folder));
     }
 
     pub fn mounted(&self) -> Option<&TuEntry> {
@@ -356,6 +377,38 @@ pub fn folders(tu_root: &Path) -> Vec<String> {
     out
 }
 
+pub const REQUIRED_VERSION: u32 = 0x0302;
+
+// PORT(choice): the game and the dedicated server always run as title update 3.02 (the user's decision, 2026-12-26: "we
+// should hardcode TU ... its a normal game update"): its executable (XEX 0x0302) and its `patch0.big` (2 501 760 B,
+// 44 members: the 84 loc keys the disc lacks, the head-to-head screens and HUD parts, scripts) are the game, and
+// neither starts without them. 3.02 is the newer of the game's two updates (1.02 `TU_12K22BD`, 2012-02-01; 3.02
+// `tu00000002`, 2012-07-09), alternative rebuilds of the disc's 0.0.0.2. The console ran the disc's executable until
+// the system had installed an update, and its online play asked for the newest one first (the service's rule, not
+// in the executable).
+pub fn require_3_02(set: &TuSet) -> Result<&TuEntry, String> {
+    if let Some(e) = set.mounted().filter(|e| e.target_version == REQUIRED_VERSION) {
+        return Ok(e);
+    }
+    if let Some(error) = &set.list_error {
+        return Err(format!("{LIST_FILE} cannot be read ({error}), so title update 3.02 does not apply"));
+    }
+    let three: Vec<&TuEntry> = set.entries.iter().filter(|e| e.target_version == REQUIRED_VERSION).collect();
+    let Some(entry) = three.first() else {
+        return Err(format!("title update 3.02 is not installed in {}", set.root.display()));
+    };
+    let folder = &entry.folder;
+    Err(if let Some(why) = set.refused.get(folder) {
+        format!("title update 3.02 ({folder}) is not applied: {why}")
+    } else if !entry.ready {
+        format!("title update 3.02 ({folder}) lacks its extracted data: install it again")
+    } else if !entry.enabled {
+        format!("title update 3.02 ({folder}) is switched off in {LIST_FILE}")
+    } else {
+        format!("title update 3.02 ({folder}) is not the one applied")
+    })
+}
+
 static ACTIVE: RwLock<Option<std::sync::Arc<TuSet>>> = RwLock::new(None);
 
 pub fn folder_mount(root: &Path) -> Result<crate::data_roots::TitleUpdateMount, String> {
@@ -403,6 +456,7 @@ mod tests {
             skipped: Vec::new(),
             list_error: None,
             applied: None,
+            refused: std::collections::BTreeMap::new(),
         };
         set.choose();
         assert_eq!(set.mounted().map(|e| e.folder.as_str()), Some("tu_three"));
@@ -417,6 +471,55 @@ mod tests {
         set.entries[0].ready = false;
         set.choose();
         assert_eq!(set.mounted().map(|e| e.folder.as_str()), Some("tu_three"));
+    }
+
+    #[test]
+    fn a_refused_title_update_gives_way_to_the_next() {
+        let mut set = TuSet {
+            entries: vec![entry("tu_one", 0x0102, true, true), entry("tu_three", 0x0302, true, true)],
+            ..TuSet::default()
+        };
+        set.choose();
+        set.refuse_applied("its 401 geotags would make 1001".into());
+        assert_eq!(set.mounted().map(|e| e.folder.as_str()), Some("tu_one"));
+        let lines: Vec<(&str, &str)> = set.skipped.iter().map(|s| (s.folder.as_str(), s.reason.as_str())).collect();
+        assert_eq!(lines, [("tu_three", "REFUSED, not applied: its 401 geotags would make 1001")]);
+        set.refuse_applied("its file does not read".into());
+        assert!(set.mounted().is_none());
+        assert_eq!(set.skipped.len(), 2, "{:?}", set.skipped);
+        set.refuse_applied("nothing".into());
+        assert_eq!(set.refused.len(), 2);
+    }
+
+    #[test]
+    fn the_port_requires_3_02_and_says_why_it_does_not_apply() {
+        let mut set = TuSet {
+            root: PathBuf::from("Title Updates"),
+            entries: vec![entry("tu_one", 0x0102, true, true), entry("tu_three", 0x0302, true, true)],
+            ..TuSet::default()
+        };
+        set.choose();
+        assert_eq!(require_3_02(&set).map(|e| e.folder.as_str()), Ok("tu_three"));
+        let why = |set: &TuSet| require_3_02(set).map(|e| e.folder.clone()).unwrap_err();
+        set.entries[1].enabled = false;
+        set.skipped.clear();
+        set.choose();
+        assert_eq!(set.mounted().map(|e| e.folder.as_str()), Some("tu_one"), "1.02 alone is on");
+        assert_eq!(why(&set), "title update 3.02 (tu_three) is switched off in tu.toml");
+        set.entries[1].enabled = true;
+        set.entries[1].ready = false;
+        set.choose();
+        assert_eq!(why(&set), "title update 3.02 (tu_three) lacks its extracted data: install it again");
+        set.entries[1].ready = true;
+        set.choose();
+        set.refuse_applied("its geotags".into());
+        assert_eq!(why(&set), "title update 3.02 (tu_three) is not applied: its geotags");
+        set.entries.truncate(1);
+        set.refused.clear();
+        set.choose();
+        assert_eq!(why(&set), "title update 3.02 is not installed in Title Updates");
+        let broken = TuSet { list_error: Some("format 2".into()), ..TuSet::default() };
+        assert_eq!(why(&broken), "tu.toml cannot be read (format 2), so title update 3.02 does not apply");
     }
 
     #[test]

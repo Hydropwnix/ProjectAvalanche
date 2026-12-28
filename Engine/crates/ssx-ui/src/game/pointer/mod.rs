@@ -446,7 +446,7 @@ impl GameUi {
     }
 
     fn click_at(&mut self, cx: &mut Ctx, stage: (f32, f32), under: &Under, reach: &Reach, order: &[InstanceId]) {
-        let flash = cx.pointer_pick_at(stage);
+        let flash = pointer_pick_at(cx, stage);
         if let Some((b, _)) = under.prompt {
             self.pointer_press(b, "a click on a button prompt");
             return;
@@ -584,13 +584,11 @@ impl GameUi {
     }
 }
 
-impl Ctx<'_> {
-    pub fn pointer_pick_at(&mut self, stage: (f32, f32)) -> Option<InstanceId> {
-        let saved = std::mem::replace(&mut self.vm.pointer.position, stage);
-        let picked = self.pointer_pick();
-        self.vm.pointer.position = saved;
-        picked
-    }
+fn pointer_pick_at(cx: &mut Ctx, stage: (f32, f32)) -> Option<InstanceId> {
+    let saved = std::mem::replace(&mut cx.vm.pointer.position, stage);
+    let picked = cx.pointer_pick();
+    cx.vm.pointer.position = saved;
+    picked
 }
 
 // PORT(choice): an entry is hit anywhere in the slot its menu lays it out in (`mCellWidth` × the row's height from the

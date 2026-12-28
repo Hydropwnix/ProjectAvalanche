@@ -9,7 +9,7 @@ pub enum Device {
 }
 
 impl Device {
-    pub fn shown_with(self, icons: ssx_assets::port_options::ButtonIcons) -> Device {
+    pub fn shown_with(self, icons: ssx_config::port_options::ButtonIcons) -> Device {
         match self {
             Device::Pad(_) if icons.is_playstation() => Device::Pad(PadStyle::PlayStation),
             device => device,

@@ -101,8 +101,15 @@ fn ask_keyboard(fe: &mut FrontEnd, env: &mut FeEnv, asked: Asked) {
         Asked::Password { again: false, .. } => ("TXT_AVA_PASSWORD_NEEDED", 64, true, String::new(), Page::Letters),
         Asked::Password { again: true, .. } => ("TXT_AVA_PASSWORD_WRONG", 64, true, String::new(), Page::Letters),
     };
-    let req =
-        TextRequest { requester: Requester::Provider(PROVIDER), title: title.into(), max_len, password, initial, page };
+    let req = TextRequest {
+        requester: Requester::Provider(PROVIDER),
+        title: title.into(),
+        max_len,
+        password,
+        initial,
+        page,
+        line: false,
+    };
     match keyboard::request(fe, env, req) {
         Ok(()) => fe.ava.browser.flow = Flow::Keyboard(asked),
         Err(e) => fe.note(format!("browser: the keyboard: {e}")),

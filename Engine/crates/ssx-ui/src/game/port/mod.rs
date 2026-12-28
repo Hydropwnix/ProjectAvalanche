@@ -1,3 +1,4 @@
+pub mod feed;
 pub mod files;
 pub mod flow;
 pub mod hub_panel;
@@ -31,8 +32,10 @@ pub const FILES: &[(&str, &str)] = port_files![
     // PORT(choice): the hub's rows show the item's name only, 60 px high: its cell plays `components.MainMenuCell`'s
     // title-only frames (`Off->Highlight`, `Highlight`, `Unhighlight`: the bottom line at 53 px, 20 px above the
     // `…Info` set's 73, a row of 60 where the `…Info` row is `DEFAULT_HEIGHT` 80) instead of the `…Info` set the class
-    // always plays; six rows make a panel of 6 · 60 − 5 · 10 + 5 − 14 = 301 px (421 with 80-px rows, to y 639 of 720);
-    // the disc has no such menu (its main menu shows a description under each of its items).
+    // always plays; its eight rows (round avamenu1: Global Events and RiderNet added) make a panel of
+    // 8 · 60 − 7 · 10 + 5 − 14 = 401 px, from y 218 to 619 of 720, all rows shown without scrolling (561 with 80-px
+    // rows, past the stage's bottom); the disc has no such menu (its main menu shows a description under each of its
+    // items).
     "views/ava_hub.json",
     // PORT(choice): the maps' list is laid out as the disc's track listing (views/activityfeedtracklisting.gfx): a
     // header band (`components.Panel`, 38 high, at (90, 219), the listing's at (90, 183)) with its column labels in DIN
@@ -56,6 +59,23 @@ pub const FILES: &[(&str, &str)] = port_files![
     // this view is scaled 0.75 about the stage's middle there (90 … 1170 → 227.5 … 1037.5, inside the 226 … 1048 the
     // disc's edge clips reach on 4:3: 90 + 136 and the HUD frame's 1184 − 136); the disc has no such list.
     "views/ava_maps.json",
+    // PORT(choice): RiderNet's Events page is laid out as the Maps page (the track listing's frame, its rows, stripes
+    // and scroll bar, the 314-px details panel at (856, 219), the callouts at (90, 634), 0.75 on 4:3) on the activity
+    // feed's layer, with its title over the header band as the packages' menus have theirs; its columns: the event 150
+    // (the longest: a creator's name of 16 bytes, 144.4 px in 146), the mountain and drop 274 (the disc's longest,
+    // 267.1 px in 270), the time left and the riders 80 (the headers' longest 65.8 px in 76), the cost 120 (nine digits).
+    // The console had no list of events, only the globe.
+    "views/ava_events.json",
+    // PORT(choice): the events strip over RiderNet's home and friends page (`activityfeedhome`, `activityfeedfriends`,
+    // whose movies stay the disc's) is a 294 × 150 panel at (876, 484): its right edge is the manual's (1170), it
+    // stands between the home's tiles (they end at y 474) and the prompts' line, and 136 px further left on 4:3 (740) it
+    // still clears the friends page's panel (its right edge 604, 740 there). Its prompts are inside it, as the quick
+    // chat's: the bar on the prompts' line is the page's own (`mcButtonCalloutBar` at (91, 645)), which in German reaches
+    // 788 on 4:3, past the strip's left edge. It takes the bumpers, which those pages leave free: left for
+    // the Events page, right for the join (they take A, B, X, Y, the D-pad and the left stick; the dock takes SELECT).
+    // A layer shows one view, so it stands on the ride's leaderboard's (depth 9: over the feed and the dock, under the
+    // popups), which the disc's navigation loads in the Gameplay HUD state only. The console's pages had neither.
+    "views/ava_feedevents.json",
     // PORT(choice): the port's Options list has 10 rows (12 with the network, one more while a package has a menu) and
     // shows 8, where the disc's `SettingsMenu` (5 rows, `MAX_VISIBLE_MENU_ROWS`) places no scroll bar; 8 rows of the
     // menu's 60-px cells, 10 overlapping, make `ListMenu.RedrawPanel`'s panel 8 · 60 − 7 · 10 + 5 − 14 = 401 px high,
@@ -102,6 +122,21 @@ pub const FILES: &[(&str, &str)] = port_files![
     // has no camera.
     "viewmodels/datadefinitions/avaphotopause.dd",
     "viewmodels/datadefinitions/avascreenback.dd",
+    // PORT(choice): the prompt is a view of the port's own over the quit's loading screen (`ava_quitback`, no
+    // provider, loaded by the overlay's root region `avaquitback` on `ava_quitback_enable` while the way out listens):
+    // one callout, the disc's back glyph with `TXT_BACK`, at (1080, 544), right of the picture and 11 px above the Pro
+    // Tip band (`equipmentloading.gfx`: the band from y 583 across the stage holds the bottom left where the port's
+    // screens put their callouts, (90, 634); the tips' texts and controls reach y 560 on the left; the busy icon's
+    // "Loading" stands in the band's right end), moved 136 px left on 4:3 as the disc's right-hand clips; on the
+    // layer of the NIS prompt (`LAYER_HUD_NISPROMPT`, below the popups'), which the quit staging's own entry turns off
+    // (`invoke(nisprompt_disable)`) and only a level's HUD uses; a layer holds one view. The loading screen has no
+    // prompt of its own (`equipmentloading.gfx` names no callout bar), and the console no way out there.
+    "views/ava_quitback.json",
+    // PORT(choice): the drop screen's "Share Event" is a view of the port's own over the disc's `globaldrop`: one
+    // callout, the left bumper, at (96, 594), a row above that screen's own bar (y 634: the credit pack, the gamer
+    // card), on the layer of the ride's boost notification, which no menu uses. The console had no links.
+    "views/ava_shareevent.json",
+    "viewmodels/avaquitback.vm",
     "popups/ava_mods_confirm.pop",
     "popups/ava_mods_message.pop",
     // PORT(choice): what a newly found package may do is told once on the Project Avalanche menu in a one-button
@@ -111,6 +146,9 @@ pub const FILES: &[(&str, &str)] = port_files![
     "viewmodels/avakeyboard.vm",
     "viewmodels/avahub.vm",
     "viewmodels/avamaps.vm",
+    "viewmodels/avaevents.vm",
+    "viewmodels/avafeedevents.vm",
+    "viewmodels/avashareevent.vm",
     "viewmodels/avacredits.vm",
     "viewmodels/avaoptions.vm",
     "viewmodels/avaoptionspage.vm",
@@ -120,6 +158,9 @@ pub const FILES: &[(&str, &str)] = port_files![
     "viewmodels/datadefinitions/avakeyboard.dd",
     "viewmodels/datadefinitions/avahub.dd",
     "viewmodels/datadefinitions/avamaps.dd",
+    "viewmodels/datadefinitions/avaevents.dd",
+    "viewmodels/datadefinitions/avafeedevents.dd",
+    "viewmodels/datadefinitions/avashareevent.dd",
     "viewmodels/datadefinitions/avamainmenu.dd",
     "viewmodels/datadefinitions/avacredits.dd",
     "viewmodels/datadefinitions/avaoptions.dd",
@@ -133,7 +174,52 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_settings_newer.pop",
     "popups/ava_hud_settings_broken.pop",
     "popups/ava_hud_settings_newer.pop",
+    // PORT(choice): signing in to RiderNet from the game (round rnglue1): the offline gate's prompt (title RiderNet, the
+    // port's words, the disc's `TXT_SIGN_IN` and `TXT_CANCEL`), the wait (the port's words, `TXT_CANCEL`) and the
+    // message of a sign-in that did not finish (the port's words, `TXT_OK`), raised on the main menu's state
+    // (`nav/overlay.json`'s `MainMenu` transitions); in every language the port's English words, as every port popup
+    // has them. The console's gate (`fe_online_user_required_gate.pop`) asked for an Xbox Live account and had one OK.
+    "popups/ava_ridernet_signin.pop",
+    "popups/ava_ridernet_wait.pop",
+    "popups/ava_ridernet_message.pop",
+    // PORT(choice): a suspended RiderNet account's popup (round rnmod1): title RiderNet, the disc's
+    // `TXT_ONLINE_ACCOUNT_BANNED` with the staff's reason and the suspension's end (the port's English words), the
+    // disc's `TXT_OK`; raised on `main` (`nav/overlay.json`: over any screen, as the login that the service refused
+    // can run from the boot, the main menu or the reconnect route). The console's `loginerror` screen showed the disc's
+    // text alone with one row.
+    "popups/ava_ridernet_account.pop",
+    // PORT(choice): RiderNet's friends on the friends screen (round rnfriends2) and the wall menu (rnwall1): a card per
+    // player (a friend: Remove; a received request: Accept, Decline; a sent request: Withdraw; any other player: the
+    // disc's `TXT_SEND_FRIEND_REQUEST`; each with the disc's `TXT_BACK`) and the outcome's message (`TXT_OK`), title
+    // "SSX Rivals", raised on `ActivityFeedEnabled` (`nav/overlay.json`: the parallel state above the friends page and
+    // the wall menus, so one popup comes up), the port's English words in every language. The console showed Xbox
+    // Live's gamer card and friend request UI (0x82385650 → op 0x824A5410).
+    "popups/ava_friends_card_friend.pop",
+    "popups/ava_friends_card_pending.pop",
+    "popups/ava_friends_card_sent.pop",
+    "popups/ava_friends_card_potential.pop",
+    "popups/ava_friends_message.pop",
+    // PORT(choice): a ride in a custom event the service withdrew ends with the port's message (round rnwithdrawtell1):
+    // title and body the port's English words in every language (`TXT_AVA_EVENT_REMOVED_TITLE`,
+    // `TXT_AVA_EVENT_REMOVED`), the disc's `TXT_OK`, raised on `Gameplay` over every popup (`nav/overlay.json`), its OK
+    // the gameplay's quit for a disconnection. The console had no withdrawal.
+    "popups/ava_event_removed.pop",
+    // PORT(choice): joining a live event from outside its screens and sharing one (round rnjoin1): the question before a
+    // run or a server is left (No by default) and the messages, title the disc's "Global Events", bodies the port's
+    // words, raised on `main`. The console joined events from its own screens alone.
+    "popups/ava_join_confirm.pop",
+    "popups/ava_join_message.pop",
     "strings/eng_us.json",
+    // PORT(choice): the port's texts are English in every language but where a language's own file words one: the
+    // fourth size of a custom event, Public (`TXT_AVA_PUBLIC`), stands in the disc's create screen among its translated
+    // options, RiderNet's Events page and strip among the disc's translated pages, and RiderNet's chat
+    // (`TXT_AVA_RNCHAT_*`) with the quick lines, which each game shows in its own language, on the disc's translated
+    // event screens and HUD, so each of the disc's six languages has their words. The disc has no such texts.
+    "strings/fre_fr.json",
+    "strings/ger_de.json",
+    "strings/spa_es.json",
+    "strings/ita_it.json",
+    "strings/jpn_jp.json",
     "credits.json",
     "third_party.json",
 ];
@@ -174,9 +260,11 @@ pub const NET_FILES: &[(&str, &str)] = port_files![
     // columns cut at their field's edge; the disc has no such list.
     "views/ava_players.json",
     "views/ava_chat.json",
+    "views/ava_chat_entry.json",
     "views/ava_quickchat.json",
     "viewmodels/avaplayers.vm",
     "viewmodels/avachat.vm",
+    "viewmodels/avachatentry.vm",
     "viewmodels/avaquickchat.vm",
     "viewmodels/datadefinitions/avaplayers.dd",
     "viewmodels/datadefinitions/avachat.dd",
@@ -265,6 +353,18 @@ pub fn builtin_strings() -> Result<Vec<(String, String)>> {
     parse_strings(&path, &read_text(&files::PortFiles, &path)?)
 }
 
+pub fn builtin_strings_in(language: crate::game::loc::Language) -> Result<Vec<(String, String)>> {
+    let english = builtin_strings()?;
+    if language == crate::game::loc::Language::English {
+        return Ok(english);
+    }
+    let path = format!("{ROOT}strings/{}.json", language.file());
+    let mut own = parse_strings(&path, &read_text(&files::PortFiles, &path)?)?;
+    let named: std::collections::HashSet<String> = own.iter().map(|(key, _)| key.clone()).collect();
+    own.extend(english.into_iter().filter(|(key, _)| !named.contains(key)));
+    Ok(own)
+}
+
 pub fn parse_extensions(path: &str, text: &str) -> Result<Vec<(String, Vec<String>)>> {
     let root = json::parse(text, &crate::author::limits::JSON)
         .map_err(|e| anyhow::anyhow!("{path}: {}: {}", e.pos, e.message))?;
@@ -348,6 +448,9 @@ impl crate::game::GameUi {
         self.nav = crate::game::nav::Nav::from_json(&chart)?;
         let path = format!("{ROOT}strings/eng_us.json");
         port.strings = parse_strings(&path, &read_text(files, &path)?)?;
+        for (key, text) in &builtin_strings_in(self.loc.language)? {
+            self.loc.add_port_string(key, text)?;
+        }
         for (key, text) in &port.strings {
             self.loc.add_port_string(key, text)?;
         }
@@ -362,7 +465,7 @@ impl crate::game::GameUi {
             port.layouts.push(Layout::parse(&path, &read_text(files, &path)?).map_err(anyhow::Error::msg)?);
         }
         fe.ava.hub.on = true;
-        fe.ava.intro.on = true;
+        crate::game::fe::ava::intro::turn_on(fe, &mut self.values);
         self.port = Some(port);
         Ok(())
     }
@@ -456,7 +559,8 @@ impl crate::game::GameUi {
             let mut opened = false;
             self.fe_call(|fe, env| {
                 use crate::game::fe::ava::session::chat;
-                opened = if quick { chat::open_quick(fe, env) } else { chat::open_text(fe, env) };
+                let line = fe.ava.options.kept.chat.typing == crate::game::fe::ava::chat_settings::Typing::PcKeyboard;
+                opened = if quick { chat::open_quick(fe, env) } else { chat::open_text(fe, env, line) };
             });
             opened
         }
@@ -465,6 +569,19 @@ impl crate::game::GameUi {
             let _ = quick;
             false
         }
+    }
+
+    #[cfg(feature = "net")]
+    pub fn chat_pad_key(
+        &mut self,
+        dpad_taken: bool,
+        before_start: bool,
+    ) -> crate::game::fe::ava::session::chat::PadKey {
+        let Some(fe) = self.fe.as_mut() else { return Default::default() };
+        let chat = &mut fe.ava.session.chat;
+        chat.dirty |= chat.waiting != before_start;
+        (chat.dpad_taken, chat.waiting) = (dpad_taken, before_start);
+        chat.pad_key()
     }
 
     pub fn chat_held(&self) -> bool {
@@ -723,6 +840,29 @@ mod tests {
         assert!(loc.add_port_string("TXT_AVA_X", "x").is_err());
     }
 
+    #[test]
+    fn a_language_s_own_words_come_before_the_english_ones() {
+        use crate::game::loc::{Language, Localization};
+        let english: std::collections::BTreeMap<String, String> = builtin_strings().unwrap().into_iter().collect();
+        let translated = |k: &str| k.starts_with("TXT_AVA_RNCHAT_") || k.starts_with("TXT_AVA_QUICK_");
+        let words = ["Public", "Public", "Öffentlich", "Público", "Pubblico", "公開"];
+        for (language, word) in Language::ALL.into_iter().zip(words) {
+            let strings = builtin_strings_in(language).unwrap();
+            assert_eq!(strings.len(), english.len(), "{language:?}: each key once");
+            let mut loc = Localization::empty(language);
+            for (k, t) in &strings {
+                let e = english.get(k).unwrap_or_else(|| panic!("{language:?}: {k}"));
+                assert_eq!(t.matches("%1s").count(), e.matches("%1s").count(), "{language:?}: {k}");
+                let own = language == Language::English || t != e || t == "Hi!";
+                assert!(!translated(k) || own, "{language:?}: {k} is not translated");
+                loc.add_port_string(k, t).unwrap();
+            }
+            assert_eq!(loc.text("TXT_AVA_PUBLIC"), word);
+            assert_eq!(loc.text("TXT_AVA_PUBLIC_EVENTS_OFF"), english["TXT_AVA_PUBLIC_EVENTS_OFF"]);
+            assert_eq!(loc.text("TXT_AVA_OPT_WINDOW"), english["TXT_AVA_OPT_WINDOW"]);
+        }
+    }
+
     fn xbox_button(text: &str) -> Option<String> {
         let mut words: Vec<(&str, usize)> = Vec::new();
         let mut start = None;
@@ -773,7 +913,7 @@ mod tests {
             assert_eq!(xbox_button(shown), None, "{key}: {shown:?}");
         }
         assert!(KEYBOARD.iter().all(|k| xbox_button(&strings[*k]).is_some()), "the keyboard lines' exception is used");
-        assert_eq!(worded.len(), 31, "{worded:?}");
+        assert_eq!(worded.len(), 33, "{worded:?}");
         assert_eq!(xbox_button("Press Y on a server").as_deref(), Some("Y"));
         assert_eq!(xbox_button("LB/RB: part").as_deref(), Some("LB"));
         assert_eq!(xbox_button("A: take").as_deref(), Some("A"));
@@ -911,7 +1051,13 @@ mod tests {
             if let Some(c) = &l.logic.callouts
                 && !["ava_keyboard", "ava_quickchat", "ava_hudlayout"].contains(&l.view.as_str())
             {
-                assert_eq!(at(&c.target), Some((90.0, 634.0)), "{view}");
+                let place = match l.view.as_str() {
+                    "ava_quitback" => (1080.0, 544.0),
+                    "ava_feedevents" => (889.0, 602.0),
+                    "ava_shareevent" => (96.0, 594.0),
+                    _ => (90.0, 634.0),
+                };
+                assert_eq!(at(&c.target), Some(place), "{view}");
             }
             let table = at("mcTablePanel").is_some();
             for b in &l.logic.scrollbars {
@@ -985,7 +1131,7 @@ mod tests {
                 cells += 1;
             }
         }
-        assert_eq!(cells, if cfg!(feature = "net") { 7 } else { 4 }, "own cells");
+        assert_eq!(cells, if cfg!(feature = "net") { 8 } else { 5 }, "own cells");
     }
 
     #[test]
@@ -1042,6 +1188,22 @@ mod tests {
             }
         }
         assert!(checked > 0);
+    }
+
+    #[test]
+    fn no_two_port_views_share_a_symbols_name() {
+        let files = files::PortFiles;
+        let mut owners = std::collections::HashMap::new();
+        for (path, _) in all_files() {
+            let Some(view) = path.strip_prefix("views/") else { continue };
+            let l = Layout::parse(view, &read_text(&files, &format!("{ROOT}{path}")).unwrap()).unwrap();
+            for s in &l.symbols {
+                if let Some(other) = owners.insert(s.name.clone(), view) {
+                    panic!("{} is a symbol of {other} and of {view}", s.name);
+                }
+            }
+        }
+        assert!(owners.len() > 10);
     }
 
     #[test]

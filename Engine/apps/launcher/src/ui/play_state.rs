@@ -19,10 +19,14 @@ pub enum PlayState {
     Running,
     Failed,
     UpdFailed,
+    TitleUpdate,
+    TuDownloading,
+    TuInstalling,
+    TuFailed,
 }
 
 impl PlayState {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 17] = [
         Self::Setup,
         Self::Extracting,
         Self::Repair,
@@ -36,6 +40,10 @@ impl PlayState {
         Self::Running,
         Self::Failed,
         Self::UpdFailed,
+        Self::TitleUpdate,
+        Self::TuDownloading,
+        Self::TuInstalling,
+        Self::TuFailed,
     ];
 
     pub fn name(self) -> &'static str {
@@ -53,6 +61,10 @@ impl PlayState {
             Self::Running => "running",
             Self::Failed => "failed",
             Self::UpdFailed => "updfailed",
+            Self::TitleUpdate => "titleupdate",
+            Self::TuDownloading => "tudownloading",
+            Self::TuInstalling => "tuinstalling",
+            Self::TuFailed => "tufailed",
         }
     }
 
@@ -72,6 +84,8 @@ pub enum Action {
     OpenLog,
     RetryUpdate,
     CopyReason,
+    InstallTuFile,
+    CancelTuDownload,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +123,8 @@ pub struct View {
     pub version: String,
     pub channel: String,
     pub setup: bool,
+    pub update_step: bool,
+    pub update_note: Option<String>,
 }
 
 // PORT(choice): the approved mockup's sample values for `--state` (app.js `STATES`, `CH.Release`, `NEXT.Release`):
@@ -143,6 +159,8 @@ impl View {
             version: cur.into(),
             channel: SAMPLE_CHANNEL.into(),
             setup: false,
+            update_step: false,
+            update_note: None,
         };
         let update = "UPDATE · 112 MB".to_owned();
         match state {
@@ -231,8 +249,63 @@ impl View {
                 ];
                 (v.warn, v.status) = (true, "Update not installed".into());
             }
+            PlayState::TitleUpdate | PlayState::TuDownloading | PlayState::TuInstalling | PlayState::TuFailed => {
+                let step = match state {
+                    PlayState::TuDownloading => TuStep::Downloading { received: 3_913_728, total: 9_318_400 },
+                    PlayState::TuInstalling => TuStep::Installing,
+                    PlayState::TuFailed => TuStep::Failed(
+                        "XboxUnity could not be reached. Check the internet connection and try again.".into(),
+                    ),
+                    _ => TuStep::Offer,
+                };
+                tu_step(&mut v, &step);
+            }
         }
         v
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TuStep {
+    Offer,
+    Downloading { received: u64, total: u64 },
+    Installing,
+    Failed(String),
+}
+
+pub fn tu_step(v: &mut View, step: &TuStep) {
+    use crate::tu_words as w;
+    let size = megabytes(crate::tu_download::TU_3_02.size);
+    let offer = format!("DOWNLOAD 3.02 \u{b7} {size}");
+    (v.update_step, v.warn, v.status, v.notice) = (true, true, w::STATUS.into(), false);
+    let file = Span::Link(w::FROM_FILE.into(), Action::InstallTuFile);
+    match step {
+        TuStep::Offer => {
+            (v.state, v.label, v.glyph, v.fill) = (PlayState::TitleUpdate, offer, Glyph::Download, Fill::Solid);
+            v.sub = vec![Span::Text(w::OFFER.into()), file];
+        }
+        TuStep::Downloading { received, total } => {
+            let fraction = if *total == 0 { 0.0 } else { (*received as f32 / *total as f32).clamp(0.0, 1.0) };
+            let pct = (*received).min(*total) * 100 / (*total).max(1);
+            (v.state, v.label, v.glyph, v.fill) =
+                (PlayState::TuDownloading, format!("DOWNLOADING {pct} %"), Glyph::None, Fill::Progress(fraction));
+            v.sub = vec![
+                Span::Text(format!("{} \u{b7} ", w::progress(*received, *total))),
+                Span::Link("Cancel".into(), Action::CancelTuDownload),
+            ];
+            v.status = "Downloading title update 3.02 from XboxUnity".into();
+        }
+        TuStep::Installing => {
+            (v.state, v.label, v.glyph, v.fill) =
+                (PlayState::TuInstalling, "INSTALLING 3.02\u{2026}".into(), Glyph::None, Fill::Progress(1.0));
+            v.sub = vec![Span::Text(w::INSTALLING.into())];
+            v.status = "Installing title update 3.02".into();
+        }
+        TuStep::Failed(text) => {
+            (v.state, v.label, v.glyph, v.fill, v.notice) =
+                (PlayState::TuFailed, offer, Glyph::Download, Fill::Solid, true);
+            v.sub = vec![Span::Bold(text.clone()), Span::Text(" ".into()), file];
+        }
     }
 }
 
@@ -349,6 +422,11 @@ impl Launcher {
             v.status = format!("Installing {next}");
             return v;
         }
+        if let Some((step, note)) = self.tu_step_now() {
+            tu_step(&mut v, &step);
+            v.update_note = note;
+            return v;
+        }
         if let Some(done) = self.failed_view(&mut v) {
             return done;
         }
@@ -396,6 +474,28 @@ impl Launcher {
             _ => {}
         }
         v
+    }
+
+    fn tu_step_now(&self) -> Option<(TuStep, Option<String>)> {
+        if !self.tu_needed() {
+            return None;
+        }
+        if let Some(download) = &self.tu.download {
+            let watch = download.watch();
+            let step = match watch.installing() {
+                true => TuStep::Installing,
+                false => TuStep::Downloading { received: watch.received(), total: crate::tu_download::TU_3_02.size },
+            };
+            return Some((step, None));
+        }
+        if self.tu.install.is_some() || (self.tu.reading() && self.tu.message.is_some()) {
+            return Some((TuStep::Installing, None));
+        }
+        if let Some(failure) = &self.tu.download_failed {
+            let (text, detail) = crate::tu_words::failure(failure);
+            return Some((TuStep::Failed(text), detail));
+        }
+        Some((TuStep::Offer, self.tu.message.as_ref().map(|(_, text)| text.clone())))
     }
 
     fn data_view(&self, v: &mut View) -> Option<View> {
@@ -535,6 +635,12 @@ mod tests {
         assert!(View::sample(PlayState::Downloading).pause);
         assert!(View::sample(PlayState::Failed).notice && View::sample(PlayState::UpdFailed).notice);
         assert_eq!(View::sample(PlayState::Updated).version, "v0.4.5");
+        for s in [PlayState::TitleUpdate, PlayState::TuDownloading, PlayState::TuInstalling, PlayState::TuFailed] {
+            assert!(View::sample(s).update_step && !View::sample(s).setup, "{s:?}");
+        }
+        assert!(View::sample(PlayState::TuFailed).notice && !View::sample(PlayState::TitleUpdate).notice);
+        assert_eq!(View::sample(PlayState::TitleUpdate).label, "DOWNLOAD 3.02 \u{b7} 9 MB");
+        assert_eq!(View::sample(PlayState::TuDownloading).label, "DOWNLOADING 42 %");
     }
 
     #[test]

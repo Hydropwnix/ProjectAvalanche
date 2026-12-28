@@ -1,0 +1,11 @@
+{
+	"actions":
+		[
+			{ "viewname": "A_AvaFeedEventsJoin", "actionname": "A_AvaFeedEventsJoin" },
+			{ "viewname": "A_AvaFeedEventsList", "actionname": "A_AvaFeedEventsList" }
+		],
+	"data":
+		[
+			{ "viewname": "ava_feed_events", "type": "object", "dpname": "dp_ava_feed_events" }
+		]
+}

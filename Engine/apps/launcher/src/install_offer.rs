@@ -338,11 +338,14 @@ impl Removal {
 }
 
 pub fn set_links(launcher: &Path, on: bool) -> Result<(), String> {
-    use crate::link_handler::{self, Status};
-    match (on, link_handler::status()) {
-        (true, _) => link_handler::register_for(launcher).map(drop),
-        (false, Status::Ours) => link_handler::unregister().map(drop),
-        (false, _) => Ok(()),
+    use crate::link_handler::{DISCORD_JOIN, GAME_LINKS, Status};
+    if DISCORD_JOIN.status() == Status::Ours {
+        DISCORD_JOIN.register_for(launcher)?;
+    }
+    match GAME_LINKS.status() {
+        _ if on => GAME_LINKS.take_for(launcher).map(drop),
+        Status::Ours => GAME_LINKS.unregister().map(drop),
+        _ => Ok(()),
     }
 }
 

@@ -15,7 +15,7 @@ const DP_LIST: &str = "dp_debug_menu";
 impl GameUi {
     pub(in crate::game) fn hub_panel(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player) {
         let Some(fe) = self.fe.as_ref() else { return };
-        if !fe.hidden.get("main").is_some_and(|h| h.contains("ridernet")) {
+        if !fe.menu.active || fe.menu.items.iter().any(|it| it.rider_net) {
             return;
         }
         let Some(path) = self.store.subscribers.iter().find(|s| s.dp == DP_LIST).map(|s| s.path.clone()) else {
@@ -65,7 +65,7 @@ fn number(cx: &mut Ctx, class: &str, name: &str) -> Option<f64> {
     n.is_finite().then_some(n)
 }
 
-// PORT(choice): with the RiderNet entry hidden the panel is sized as `MainMenu.RepositionElements` (views/mainmenu.gfx
+// PORT(choice): without the RiderNet row the panel is sized as `MainMenu.RepositionElements` (views/mainmenu.gfx
 // 0x1009..0x1255) sizes it, its last row a full cell: rows (n − 1) · MainMenuCell.DEFAULT_HEIGHT (80) + the last row,
 // spaced (n − 1) · ROW_SPACING (−10), from mcMenu._y + PANEL_TO_ROW_GAP (5); then by mSponsoredEventType the panel's
 // end (+ PANEL_TO_ROW_GAP_BOTTOM −14; or the sponsored item below at + MENU_TO_PANEL_GAP 4 / its own offset and

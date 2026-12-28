@@ -34,7 +34,7 @@ pub(super) fn provider(ctx: &Ctx, lua: &Lua, a: Args) -> Result<Vec<Ret>, ApiErr
 }
 
 // PORT(choice): a data object's value is copied as a remote event's (`ValueLimits::REMOTE`: 64 KiB, strings of 64 KiB,
-// nested 16 deep) without elements, the movie bridge's caps on one call (`ssx_ui::avm1::bridge::caps`); the console's
+// nested 16 deep) without elements, the movie bridge's caps on one call (`ssx_gfx::avm1::bridge::caps`); the console's
 // providers are the game's C++.
 const VALUE_LIMITS: ValueLimits = ValueLimits { elements: false, ..ValueLimits::REMOTE };
 

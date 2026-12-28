@@ -260,7 +260,28 @@ def a_new_install(pc: Pc) -> None:
     untouched(before, pc.all(), (folder,))
     expect("the start menu", pc.here(pc.programs + r"\Project Avalanche.lnk").is_file(), True)
     expect("the list of apps", pc.value("DisplayVersion"), pc.build["version"])
+    expect("links", folder in (pc.value(DEFAULT, LINK_KEY + r"\shell\open\command") or ""), True)
+
+
+@trial
+def links_the_player_does_not_want(pc: Pc) -> None:
+    """Unticked, the links stay off and the choice is kept: installing again without a word does not turn them on."""
+    folder = TRIAL + r"\Games\PA"
+    player_files(pc)
+    expect("exit code", pc.install(folder, "/MERGETASKS=!links"), 0)
     expect("links", pc.value("URL Protocol", LINK_KEY), None)
+    expect("the choice", json.loads(pc.here(pc.player + r"\settings.json").read_bytes()).get("game_links"), False)
+    expect("exit code", pc.install(folder), 0)
+    expect("links", pc.value("URL Protocol", LINK_KEY), None)
+
+
+@trial
+def links_of_another_program(pc: Pc) -> None:
+    """Another program's links stay its own, though ours are ticked."""
+    command = r'"C:\Other\other.exe" "%1"'
+    pc.run(["reg", "add", LINK_KEY + r"\shell\open\command", "/ve", "/d", command, "/f"])
+    expect("exit code", pc.install(TRIAL + r"\Games\PA"), 0)
+    expect("links", pc.value(DEFAULT, LINK_KEY + r"\shell\open\command"), command)
 
 
 @trial

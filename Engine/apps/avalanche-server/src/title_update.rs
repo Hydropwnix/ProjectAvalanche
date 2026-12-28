@@ -7,9 +7,10 @@ use ssx_net_proto::TitleUpdate;
 
 use crate::config::Config;
 
-// PORT(choice): the default folder is `Title Updates` below `--data` (the game's `DLC/Title Updates` name), used when
-// it exists (no folder: no title update); a configured folder must exist. The console's title updates were installed
-// by the system, and Xbox Live required the newest before a session (the service's rule; not decoded).
+// PORT(choice): the default folder is `Title Updates` below `--data` (the game's `DLC/Title Updates` name), read when
+// it exists (no folder: no title update, which a server with its rules data refuses, `require_3_02`); a configured
+// folder must exist. The console's title updates were installed by the system, and Xbox Live required the newest before
+// a session (the service's rule; not decoded).
 pub const DEFAULT_FOLDER: &str = tu::TU_DIR;
 
 #[derive(Clone, Debug)]
@@ -62,6 +63,20 @@ impl ServerTitleUpdate {
         Self { state: None, set: None, folder }
     }
 
+    pub fn require_3_02(&self) -> Result<(), String> {
+        let why = match &self.set {
+            Some(set) => match tu::require_3_02(set) {
+                Ok(_) => return Ok(()),
+                Err(why) => why,
+            },
+            None => format!("title update 3.02 is not installed ({} does not exist)", self.folder.display()),
+        };
+        Err(format!(
+            "[data] title_update: {why}. The server runs as SSX's title update 3.02, as every player's game does: \
+             install it with `avalanche-server install-title-update <its package file, or a folder or .zip with it>`"
+        ))
+    }
+
     pub fn mount(&self) {
         if let Some(set) = &self.set {
             tu::set_active(Arc::clone(set));
@@ -90,5 +105,55 @@ impl ServerTitleUpdate {
             out.extend(set.line_strings());
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(version: u32) -> tu::TuEntry {
+        tu::TuEntry {
+            folder: format!("tu-{version:04x}"),
+            root: PathBuf::from(format!("Title Updates/tu-{version:04x}")),
+            name: String::new(),
+            enabled: true,
+            target_version: version,
+            id: [1; 32],
+            identity: None,
+            build_date: tu::BuildDate::NoDiscHeader,
+            has_patch: version == tu::REQUIRED_VERSION,
+            members: 0,
+            bytes: 0,
+            ready: true,
+        }
+    }
+
+    fn with(version: u32) -> ServerTitleUpdate {
+        let set = TuSet {
+            root: PathBuf::from("Title Updates"),
+            entries: vec![entry(version)],
+            applied: Some(0),
+            ..TuSet::default()
+        };
+        ServerTitleUpdate { state: None, set: Some(Arc::new(set)), folder: PathBuf::from("Title Updates") }
+    }
+
+    #[test]
+    fn a_server_runs_as_3_02() {
+        assert_eq!(with(tu::REQUIRED_VERSION).require_3_02(), Ok(()));
+        let why = ServerTitleUpdate::none(PathBuf::from("data/Title Updates")).require_3_02().unwrap_err();
+        assert!(
+            why.starts_with(
+                "[data] title_update: title update 3.02 is not installed (data/Title Updates does not exist)."
+            ),
+            "{why}"
+        );
+        assert!(
+            why.ends_with("`avalanche-server install-title-update <its package file, or a folder or .zip with it>`"),
+            "{why}"
+        );
+        let why = with(0x0102).require_3_02().unwrap_err();
+        assert!(why.starts_with("[data] title_update: title update 3.02 is not installed in Title Updates."), "{why}");
     }
 }

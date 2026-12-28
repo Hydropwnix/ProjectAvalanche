@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use eframe::egui;
+use ssx_assets::content::GameContent;
 use ssx_assets::content::mods::{self, EnabledEntry, EnabledList, ModFolder, ModsReport};
-use ssx_assets::content::{GameContent, modtool};
 use ssx_content::install::InstallError;
 use ssx_content::{ContentId, Layer, Registry};
 use ssx_files::newer::Syntax;
@@ -311,7 +311,7 @@ pub enum InstallFail {
 }
 
 pub fn install_now(package: &Path, app_dir: &Path, replace: bool) -> Result<InstalledNow, InstallFail> {
-    let done = match modtool::install(package, app_dir, replace, false) {
+    let done = match ssx_modtool::install(package, app_dir, replace, false) {
         Ok(done) => done,
         Err(e) => {
             return Err(match e.downcast_ref::<InstallError>() {
@@ -331,7 +331,7 @@ pub fn install_now(package: &Path, app_dir: &Path, replace: bool) -> Result<Inst
     if let (Some(told), Some(key)) = (done.manifest.told(), done.manifest.told_key()) {
         lines.push(format!("What it can do: {told}"));
         let settings = app_dir.join("settings.json");
-        if let Err(e) = ssx_assets::mods_told::record(&settings, &r.name, &key) {
+        if let Err(e) = ssx_config::mods_told::record(&settings, &r.name, &key) {
             lines.push(format!("(the game will tell it again: {e})"));
         }
     }
@@ -393,12 +393,12 @@ mod remarks_tests {
 mod install_tests {
     use std::path::Path;
 
-    use ssx_assets::content::modtool::{self, Template, new_package};
     use ssx_content::check::Severity;
+    use ssx_modtool::{Template, new_package};
 
     #[test]
     fn a_manual_install_over_an_index_folder_drops_its_record() {
-        use ssx_assets::content::modtool::{Template, new_package};
+        use ssx_modtool::{Template, new_package};
 
         use super::ModsPage;
         use crate::mods_record::{Record, Records};
@@ -437,7 +437,7 @@ mod install_tests {
         let _ = std::fs::remove_dir_all(&root);
         let package = new_package("glow", Template::Shader, &root.join("src"), Path::new("")).expect("the template");
         let app = root.join("app");
-        let done = modtool::install(&package, &app, false, false).expect("installed");
+        let done = ssx_modtool::install(&package, &app, false, false).expect("installed");
         let accepted = done.findings.iter().any(|f| {
             f.severity == Severity::Note
                 && f.file == "shaders/glow.wgsl"

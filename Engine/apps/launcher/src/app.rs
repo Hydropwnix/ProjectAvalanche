@@ -48,6 +48,7 @@ pub struct Launcher {
     pub save_exists: bool,
     pub profiles: crate::profile_list::ProfilesPage,
     pub backups: crate::backup::Page,
+    pub account: crate::account::AccountPage,
     pub files_frame: Option<u64>,
     pub save_synced: bool,
     pub dlc_root: PathBuf,
@@ -89,8 +90,8 @@ pub struct Launcher {
     pub auto_launch_pending: bool,
     pub auto_play_pending: bool,
     pub link: Option<String>,
-    pub link_note: Option<String>,
-    pub link_status: Option<crate::link_handler::Status>,
+    pub game_links: crate::link_handler::LinkSwitch,
+    pub discord_join: crate::link_handler::LinkSwitch,
     pub forced_hover: Option<String>,
     pub nav_dump: Option<PathBuf>,
     pub redesign: ui::shell::Redesign,
@@ -162,6 +163,7 @@ impl Launcher {
             save_path: None,
             profiles: Default::default(),
             backups: Default::default(),
+            account: Default::default(),
             files_frame: None,
             save_synced: true,
             dlc_root: DlcPage::root(&app_dir),
@@ -203,8 +205,8 @@ impl Launcher {
             auto_launch_pending: false,
             auto_play_pending: false,
             link: None,
-            link_note: None,
-            link_status: None,
+            game_links: Default::default(),
+            discord_join: Default::default(),
             forced_hover: None,
             nav_dump: None,
             redesign: ui::shell::Redesign::default(),
@@ -368,6 +370,12 @@ impl Launcher {
         }
         if self.updates.as_ref().is_some_and(Updates::changing) || crate::updater::start::half_done() {
             self.launch_error = Some("not started: an update is being put in place. Start the launcher again".into());
+            return;
+        }
+        if program.is_game()
+            && let Some(why) = self.tu_blocker()
+        {
+            self.launch_error = Some(why.into());
             return;
         }
         if !inv.program.is_file() {

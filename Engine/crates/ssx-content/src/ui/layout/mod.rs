@@ -4,15 +4,15 @@ mod logic;
 mod read;
 
 pub use format::{
-    Align, CellDef, CellLook, Child, ChildKind, ImportDef, LAYERS, Layout, Owner, RectDef, SymbolDef, TextDef,
-    valid_component_url,
+    Align, CellDef, CellLook, Child, ChildKind, ImportDef, LAYERS, Layout, Owner, RectDef, RectForm, ShadowDef,
+    SymbolDef, TextDef, valid_component_url,
 };
 pub use logic::CELL_ICONS;
 pub use logic::ImageBinding;
 pub use logic::{
-    Base, BillboardDef, CalloutsDef, DropPanelDef, ICONS, IconDef, InputDef, InputDo, KEYS, Logic, MenuDef, MenuKind,
-    MenuOp, OnEnter, PRIORITIES, PagingDef, PanelDef, PanelHeight, SOUNDS, ScrollBarDef, SdDef, TextBinding, TextFit,
-    UI_EVENTS, VisibleBinding,
+    Base, BillboardDef, CalloutsDef, DropPanelDef, FeedDef, FeedPanel, ICONS, IconDef, InputDef, InputDo, KEYS, Logic,
+    MenuDef, MenuKind, MenuOp, OnEnter, PRIORITIES, PagingDef, PanelDef, PanelHeight, SOUNDS, ScrollBarDef, SdDef,
+    SideDef, TextBinding, TextFit, UI_EVENTS, VisibleBinding,
 };
 
 use std::fmt;

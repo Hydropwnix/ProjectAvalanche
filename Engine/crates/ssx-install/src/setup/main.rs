@@ -11,7 +11,7 @@ use ssx_install::found::{Contents, contents};
 use ssx_install::install;
 use ssx_install::machine::{self, Real};
 use ssx_install::place::{self, Asked, Kind, Place, Refusal};
-use ssx_install::{note, rights};
+use ssx_install::{links, note, rights};
 use ssx_update::disk::{Folder, Real as Disk};
 use ssx_update::types::Platform;
 
@@ -94,7 +94,7 @@ fn run(words: &[OsString]) -> Result<Said, String> {
     let platform = Platform::this().ok_or("not a system with packages")?;
     match command.to_str() {
         Some("judge") => Ok(match judge(&words, platform)? {
-            Ok(place) => Said::place(&place),
+            Ok(place) => Said::place(&place).links(links_wanted(&place)),
             Err(refusal) => Said::refusal(&refusal),
         }),
         Some("find") => Ok(Said::found(&find(platform))),
@@ -129,6 +129,14 @@ fn judge(words: &Words, platform: Platform) -> Result<Result<Place, Refusal>, St
         player_folder: player_folder.as_deref(),
     };
     Ok(place::judge(words.folder()?, &asked, &Real))
+}
+
+fn links_wanted(place: &Place) -> bool {
+    let player_folder = match &place.holds {
+        Contents::Ours(ours) if ours.portable => Some(place.folder.join("PortableData")),
+        _ => machine::player_folder(),
+    };
+    player_folder.is_none_or(|folder| links::wanted(&folder))
 }
 
 fn prepare(place: &Place, platform: Platform, parts: &BTreeMap<String, bool>, wait: Duration) -> Said {

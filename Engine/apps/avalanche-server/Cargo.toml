@@ -65,6 +65,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Stor
 ssx-core = { workspace = true, features = ["dev-master"] }
 ssx-net-join.workspace = true
 ssx-assets.workspace = true
+ssx-modtool.workspace = true
 ureq.workspace = true
 ssx-physics.workspace = true
 avalanche-master.workspace = true

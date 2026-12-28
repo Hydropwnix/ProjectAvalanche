@@ -82,7 +82,7 @@ impl Host for Player {
 }
 
 fn game_data(app: &Path) -> PathBuf {
-    let settings = ssx_assets::settings_file::read_object(&app.join(SETTINGS)).unwrap_or_default();
+    let settings = ssx_config::settings_file::read_object(&app.join(SETTINGS)).unwrap_or_default();
     let named = settings.get("game_data").and_then(|value| value.as_str()).map(PathBuf::from);
     named.unwrap_or_else(|| app.join(app_folder::copy_in::GAME_DATA))
 }

@@ -48,6 +48,38 @@ impl Executable {
         self.title_update == Some(TITLE_UPDATE_3_02)
     }
 
+    pub fn runs_head_to_head(self) -> bool {
+        self.title_update == Some(TITLE_UPDATE_3_02)
+    }
+
+    pub fn retries_query_event(self) -> bool {
+        self.title_update == Some(TITLE_UPDATE_3_02)
+    }
+
+    pub fn walks_a_gone_event_without_deletes(self) -> bool {
+        self.title_update == Some(TITLE_UPDATE_3_02)
+    }
+
+    pub fn recommends_head_to_head_events(self) -> bool {
+        self.title_update == Some(TITLE_UPDATE_3_02)
+    }
+
+    pub fn registers_game_update_time_stamp(self) -> bool {
+        self.title_update == Some(TITLE_UPDATE_3_02)
+    }
+
+    pub fn books_global_event_earnings_at_the_withdraw(self) -> bool {
+        self.title_update == Some(TITLE_UPDATE_3_02)
+    }
+
+    pub fn run_xp_by_run_bracket(self) -> bool {
+        self.title_update == Some(TITLE_UPDATE_3_02)
+    }
+
+    pub fn notified_record_tint(self) -> u32 {
+        if self.title_update == Some(TITLE_UPDATE_3_02) { 0xFF05_B8F3 } else { 0xFFFF_FFFF }
+    }
+
     pub fn build_number(self) -> Option<u32> {
         match self.title_update {
             None => Some(DISC_BUILD),
@@ -100,5 +132,11 @@ mod tests {
             assert!(!exe.classic_controls(false, false, true) && !exe.classic_controls(false, true, false));
         }
         assert_eq!(Executable { title_update: Some(0x0402) }.build_number(), None);
+    }
+
+    #[test]
+    fn only_3_02_walks_a_gone_event_without_deletes() {
+        let exes = [Executable::DISC, Executable::TITLE_UPDATE_1_02, Executable::TITLE_UPDATE_3_02];
+        assert_eq!(exes.map(Executable::walks_a_gone_event_without_deletes), [false, false, true]);
     }
 }

@@ -1,0 +1,11 @@
+The Project Avalanche intro's sound (Engine/assets/branding/intro: avalanche-v28.flac and avalanche-load.flac, compiled
+into the game) is mixed by its author from these recordings: cut, filtered, layered, looped and levelled (the intro's
+source, Avalanche_V28/audio.py, and for the longer mix hold.py, which uses cuts of 505999, 35480, 2282, 2674 and 2672
+of the same recordings); only the bass under the impact is synthesised.
+
+Mixkit sound effects 2282, 2672, 2674, 2900 and 2902 (https://mixkit.co), used under the Mixkit Sound Effects Free
+License: https://mixkit.co/license/
+
+Freesound sounds 252692, 505999, 459981, 35480, 441666, 326868, 754420, 683421 and 702903 (https://freesound.org/s/
+followed by the number), each dedicated to the public domain under the Creative Commons Zero 1.0 Universal Public
+Domain Dedication: https://creativecommons.org/publicdomain/zero/1.0/

@@ -1,0 +1,10 @@
+{
+	"title": "TXT_M_GLOBAL_EVENTS",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 1,
+	"buttons":	[
+					{"label": "TXT_YES", "event": "ava_join_confirm_yes"},
+					{"label": "TXT_NO", "event": "ava_join_confirm_no"}
+				]
+}

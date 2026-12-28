@@ -1,0 +1,18 @@
+{
+	"actions":
+		[
+			{ "viewname": "A_AvaEventsSetup", "actionname": "A_AvaEventsSetup", "argumenttype": "object" },
+			{ "viewname": "A_AvaEventsRequestData", "actionname": "A_AvaEventsRequestData", "argumenttype": "float" },
+			{ "viewname": "A_AvaEventsPage", "actionname": "A_AvaEventsPage", "argumenttype": "float" },
+			{ "viewname": "A_AvaEventsJoin", "actionname": "A_AvaEventsJoin" },
+			{ "viewname": "A_AvaEventsBack", "actionname": "A_AvaEventsBack" }
+		],
+	"data":
+		[
+			{ "viewname": "ava_events", "type": "object", "dpname": "dp_ava_events" },
+			{ "viewname": "ava_events_rows", "type": "array", "dpname": "dp_ava_events_rows" },
+			{ "viewname": "ava_events_rows_index", "type": "int", "dpname": "dp_ava_events_rows_index" },
+			{ "viewname": "ava_events_window", "type": "object", "dpname": "dp_ava_events_window" },
+			{ "viewname": "ava_events_details", "type": "object", "dpname": "dp_ava_events_details" }
+		]
+}

@@ -1,0 +1,7 @@
+{
+	"view": "ava_feedevents",
+	"dataproviders":
+	[
+		"avafeedevents"
+	]
+}

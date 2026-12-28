@@ -1,6 +1,8 @@
 #[cfg(feature = "net")]
 pub mod browser;
+pub mod chat_settings;
 pub mod credits;
+pub mod events;
 pub mod files;
 pub mod hub;
 pub mod hud_layout;
@@ -16,9 +18,12 @@ pub mod port_settings;
 pub mod profile;
 #[cfg(feature = "net")]
 pub mod resource_settings;
+pub mod ridernet;
 #[cfg(feature = "net")]
 pub mod session;
 pub mod settings_writer;
+#[cfg(feature = "net")]
+pub mod social;
 
 #[derive(Default)]
 pub struct Ava {
@@ -34,6 +39,8 @@ pub struct Ava {
     #[cfg(feature = "net")]
     pub profile_name_due: bool,
     pub maps: maps::Maps,
+    pub events: events::Events,
+    pub ridernet: ridernet::SignInFlow,
     pub hud: hud_layout::HudEditor,
     pub mods: mods::Mods,
     pub photo: photo::Photo,
@@ -43,6 +50,8 @@ pub struct Ava {
     pub filters: browser::filters::Page,
     #[cfg(feature = "net")]
     pub session: session::Session,
+    #[cfg(feature = "net")]
+    pub social: social::Social,
     pub credits: Vec<credits::Section>,
     pub third_party: credits::ThirdPartyList,
     pub glyphs: Option<std::collections::BTreeSet<char>>,
@@ -66,10 +75,14 @@ pub fn profile_name(fe: &crate::game::fe::FrontEnd) -> String {
 }
 
 pub fn shown(text: &str, glyphs: Option<&std::collections::BTreeSet<char>>) -> String {
+    let plain: String = text.chars().map(|c| if matches!(c, '<' | '>' | '&') { '?' } else { c }).collect();
+    spoken(&plain, glyphs)
+}
+
+pub fn spoken(text: &str, glyphs: Option<&std::collections::BTreeSet<char>>) -> String {
     let body: String = text
         .chars()
         .map(|c| match c {
-            '<' | '>' | '&' => '?',
             c if c.is_control() || ssx_core::text::is_hidden(c) || crate::text::isolate::is_mark(c) => '?',
             c if glyphs.map_or(c.is_ascii_graphic() || c == ' ', |g| g.contains(&c) || crate::fallback::draws(c)) => c,
             _ => '?',

@@ -91,6 +91,8 @@ fn a_place_says_what_setup_shows() {
     let said = Said::place(&place);
     let first = "answer=ok\nfolder=/Spiele/\u{dc}bung \u{96ea}\nwithin=1\nfree=7\nholds=nothing\n";
     assert_eq!(said.text(), format!("{first}strong=synced\nmild=removable\n"));
+    assert!(Said::place(&place).links(true).text().ends_with("\nlinks=on\n"));
+    assert!(Said::place(&place).links(false).text().ends_with("\nlinks=off\n"));
     assert!(Said::warned(&place).text().starts_with("answer=refused\nreason=warned\nfolder="));
     let ours =
         Ours { layout: Layout::Flat, install: None, flat_files: true, flat_parts: vec!["tools"], portable: false };
