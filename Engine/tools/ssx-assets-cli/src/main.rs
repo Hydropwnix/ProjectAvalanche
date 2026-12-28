@@ -225,6 +225,14 @@ enum Command {
         /// fails unless every drop it names is in the website's table.
         #[arg(long)]
         service_drops: Option<PathBuf>,
+        /// The installed DLC packages (the folder of `dlc.toml`), mounted as the game mounts them: their drops are
+        /// named too.
+        #[arg(long)]
+        dlc: Option<PathBuf>,
+        /// The installed title updates (`<app dir>/DLC/Title Updates`), mounted as the game mounts them: the names come
+        /// from the string table the game loads with it.
+        #[arg(long)]
+        tu: Option<PathBuf>,
     },
 }
 
@@ -530,9 +538,31 @@ fn run_tu(command: TuCommand) -> Result<()> {
 // PORT(choice): the website names drops from a table this tool writes from the player's own disc (the keys, the
 // English names of the drops, peaks and regions, the two type numbers and the ge_drop key; the user, 2026-12-23: "A
 // Dropname is not really any game data so its fine"); the console had no website.
-fn run_web_drops(data: &Path, out: Option<&Path>, service_drops: Option<&Path>) -> Result<()> {
+fn run_web_drops(
+    data: &Path,
+    out: Option<&Path>,
+    service_drops: Option<&Path>,
+    dlc: Option<&Path>,
+    tu: Option<&Path>,
+) -> Result<()> {
     use ssx_assets::web_drops;
-    let table = web_drops::build(&ssx_assets::setup::big_root(data))?;
+    let big = ssx_assets::setup::big_root(data);
+    let table = if dlc.is_none() && tu.is_none() {
+        web_drops::build(&big)?
+    } else {
+        let content = ssx_assets::content::GameContent::of(&big);
+        if let Some(root) = dlc {
+            for line in content.mount_dlc(root).lines() {
+                eprintln!("{line}");
+            }
+        }
+        if let Some(root) = tu {
+            for line in content.mount_title_update(root, &big).notes {
+                eprintln!("{line}");
+            }
+        }
+        web_drops::build_mounted(&big)?
+    };
     if let Some(path) = service_drops {
         let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         let (missing, read) = web_drops::missing_from(&table, &text);
@@ -855,8 +885,8 @@ fn run() -> Result<()> {
             }
         }
         Command::Setup { iso, out, inspect } => setup(&iso, out.as_deref(), inspect)?,
-        Command::WebDrops { data, out, service_drops } => {
-            run_web_drops(&data_dir(data), out.as_deref(), service_drops.as_deref())?
+        Command::WebDrops { data, out, service_drops, dlc, tu } => {
+            run_web_drops(&data_dir(data), out.as_deref(), service_drops.as_deref(), dlc.as_deref(), tu.as_deref())?
         }
         Command::DataCheck { data } => {
             let start = std::time::Instant::now();

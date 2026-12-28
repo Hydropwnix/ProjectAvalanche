@@ -14,6 +14,7 @@ ssx-bevy-net = { workspace = true, features = ["scripts"] }
 ssx-bevy-script = { workspace = true, features = ["net"] }
 ssx-assets.workspace = true
 ssx-config.workspace = true
+ssx-ridernet-proto.workspace = true
 ssx-core.workspace = true
 bevy.workspace = true
 anyhow.workspace = true

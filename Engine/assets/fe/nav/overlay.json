@@ -181,6 +181,18 @@
     {
       "parent": "ActivityFeed",
       "state": {
+        "name": "AvaEvents",
+        "onEnter": [
+          ["loadView", ["avaevents"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avaevents"]]
+        ]
+      }
+    },
+    {
+      "parent": "ActivityFeed",
+      "state": {
         "name": "AvaCredits",
         "onEnter": [
           ["push_dimmer_state", ["full"]],
@@ -758,6 +770,79 @@
   ],
   "transitions": [
     {
+      "state": "main",
+      "transition": {
+        "event": "ava_share_event_open",
+        "targets": [],
+        "actions": [
+          ["loadView", ["avashareevent"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_share_event_close",
+        "targets": [],
+        "actions": [
+          ["unloadView", ["avashareevent"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_confirm",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_join_confirm"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_confirm_yes",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_join_confirm"]],
+          ["do_ava_join_yes", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_confirm_no",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_join_confirm"]],
+          ["do_ava_join_no", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_message",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_join_message"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_message_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_join_message"]],
+          ["do_ava_join_ok", []]
+        ]
+      }
+    },
+    {
       "state": "bootlogo",
       "transition": {
         "event": "go_to_ava_hub",
@@ -804,6 +889,13 @@
       "transition": {
         "event": "go_to_ava_maps",
         "targets": ["AvaMaps"]
+      }
+    },
+    {
+      "state": "ActivityFeed",
+      "transition": {
+        "event": "go_to_ava_events",
+        "targets": ["AvaEvents"]
       }
     },
     {
@@ -856,6 +948,24 @@
       "transition": {
         "event": "ava_hud_examples_on",
         "targets": ["hint_example"]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_feed_events_open",
+        "actions": [
+          ["loadView", ["avafeedevents"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_feed_events_close",
+        "actions": [
+          ["unloadView", ["avafeedevents"]]
+        ]
       }
     },
     {

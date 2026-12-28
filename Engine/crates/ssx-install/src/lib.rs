@@ -1,5 +1,6 @@
 pub mod found;
 pub mod install;
+pub mod links;
 pub mod listed;
 pub mod machine;
 pub mod note;

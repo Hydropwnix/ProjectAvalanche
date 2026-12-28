@@ -1,3 +1,5 @@
+use crate::join::Join;
+
 // PORT(choice): a presence text is at most 128 bytes of UTF-8 (cut on a character boundary, "…" at the cut) and at
 // least 2 characters, else left out. Discord's Game SDK documented 128 bytes for `details`, `state`, `large_text`;
 // its API refuses a string under 2 characters; a UTF-8 byte count bounds the UTF-16 count Discord's client may count
@@ -81,6 +83,26 @@ impl AssetKey {
     }
 }
 
+pub const IMAGE_MAX: usize = 300;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image(String);
+
+impl Image {
+    pub fn asset(key: AssetKey) -> Image {
+        Image(key.0)
+    }
+
+    pub fn url(url: &str) -> Option<Image> {
+        let ok = url.len() <= IMAGE_MAX && url.strip_prefix("https://").is_some_and(|rest| !rest.is_empty());
+        (ok && url.bytes().all(|b| b.is_ascii_graphic())).then(|| Image(url.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Button {
     label: String,
@@ -109,6 +131,7 @@ pub struct Activity {
     pub end: Option<u64>,
     pub large_image: Option<AssetKey>,
     pub large_text: Option<Text>,
+    pub join: Option<Join>,
     buttons: Vec<Button>,
 }
 
@@ -122,6 +145,7 @@ impl Activity {
             end: None,
             large_image: None,
             large_text: None,
+            join: None,
             buttons: Vec::new(),
         }
     }
@@ -168,10 +192,16 @@ impl Activity {
         if let Some(t) = &self.large_text {
             assets.insert("large_text".into(), t.as_str().into());
         }
+        if let Some(cover) = self.join.as_ref().and_then(Join::cover) {
+            assets.insert("invite_cover_image".into(), cover.as_str().into());
+        }
         if !assets.is_empty() {
             a.insert("assets".into(), assets.into());
         }
-        if !self.buttons.is_empty() {
+        if let Some(join) = &self.join {
+            a.insert("party".into(), join.party());
+            a.insert("secrets".into(), join.secrets());
+        } else if !self.buttons.is_empty() {
             let buttons = self.buttons.iter().map(|b| serde_json::json!({ "label": b.label, "url": b.url }));
             a.insert("buttons".into(), buttons.collect());
         }

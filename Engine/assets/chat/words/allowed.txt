@@ -1,0 +1,109 @@
+# Words and phrases the chat filter never masks, in every language. How a line is read: README.txt beside this file.
+# A word of the lists is in these, whole or in part:
+*snigger*
+kaffir lime
+kaffir limes
+kaffir lily
+maine coon
+maine coons
+chink in
+chinks in
+spic and span
+gobbledy gook
+pussy cat
+pussy cats
+pussy willow
+pussy willows
+pussy riot
+fag end
+fag ends
+hola kike
+kike garcia
+die pute
+der pute
+eine pute
+einer pute
+guerra di troia
+cavallo di troia
+città di troia
+elena di troia
+a troia
+de troie
+à troie
+*muckefuck*
+# These hold the letters of one, and are ordinary words, names and places:
+putto
+saloppe
+Scunthorpe
+wog
+Sussex
+Essex
+Middlesex
+Penistone
+Cockermouth
+Lightwater
+Clitheroe
+assassin
+assassins
+assist
+class
+classic
+glass
+grass
+pass
+bass
+compass
+embarrass
+analysis
+cocktail
+cocktails
+peacock
+cockpit
+Hancock
+Dickens
+Dickinson
+Moby Dick
+button
+butter
+shiitake
+Matsushita
+therapist
+raccoon
+tycoon
+cocoon
+document
+circumstance
+accumulate
+Niger
+Nigeria
+Montenegro
+Schwarzenegger
+fickle
+Fotzek
+computer
+reputation
+députée
+dispute
+disputes
+retard
+retards
+en retard
+negro
+Montenegrin
+cono
+año
+años
+うまんこ
+がまんこ
+じまんこ
+まんこう
+まんこん
+まんこい
+ぱちんこ
+ぴちんこ
+パチンコ
+ワンマンコンサート
+ロマンコメディ
+ウーマンコミュニティ
+ファックス
+ビッチリ

@@ -96,6 +96,10 @@ impl LiveEvents {
         s.values.set_bool(ui::RANGE_DATA_ENABLED, false);
         s.values.set_bool(ui::DROP_DATA_ENABLED, false);
         self.cache.listener = true;
+        self.cache.shown = match selection {
+            Selection::Drop(key) => key,
+            _ => 0,
+        };
         let (drops, career) = (s.drops, s.career);
         match selection {
             Selection::Drop(key) => {
@@ -109,7 +113,7 @@ impl LiveEvents {
             }
             Selection::Range(key) => {
                 self.show_range(s, key);
-                self.cache.follow_matching(|e| sums::in_range(drops, career, e, key));
+                self.cache.follow_matching(|e| sums::in_range(drops, career, &e.drop, key));
             }
             Selection::Peak(key) => {
                 self.show_peak(s, key);

@@ -1,4 +1,7 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use ssx_assets::career::{CareerDb, DropType};
+use ssx_ridernet_proto::liveevents::EventId;
 
 use super::super::brackets::Next;
 use super::super::cache::{EventCache, Generated};
@@ -48,7 +51,7 @@ impl LiveEvents {
     }
 
     fn pending(&mut self, s: &mut Screen<'_>, key: u32) {
-        custom_events(s.values, &self.cache, s.drops, key);
+        custom_events(s.values, &mut self.cache, s.drops, key);
         let sums = sums::drop_sums(&self.cache, key, self.executable.runs_head_to_head());
         let v = &mut *s.values;
         v.set_str(ui::DROP_NAME, drop_title(s.drops, key));
@@ -107,19 +110,39 @@ impl LiveEvents {
     }
 }
 
-pub fn custom_events(values: &mut UiValues, cache: &EventCache, drops: &dyn DropRecords, drop: u32) {
+pub fn custom_events(values: &mut UiValues, cache: &mut EventCache, drops: &dyn DropRecords, drop: u32) {
     let mut keys = Vec::new();
     let mut names = Vec::new();
+    let mut events = Vec::new();
+    let strangers = cache.public_rows(drop);
+    let listed: BTreeSet<EventId> = strangers.iter().map(|(event, _)| *event).collect();
     for key in drops.order() {
         if cache.generated.parent(key) != drop {
             continue;
         }
         let drop_type = drops.record(key).map_or(DropType::None, |e| e.drop_type);
         if let Some(e) = cache.generated_entry(&drops.lookup(key), drop_type) {
+            if e.listed && (listed.contains(&e.event) || e.passing()) {
+                continue;
+            }
             keys.push(i64::from(key));
             names.push(e.name.clone());
+            events.push(e.event);
         }
     }
+    let held: BTreeMap<EventId, (u32, bool)> =
+        cache.entries.iter().rev().map(|e| (e.event, (e.drop.key(), e.listed))).collect();
+    for (event, name) in strangers {
+        let key = match held.get(&event) {
+            Some((_, false)) => continue,
+            Some((key, true)) => *key,
+            None => 0,
+        };
+        keys.push(i64::from(key));
+        names.push(name);
+        events.push(event);
+    }
+    cache.rows = events;
     values.set(ui::CUSTOM_EVENT_KEYS, UiValue::Ints(keys));
     values.set(ui::CUSTOM_EVENT_NAMES, UiValue::List(names));
 }

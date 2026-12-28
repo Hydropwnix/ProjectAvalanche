@@ -116,15 +116,15 @@ impl Validate for Queued {
 
 pub const FRAME_HEADER: &str = "ridernet-frame";
 pub const PUSHED_HEADER: &str = "ridernet-pushed";
-// PORT(choice): 300, at least as many as an honest service keeps queued for one connection at once (the service holds
+// PORT(choice): 332, at least as many as an honest service keeps queued for one connection at once (the service holds
 // its own queue limits within this bound), so one answer carries everything queued before it and the order holds
 // whatever the queue's length; 64 (the poll's MAX_ITEMS) would leave the rest of a long queue for later answers. The
 // console had one connection, which delivered every push before any later answer.
-pub const MAX_PUSHED_ITEMS: usize = 300;
+pub const MAX_PUSHED_ITEMS: usize = 332;
 // PORT(choice): MAX_PUSHED_ITEMS notifications of MAX_NOTIFICATION_BYTES each with their sequence numbers fit
-// (1 513 211 bytes), so a full queue always goes with one answer. The console's pushes were TDF on its one connection,
+// (1 674 619 bytes), so a full queue always goes with one answer. The console's pushes were TDF on its one connection,
 // each within EA's bounds.
-pub const MAX_PUSHED_BYTES: usize = 1_536_000;
+pub const MAX_PUSHED_BYTES: usize = 1_689_600;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Frame {
@@ -214,9 +214,22 @@ pub enum Notification {
     // withdrawal: its LiveEvents switch 0x82AEE680 has the cases 200…203 (3.02's TU2 0x82ABF7D0 adds 204), and no
     // notification removes a cache entry.
     LiveEventRemoved(EventRef),
+    // PORT(choice): the rooms' lines go over the poll the game holds anyway, each queued for the connections in the
+    // room when it is written; the ids 0xF001 and 0xF002 follow the port's 0xF000, outside every console component's.
+    // The console had no text chat.
+    ChatLine(crate::chat::RoomLine),
+    ChatLineRemoved(crate::chat::LineRef),
+    // PORT(choice): over the poll the game holds anyway, as the rooms' lines ([`Self::ChatLine`]), under the next two
+    // ids of the port's own, 0xF003 and 0xF004. The console had no text chat.
+    SocialLine(Box<crate::social::SocialLine>),
+    SocialLineRemoved(crate::social::SocialRef),
 }
 
 pub const LIVE_EVENT_REMOVED: u16 = 0xF000;
+pub const CHAT_LINE: u16 = 0xF001;
+pub const CHAT_LINE_REMOVED: u16 = 0xF002;
+pub const SOCIAL_LINE: u16 = 0xF003;
+pub const SOCIAL_LINE_REMOVED: u16 = 0xF004;
 
 impl Notification {
     pub const fn id(&self) -> u16 {
@@ -234,6 +247,10 @@ impl Notification {
             Self::UserUpdated(_) => 5,
             Self::UserExtendedDataUpdated(_) => 1,
             Self::LiveEventRemoved(_) => LIVE_EVENT_REMOVED,
+            Self::ChatLine(_) => CHAT_LINE,
+            Self::ChatLineRemoved(_) => CHAT_LINE_REMOVED,
+            Self::SocialLine(_) => SOCIAL_LINE,
+            Self::SocialLineRemoved(_) => SOCIAL_LINE_REMOVED,
         }
     }
 
@@ -244,7 +261,11 @@ impl Notification {
             | Self::EventLastCall(_)
             | Self::EventOver(_)
             | Self::HeatServerUpdate(_)
-            | Self::LiveEventRemoved(_) => Component::LiveEvents,
+            | Self::LiveEventRemoved(_)
+            | Self::ChatLine(_)
+            | Self::ChatLineRemoved(_)
+            | Self::SocialLine(_)
+            | Self::SocialLineRemoved(_) => Component::LiveEvents,
             Self::InterestingPlayers(_) => Component::BigWorld,
             Self::ListMembersUpdated(_) => Component::AssociationLists,
             Self::ServerActivity(_) => Component::ActivityFeed,
@@ -271,12 +292,18 @@ impl Notification {
             Self::UserUpdated(_) => "user_updated",
             Self::UserExtendedDataUpdated(_) => "user_extended_data_updated",
             Self::LiveEventRemoved(_) => "live_event_removed",
+            Self::ChatLine(_) => "chat_line",
+            Self::ChatLineRemoved(_) => "chat_line_removed",
+            Self::SocialLine(_) => "social_line",
+            Self::SocialLineRemoved(_) => "social_line_removed",
         }
     }
 
     pub const fn extension(&self) -> Option<crate::extensions::Extension> {
         match self {
             Self::LiveEventRemoved(_) => Some(crate::extensions::Extension::LiveEventRemoved),
+            Self::ChatLine(_) | Self::ChatLineRemoved(_) => Some(crate::extensions::Extension::EventChat),
+            Self::SocialLine(_) | Self::SocialLineRemoved(_) => Some(crate::extensions::Extension::GlobalChat),
             _ => None,
         }
     }
@@ -307,6 +334,10 @@ impl Validate for Notification {
             Self::HeatServerUpdate(update) => update.validate(),
             Self::InterestingPlayers(players) => players.validate(),
             Self::EventLastCall(_) | Self::ReportResult(_) | Self::LiveEventRemoved(_) => Ok(()),
+            Self::ChatLine(line) => line.validate(),
+            Self::ChatLineRemoved(line) => line.validate(),
+            Self::SocialLine(line) => line.validate(),
+            Self::SocialLineRemoved(line) => line.validate(),
             Self::ListMembersUpdated(update) => update.validate(),
             Self::ServerActivity(post) => post.validate(),
             Self::UserAdded(added) => added.validate(),

@@ -2,6 +2,8 @@
 	"actions":
 		[
 			{ "viewname": "A_AvaQuickChat", "actionname": "A_AvaQuickChat", "argumenttype": "float" },
+			{ "viewname": "A_AvaQuickChatChannel", "actionname": "A_AvaQuickChatChannel" },
+			{ "viewname": "A_AvaQuickChatChannelBack", "actionname": "A_AvaQuickChatChannelBack" },
 			{ "viewname": "A_AvaQuickChatClose", "actionname": "A_AvaQuickChatClose" }
 		],
 	"data":

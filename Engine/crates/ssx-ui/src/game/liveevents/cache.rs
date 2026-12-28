@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Bound;
 
 use ssx_ridernet_proto::liveevents::{
-    CompetingState, EventData, EventId, EventRequest, EventSettings, MAX_QUERY_TRACKS, PublicEvents, QueryEvent,
-    QueryPublicEvents, QueryPublicEventsRequest, ScoreId, SortOrder, SubscribeBrackets, SubscribeEventInfo,
+    CompetingState, EventData, EventId, EventRequest, EventSettings, MAX_QUERY_TRACKS, Network, PublicEvents,
+    QueryEvent, QueryPublicEvents, QueryPublicEventsRequest, ScoreId, SortOrder, SubscribeBrackets, SubscribeEventInfo,
     UnsubscribeBrackets, UnsubscribeEventInfo,
 };
 use ssx_ridernet_proto::notifications::{EventBrackets, EventInfo, Notification};
@@ -14,7 +14,9 @@ use super::brackets::{NONE, at_least, raw};
 use super::drops::{self, DropHandle, GeneratedDrops, UiDrops};
 
 mod fill;
+mod offered;
 pub mod presentation;
+pub mod public;
 use super::{Message, lane};
 use crate::game::notifications::{Notifications, Subscription};
 
@@ -87,6 +89,8 @@ pub struct Entry {
     pub degs: u8,
     pub h2h_members: u32,
     pub countdown_speed: u32,
+    pub listed: bool,
+    pub created: bool,
 }
 
 impl Entry {
@@ -122,7 +126,17 @@ impl Entry {
             degs: 0,
             h2h_members: 0,
             countdown_speed: ssx_ridernet_proto::heat::CountdownSpeed::Normal.value(),
+            listed: false,
+            created: false,
         }
+    }
+
+    pub fn official(&self) -> bool {
+        self.public && !self.created
+    }
+
+    pub fn open_to_all(&self) -> bool {
+        self.official() || u32::from(self.degs) == Network::Public as u32
     }
 
     pub fn fee(&self) -> u32 {
@@ -152,6 +166,9 @@ impl Entry {
         self.presentation = d.presentation.clone();
         self.max_gear_level = d.max_gear_level;
         self.degs = d.network as u8;
+        if d.network == Network::Public {
+            self.unk_sprt = self.unk_sprt.min(public::SPRT);
+        }
         self.countdown_speed = d.countdown_speed.unwrap_or_default().value();
         self.h2h_members = d.h2h_members.unwrap_or(0);
     }
@@ -198,8 +215,13 @@ pub struct EventCache {
     to_check: BTreeSet<EventId>,
     checked_connections: u64,
     check_timer: f32,
+    public: public::Public,
+    pub shown: u32,
+    pub rows: Vec<EventId>,
     pub no_completion: NoCompletion,
     pub presentations: presentation::Presentations,
+    offered: Vec<EventData>,
+    opened: Option<EventData>,
     pub notes: Vec<String>,
 }
 
@@ -223,6 +245,7 @@ impl EventCache {
 
     pub fn tick(&mut self, f: &mut Frame<'_>) {
         self.poll(f);
+        self.take_offered(f);
         if self.resubscribe {
             let at = *self.resubscribe_at.get_or_insert(f.clock_ms);
             if f.clock_ms.saturating_sub(at) <= RESUBSCRIBE_MS {
@@ -252,7 +275,14 @@ impl EventCache {
             }
             self.joined.retain(|&j| j != e.event);
             self.dirty = true;
-            f.messages.push(Message::Expired { track: e.track, event: e.event, pool: e.pool, players: e.players });
+            self.public_ended(e.event);
+            // PORT(choice): the end of a public custom event is told (Message::Expired: the Global Events' end message,
+            // UI 0x1AC) only when the player or a friend is in it, so the many events of strangers end in silence. The
+            // console told every cached event's end (0x82417E68) and had no event of a stranger.
+            let own = e.joined || !e.friends.is_empty();
+            if e.degs != Network::Public as u8 || own {
+                f.messages.push(Message::Expired { track: e.track, event: e.event, pool: e.pool, players: e.players });
+            }
         }
         if std::mem::take(&mut self.dirty) {
             f.messages.push(Message::DataChanged);
@@ -266,6 +296,7 @@ impl EventCache {
             }
             self.query_timer = QUERY_PERIOD_S;
         }
+        self.tick_public(f);
         self.sync_info(f);
         self.reconcile(f);
     }
@@ -351,6 +382,11 @@ impl EventCache {
             if self.was_removed(d.event) {
                 continue;
             }
+            if d.network == Network::Public {
+                self.tracks.remove(&d.track.0);
+                self.take_public(f, &d, false);
+                continue;
+            }
             let i = match self.entries.iter().position(|e| e.event == d.event) {
                 Some(i) => i,
                 None if self.room(d.event) => {
@@ -370,7 +406,7 @@ impl EventCache {
     }
 
     fn room(&mut self, event: EventId) -> bool {
-        if self.entries.len() < MAX_ENTRIES {
+        if self.entries.len() < MAX_ENTRIES || self.give_way() {
             return true;
         }
         self.notes.push(format!("liveevents: event {} not cached: {MAX_ENTRIES} events held", event.get()));
@@ -455,12 +491,16 @@ impl EventCache {
         }
         let mut e = Entry::new(d.event);
         e.unk_sprt = 0;
+        e.created = true;
         e.joined = joined;
         let (_, mut g) = self.split();
         fill::fill(&mut g, &mut e, f, d);
         let key = e.drop.key();
         self.entries.push(e);
         self.dirty = true;
+        if d.network == Network::Public {
+            self.public_made();
+        }
         key
     }
 
@@ -554,6 +594,10 @@ impl EventCache {
         }
         for e in &self.entries {
             if e.drop.valid()
+                // PORT(choice): of the strangers' public events only the one on the shown drop is followed: the panels
+                // count the others by their drops' sums, and following each held one (up to 1 024) would take a
+                // subscription apiece. The console followed every event it held on the range or peak.
+                && (!e.passing() || e.drop.key() == self.shown)
                 && wanted(e)
                 && let Err(at) = self.active.binary_search(&e.event)
             {
@@ -567,6 +611,7 @@ impl EventCache {
             self.stale_public.push(current);
         }
         self.answered = false;
+        self.opened = None;
         self.dirty = true;
         self.resubscribe = false;
         self.resubscribe_at = None;
@@ -581,6 +626,7 @@ impl EventCache {
         }
         self.tracks.clear();
         self.asked_last = None;
+        self.reset_public();
         self.presentations.clear_records();
     }
 
@@ -712,6 +758,7 @@ impl EventCache {
             self.removed.push_back(event);
         }
         self.to_check.remove(&event);
+        self.public_ended(event);
         self.notes.push(format!("liveevents: event {} removed by the service ({held} entries end)", event.get()));
         messages.push(Message::EventRemoved { event });
     }
@@ -725,10 +772,11 @@ impl EventCache {
         if connections != self.checked_connections || self.check_timer < 0.0 {
             self.checked_connections = connections;
             self.check_timer = CHECK_PERIOD_S;
+            self.renew_public();
             for e in &self.entries {
                 let source = f.drops.lookup(e.track.0);
                 let custom = f.drops.record(source.collection).is_some_and(|r| r.custom_status == drops::STATUS_CUSTOM);
-                if custom && f.now < e.ends_at {
+                if custom && f.now < e.ends_at && !e.passing() {
                     self.to_check.insert(e.event);
                 }
             }

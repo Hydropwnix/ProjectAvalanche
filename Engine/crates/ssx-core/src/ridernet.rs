@@ -13,6 +13,18 @@ pub const WEBSITE_ACCOUNT: &str = "https://projavalanche.com/account/";
 
 pub const WEBSITE_APPS: &str = "https://projavalanche.com/account/security/#rn-apps";
 
+pub fn player_page(name: &str) -> String {
+    let mut url = String::from("https://projavalanche.com/user/");
+    for b in name.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'~' => url.push(char::from(b)),
+            _ => url.push_str(&format!("%{b:02X}")),
+        }
+    }
+    url.push('/');
+    url
+}
+
 pub const CLIENT_ID: &str = "avalanche-game";
 
 pub const DEVELOPMENT: bool = cfg!(feature = "dev-ridernet");

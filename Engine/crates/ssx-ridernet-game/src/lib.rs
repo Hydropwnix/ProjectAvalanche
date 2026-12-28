@@ -354,6 +354,17 @@ impl RiderNet for GameRiderNet {
         self.setup.issuer.is_ok() && self.setup.service.is_some()
     }
 
+    fn open_page(&mut self, url: &str) {
+        let (opener, page) = (Arc::clone(&self.setup.opener), url.to_owned());
+        let opened = std::thread::Builder::new().name("ridernet-page".into()).spawn(move || {
+            let _ = opener(&page);
+        });
+        self.notes.push(match opened {
+            Ok(_) => format!("ridernet: {url} opened in the browser"),
+            Err(e) => format!("ridernet: no thread to open {url}: {e}"),
+        });
+    }
+
     fn begin_sign_in(&mut self) -> Result<(), SignInFailure> {
         let issuer = match &self.setup.issuer {
             Ok(issuer) if self.setup.service.is_some() => issuer.clone(),

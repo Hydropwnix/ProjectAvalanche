@@ -9,6 +9,7 @@ fn the_activity_has_the_lines_the_logo_and_both_buttons() {
     let a = activity(
         &lines("WORLD TOUR · RACE IT!", Some("Corkscrew, Kilimanjaro"), false, Timer::Run),
         Some(1_763_250_000),
+        None,
     );
     assert_eq!(
         a.to_json(),
@@ -24,7 +25,7 @@ fn the_activity_has_the_lines_the_logo_and_both_buttons() {
             ],
         })
     );
-    let a = activity(&lines("Online · Race", None, true, Timer::Run), None);
+    let a = activity(&lines("Online · Race", None, true, Timer::Run), None, None);
     let j = a.to_json();
     assert_eq!(j["type"], 5);
     assert!(j.get("state").is_none() && j.get("timestamps").is_none());
@@ -32,9 +33,34 @@ fn the_activity_has_the_lines_the_logo_and_both_buttons() {
 }
 
 #[test]
+fn an_event_is_a_party_to_join() {
+    use ssx_ridernet_proto::{event_links::LinkCode, liveevents::EventId};
+    let code = LinkCode::read("0123456789abcdef").unwrap();
+    let party =
+        |riders| Party { event: EventId::new(7).unwrap(), code, riders, open: true, plate: Some("alaska-denali") };
+    let a = |riders| activity(&lines("Global Event", None, false, Timer::Game), None, Some(party(riders))).to_json();
+    let j = a(12);
+    assert_eq!(j["party"], serde_json::json!({ "id": "event-7", "size": [12, 100_001], "privacy": 1 }));
+    assert_eq!(j["secrets"], serde_json::json!({ "join": "0123456789abcdef" }));
+    assert!(j.get("buttons").is_none());
+    let friends =
+        activity(&lines("Global Event", None, false, Timer::Game), None, Some(Party { open: false, ..party(12) }));
+    let friends = friends.to_json();
+    let banner = |j: &serde_json::Value| j["assets"]["invite_cover_image"].as_str().map(str::to_string);
+    assert_eq!(banner(&j).as_deref(), Some("https://projavalanche.com/discord/invite/alaska-denali.png"));
+    let nowhere =
+        activity(&lines("Global Event", None, false, Timer::Game), None, Some(Party { plate: None, ..party(12) }));
+    assert_eq!(banner(&nowhere.to_json()).as_deref(), Some("logo"));
+    let alone = activity(&lines("Global Event", None, false, Timer::Game), None, None).to_json();
+    assert_eq!((banner(&alone), &alone["assets"]["large_image"]), (None, &"logo".into()));
+    assert_eq!((&friends["party"]["privacy"], &friends["secrets"]), (&0.into(), &j["secrets"]));
+    assert_eq!((&a(0)["party"]["size"][0], &a(u32::MAX)["party"]["size"][0]), (&1.into(), &100_000.into()));
+}
+
+#[test]
 fn a_hostile_line_is_cleaned_and_bounded() {
     let hostile = format!("\u{202E}Big\u{0}Air\u{200B} {}", "x".repeat(500));
-    let a = activity(&lines("Map · Race", Some(&hostile), false, Timer::Run), None);
+    let a = activity(&lines("Map · Race", Some(&hostile), false, Timer::Run), None, None);
     let state = a.state.as_ref().map(|t| t.as_str().to_string()).unwrap();
     assert!(state.starts_with("BigAir x") && state.len() <= 128, "{state:?}");
 }

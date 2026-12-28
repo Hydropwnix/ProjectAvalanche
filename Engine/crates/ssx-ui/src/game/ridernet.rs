@@ -74,6 +74,9 @@ pub trait RiderNet: Send {
         None
     }
     fn reset_client_config(&mut self) {}
+    fn open_page(&mut self, url: &str) {
+        let _ = url;
+    }
     fn take_notes(&mut self) -> Vec<String> {
         Vec::new()
     }

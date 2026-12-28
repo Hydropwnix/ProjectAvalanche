@@ -10,20 +10,29 @@ pub const MAX_HEADER_BYTES: usize = MAX_TOKENS * (MAX_TOKEN_BYTES + 1) - 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Extension {
     LiveEventRemoved,
+    PublicEvents,
+    EventChat,
+    GlobalChat,
 }
 
 impl Extension {
-    pub const ALL: [Self; 1] = [Self::LiveEventRemoved];
+    pub const ALL: [Self; 4] = [Self::LiveEventRemoved, Self::PublicEvents, Self::EventChat, Self::GlobalChat];
 
     pub const fn token(self) -> &'static str {
         match self {
             Self::LiveEventRemoved => "live_event_removed",
+            Self::PublicEvents => "public_events",
+            Self::EventChat => "event_chat",
+            Self::GlobalChat => "global_chat",
         }
     }
 
     pub const fn bit(self) -> u32 {
         match self {
             Self::LiveEventRemoved => 1,
+            Self::PublicEvents => 2,
+            Self::EventChat => 4,
+            Self::GlobalChat => 8,
         }
     }
 
@@ -111,8 +120,11 @@ mod tests {
     fn the_ports_client_round_trips_its_header() {
         assert_eq!(Extensions::NONE.header(), None);
         let all = Extensions::all();
-        assert!(all.has(Extension::LiveEventRemoved));
-        assert_eq!(all.header().as_deref(), Some("live_event_removed"));
+        assert!(Extension::ALL.into_iter().all(|e| all.has(e)));
+        assert_eq!(all.header().as_deref(), Some("live_event_removed,public_events,event_chat,global_chat"));
+        let before =
+            Extensions::from_header(&[b"live_event_removed,public_events"]).expect("a client from before the chat");
+        assert!(!before.has(Extension::EventChat));
         let value = all.header().expect("a header");
         assert_eq!(Extensions::from_header(&[value.as_bytes()]), Ok(all));
         assert_eq!(Extensions::from_header(&[]), Ok(Extensions::NONE));

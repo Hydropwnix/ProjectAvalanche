@@ -10,7 +10,7 @@ use crate::ui::settings::table::{Button, Control, Group, Input, Key, Row, Table}
 use crate::ui::widgets;
 
 // PORT(choice): the PLAYER sections' words, the approved mockup's app.js `S.PLAYER` (the leads, a profile per row with
-// Make active, Rename and Delete, "New profile" with "Create…", the Backups group, "Discord status" and "Server links"
+// Make active, Rename and Delete, "New profile" with "Create…", the Backups group, "Discord status", "Discord can start the game" and "Game links"
 // with their lines), with the launcher's own: Delete asks first, Rename and Create… open the name's field in the row
 // (Enter takes it, Esc lets it go), the backups are the ones the launcher made, each with "Put back…". The console had
 // no launcher.
@@ -167,27 +167,55 @@ impl Launcher {
     }
 
     pub(super) fn privacy_table(&mut self) -> Table {
-        use crate::link_handler::{self, Status};
+        use crate::link_handler;
         let s = &self.settings;
         let discord = Row::new(
             Key::DiscordStatus,
             "Discord status",
-            "Shows on Discord that you play and where; sends nothing else",
+            "Shows on Discord that you play and where, and lets others join the Global Event you are in",
             Control::Switch(s.discord_presence == DiscordPresence::On),
         )
         .words("rich presence");
-        let status = self.link_status.get_or_insert_with(link_handler::status).clone();
-        let line = match (&status, &self.link_note) {
-            (Status::Other(cmd), _) => format!("Another program opens these links now: {cmd}"),
-            (Status::Unavailable(why), _) => format!("Not available on this system: {why}"),
-            (_, Some(note)) => note.clone(),
-            _ => "Open avalanche:// links from the browser or Discord in the game".to_owned(),
-        };
-        let links = Row::new(Key::ServerLinks, "Server links", line, Control::Switch(status == Status::Ours))
-            .words("avalanche link protocol")
-            .enabled(!matches!(status, Status::Unavailable(_)));
-        Table::new(PRIVACY_LEAD, vec![Group::new("", vec![discord, links])])
+        let links = link_row(
+            Key::GameLinks,
+            "Game links",
+            "Open avalanche:// links from the browser in the game: servers, live events, mods",
+            &link_handler::GAME_LINKS,
+            &mut self.game_links,
+        )
+        .words("avalanche link protocol server event");
+        let join = link_row(
+            Key::DiscordJoin,
+            "Discord can start the game",
+            "Pressing Join on Discord starts the game when it is not running",
+            &link_handler::DISCORD_JOIN,
+            &mut self.discord_join,
+        )
+        .words("discord join invite link protocol");
+        Table::new(PRIVACY_LEAD, vec![Group::new("", vec![discord, join, links])])
     }
+}
+
+fn link_row(
+    key: Key,
+    title: &'static str,
+    what: &str,
+    links: &crate::link_handler::Handler,
+    switch: &mut crate::link_handler::LinkSwitch,
+) -> Row {
+    use crate::link_handler::Status;
+    let status = switch.status(links).clone();
+    let line = match (&status, &switch.note) {
+        (Status::Other(who), _) => format!("{who} opens these links. Switch this on to use Project Avalanche instead"),
+        (Status::Copy(at), _) => {
+            format!("Another copy of Project Avalanche opens these links: {at}. Switch this on to use this one")
+        }
+        (Status::Unavailable(why), _) => format!("Not available on this system: {why}"),
+        (_, Some(note)) => note.clone(),
+        _ => what.to_owned(),
+    };
+    Row::new(key, title, line, Control::Switch(status == Status::Ours))
+        .enabled(!matches!(status, Status::Unavailable(_)))
 }
 
 impl Launcher {
@@ -269,14 +297,16 @@ impl Launcher {
                     self.settings.discord_presence = if on { DiscordPresence::On } else { DiscordPresence::Off };
                 }
             }
-            (Key::ServerLinks, input) => {
+            (Key::GameLinks, input) => {
                 if let Some(on) = switched(input) {
-                    let done = if on { crate::link_handler::register() } else { crate::link_handler::unregister() };
-                    self.link_status = None;
-                    self.link_note = Some(match done {
-                        Ok(what) => what,
-                        Err(e) => format!("Not changed: {e}"),
-                    });
+                    self.settings.game_links = Some(on);
+                    self.game_links.set(&crate::link_handler::GAME_LINKS, on);
+                }
+            }
+            (Key::DiscordJoin, input) => {
+                if let Some(on) = switched(input) {
+                    self.settings.discord_starts = Some(on);
+                    self.discord_join.set(&crate::link_handler::DISCORD_JOIN, on);
                 }
             }
             (Key::ProfilesState | Key::NewProfile | Key::Backup(_) | Key::BackUp, _) => {}

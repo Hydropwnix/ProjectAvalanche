@@ -36,6 +36,7 @@ mod capture;
 mod check;
 // the window's modes (round display1)
 mod display;
+mod event_links;
 mod exit;
 pub use exit::ExitWait;
 mod frame;
@@ -65,6 +66,8 @@ mod profile;
 // world (modworld1)
 #[cfg(feature = "scripts")]
 mod relaunch;
+#[cfg(feature = "net")]
+pub mod ridernet_chat;
 mod save;
 mod stage;
 mod window;
@@ -176,6 +179,8 @@ pub struct GameArgs {
     /// A test option: the game called ready for the Project Avalanche intro's sound at this second of its clock
     /// (`ssx_ui::game::fe::ava::intro::Intro::ready_at`).
     pub intro_ready_at: Option<f64>,
+    /// `--link avalanche://event/<code>` (read strictly): the live event is joined through the front end's join entry.
+    pub event_link: Option<ssx_ridernet_proto::event_links::LinkCode>,
     /// `--link avalanche://connect/host:port` (read strictly): the browser opens with the server for the player's yes.
     #[cfg(feature = "net")]
     pub link: Option<ssx_ui::game::fe::ava::browser::ServerAddress>,
@@ -1294,12 +1299,17 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         // the photo camera (modcam1): after the UI's poll of its controls and the chase camera's view
         .add_systems(Update, game_level::photo_frame.after(shell_step).after(ssx_bevy_world::camera::chase::follow))
         .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end });
+    // RiderNet's chat (round rnchat1): its keys after the frame's text input, and the ride's hold while the player writes
+    #[cfg(feature = "net")]
+    app.add_systems(Update, ridernet_chat::keys.after(shell_input).before(shell_step))
+        .add_systems(PreUpdate, ridernet_chat::hold_ride.after(capture::hold_ride).before(game_level::pause_frame));
     // the performance overlay (round opt1, #126): its camera, text and GPU timer
     perf_overlay::register(&mut app, a.perf_overlay);
     // the achievement notice (round rnachieve1): its camera and nodes, the title's table read off the main thread
     achievement_notice::register(&mut app, &a.big_root);
     // Discord Rich Presence (round drp1): its thread and its system, or nothing at all when off
     presence::register(&mut app, a.discord_presence);
+    event_links::register(&mut app, a.event_link);
     // the network session's hooks for the frame (the browser's requests, a session's end) and where it writes the
     // round the presence reads: after the frame, before the presence
     #[cfg(feature = "net")]

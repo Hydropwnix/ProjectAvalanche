@@ -89,7 +89,7 @@ fn the_create_screen_starts_from_the_constructor_s_choices() {
         assert_eq!(p.controls[0].options.last(), Some(&("TXT_SURVIVE", 2)), "event type {t}");
     }
     assert_eq!(CustomEvent::construct(None).controls[0].options.len(), 2, "no record: the zeroed type 0");
-    assert_eq!(p.controls[5].options.iter().map(|o| o.1).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(p.controls[5].options.iter().map(|o| o.1).collect::<Vec<_>>(), [0, 1, 2, 3]);
     assert_eq!(p.controls[6].options.len(), 11);
     assert_eq!((p.controls[3].options[0].1, p.controls[7].options[0].1, p.controls[8].options[0].1), (1, 0, 0));
 }
@@ -101,7 +101,7 @@ fn a_control_wraps_both_ways() {
     let dp = "dp_custom_event_entry_qualification";
     w.run(|fe, env| custom_event::data_action(fe, env, dp, "A_TogglePreviousItem", &number(1.0)));
     let p = w.fe.globe.custom_event.as_ref().expect("the provider");
-    assert_eq!(p.controls[5].index, 2);
+    assert_eq!((p.controls[5].index, p.controls[5].options[3].0), (3, "TXT_AVA_PUBLIC"));
     assert_eq!(w.fe.publish.last().map(String::as_str), Some(dp));
     w.run(|fe, env| custom_event::data_action(fe, env, dp, "A_ToggleNextItem", &number(1.0)));
     assert_eq!(w.fe.globe.custom_event.as_ref().map(|p| p.controls[5].index), Some(0));
@@ -171,7 +171,11 @@ fn the_advance_writes_the_settings_and_asks_for_the_creation() {
     };
     assert_eq!(w.fe.live_calls, [Call::Create(want)]);
     w.values.set_int(0x19B, 3);
-    assert_eq!(custom_event::definition(&w.values, SEED), None);
+    assert_eq!(custom_event::definition(&w.values, SEED).map(|d| d.network), Some(Network::Public));
+    for size in [4, 255] {
+        w.values.set_int(0x19B, size);
+        assert_eq!(custom_event::definition(&w.values, SEED).map(|d| d.network), None, "{size}");
+    }
 }
 
 #[test]
@@ -316,6 +320,48 @@ fn a_filled_entry_of_the_list_s_seed_rebuilds_the_list() {
     assert!(matches!(w.fe.live_calls.as_slice(), [Call::Select(_)]), "the node: the manager's selection");
     w.run(|fe, env| custom_list::action(fe, env, changed, &number(f64::from(0x0BAD_0000u32))));
     assert_eq!(w.fe.live_calls.len(), 1, "no drop of the game: nothing");
+}
+
+#[test]
+fn the_highlight_stays_on_its_row_when_the_rows_change() {
+    let mut w = World::new();
+    w.run(super::live::init_liveevents_mode);
+    let hl = |w: &mut World, param: f64| {
+        w.run(|fe, env| custom_list::action(fe, env, custom_list::HIGHLIGHTED, &number(param)));
+    };
+    let changed = |w: &mut World| {
+        w.fe.publish.clear();
+        let seed = number(f64::from(SEED));
+        w.run(|fe, env| custom_list::action(fe, env, "A_TrackGlobalEventInfoChanged", &seed));
+        (w.fe.publish.clone(), w.fe.globe.custom_list_index)
+    };
+    let (data, index) = (custom_list::DP_DATA.to_string(), custom_list::DP_INDEX.to_string());
+    let a = w.cache.entries.remove(0);
+    w.run(|fe, env| custom_list::custom_branch(fe, env, SEED));
+    hl(&mut w, 0.0);
+    w.cache.entries.push(a.clone());
+    assert_eq!(changed(&mut w), (vec![data.clone()], 0));
+    hl(&mut w, 0.0);
+    assert_eq!(w.fe.current_drop, GEN_A);
+    hl(&mut w, 1.0);
+    w.cache.entries.retain(|e| e.event != a.event);
+    assert_eq!(changed(&mut w), (vec![index.clone()], 0));
+    w.fe.publish.clear();
+    hl(&mut w, 0.0);
+    assert_eq!(w.fe.current_drop, GEN_B, "the old rows' first is passed over");
+    custom_list::update(&mut w.fe);
+    assert!(w.fe.publish.is_empty());
+    custom_list::update(&mut w.fe);
+    assert_eq!(w.fe.publish, std::slice::from_ref(&data));
+    hl(&mut w, 0.0);
+    assert_eq!(w.fe.current_drop, GEN_B);
+    hl(&mut w, -1.0);
+    w.cache.entries.push(a);
+    assert_eq!(changed(&mut w), (vec![data, index], 2));
+    hl(&mut w, 1.0);
+    assert_eq!(w.fe.current_drop, SEED, "the row at the old number is passed over");
+    hl(&mut w, -1.0);
+    assert_eq!(w.fe.current_drop, SEED);
 }
 
 #[test]

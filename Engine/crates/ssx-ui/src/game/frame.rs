@@ -87,6 +87,12 @@ impl GameUi {
         if steps == 2 {
             self.fe_clock = self.fe_clock.min(STEP);
         }
+        #[cfg(feature = "net")]
+        {
+            self.ridernet_chat_clock += dt.max(0.0);
+            self.ridernet_social_frame();
+            self.ridernet_chat_frame();
+        }
         // PORT(choice): the render loop's steps due in this frame (the movie manager's countdown,
         // `FrontEnd::render_frame`) run after the frame's FE updates, on the port's one thread; the console runs them
         // on the render loop's own thread (`LoopRender` 0x838AB7C0, 60 Hz, 29.97 while a movie is queued), whose
@@ -152,6 +158,13 @@ impl GameUi {
         dt: f64,
         scene: Option<f64>,
     ) {
+        if let Some(fe) = self.fe.as_mut() {
+            fe.friend_events.current = super::friend_events::current(&self.live_events, fe);
+        }
+        let place = fe::ridernet::event_entry::front::place(self);
+        if let Some(fe) = self.fe.as_mut() {
+            fe.event_entry.place = Some(place);
+        }
         let step = self.frame_state_step();
         let menu_up = self.intro_menu_up();
         let mut nav_events = Vec::new();

@@ -9,6 +9,8 @@ pub const DP_KEYS: &str = "dp_ava_keyboard_keys";
 pub const DP_KEYS_INDEX: &str = "dp_ava_keyboard_keys_index";
 pub const OPEN: &str = "ava_keyboard_open";
 pub const CLOSE: &str = "ava_keyboard_close";
+pub const LINE_OPEN: &str = "ava_chat_entry_open";
+pub const LINE_CLOSE: &str = "ava_chat_entry_close";
 pub const KEY_ACTION: &str = "A_AvaKeyboardKey";
 // PORT(choice): 32 characters when the requester asks for no length; tuning: the fields phase F2 opens the keyboard for
 // (server names 40, the chat line, a password); the game has no text entry.
@@ -65,6 +67,7 @@ pub struct TextRequest {
     pub password: bool,
     pub initial: String,
     pub page: Page,
+    pub line: bool,
 }
 
 impl Default for TextRequest {
@@ -76,6 +79,7 @@ impl Default for TextRequest {
             password: false,
             initial: String::new(),
             page: Page::Letters,
+            line: false,
         }
     }
 }
@@ -109,7 +113,20 @@ pub enum TextInput {
     End,
     Enter,
     Escape,
+    Line(LineKey),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKey {
+    Next,
+    Previous,
+    Older,
+    Newer,
+    Up,
+    Down,
+}
+
+const MAX_LINE_KEYS: usize = 32;
 
 #[derive(Clone, Debug, Default)]
 pub struct Keyboard {
@@ -121,6 +138,9 @@ pub struct Keyboard {
     pub page: Page,
     pub title: String,
     pub password: bool,
+    pub line: bool,
+    pub line_keys: Vec<LineKey>,
+    pub left: String,
     pub request: Option<TextRequest>,
     pub note: String,
     pub title_text: Option<String>,
@@ -164,8 +184,12 @@ impl Keyboard {
 }
 
 impl Keyboard {
+    pub fn free(&self) -> bool {
+        !self.active && self.request.is_none()
+    }
+
     pub fn accept(&mut self, req: TextRequest) -> Result<(), String> {
-        if self.active || self.request.is_some() {
+        if !self.free() {
             return Err("the keyboard serves another request".into());
         }
         if !(1..=MAX_LEN).contains(&req.max_len) {
@@ -190,6 +214,9 @@ impl Keyboard {
         self.max_len = req.max_len.clamp(1, MAX_LEN);
         self.title = req.title;
         self.password = req.password;
+        self.line = req.line;
+        self.line_keys.clear();
+        self.left.clear();
         for c in req.initial.chars() {
             self.insert(c);
         }
@@ -200,6 +227,9 @@ impl Keyboard {
         let requester = self.request.take().map_or(Requester::Host(0), |r| r.requester);
         let result = TextResult { requester, outcome, password: self.password };
         self.results.push(result.clone());
+        if !done && self.line && !self.password {
+            self.left = self.text.iter().collect();
+        }
         self.text.clear();
         self.caret = 0;
         self.note.clear();
@@ -248,9 +278,10 @@ impl Keyboard {
 
 pub fn request(fe: &mut FrontEnd, env: &mut FeEnv, req: TextRequest) -> Result<(), String> {
     let by = req.requester.clone();
+    let open = if req.line { LINE_OPEN } else { OPEN };
     fe.ava.keyboard.accept(req)?;
     fe.note(format!("keyboard: requested by {by:?}"));
-    env.nav_events.push(OPEN.into());
+    env.nav_events.push(open.into());
     Ok(())
 }
 
@@ -273,8 +304,9 @@ pub fn request_titled(
 }
 
 pub fn withdraw(fe: &mut FrontEnd, env: &mut FeEnv, provider: &str) -> bool {
+    let line = fe.ava.keyboard.request.as_ref().is_some_and(|r| r.line);
     let Some(open) = fe.ava.keyboard.withdraw(provider) else { return false };
-    env.nav_events.push(CLOSE.into());
+    env.nav_events.push(if line { LINE_CLOSE } else { CLOSE }.into());
     fe.note(format!("keyboard: withdrawn by {provider} ({})", if open { "open" } else { "not opened yet" }));
     true
 }
@@ -319,6 +351,8 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
             k.page = k.page.next();
             keys = true;
         }
+        "A_AvaKeyboardNext" => return line_key(k, LineKey::Next),
+        "A_AvaKeyboardPrevious" => return line_key(k, LineKey::Previous),
         "A_AvaKeyboardDone" => return close(fe, env, true),
         "A_AvaKeyboardCancel" => return close(fe, env, false),
         _ => return,
@@ -326,6 +360,12 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
     fe.publish.push(DP.into());
     if keys {
         fe.publish.push(DP_KEYS.into());
+    }
+}
+
+fn line_key(k: &mut Keyboard, key: LineKey) {
+    if k.line && k.line_keys.len() < MAX_LINE_KEYS {
+        k.line_keys.push(key);
     }
 }
 
@@ -352,7 +392,7 @@ fn edit(k: &mut Keyboard, input: TextInput) {
 fn close(fe: &mut FrontEnd, env: &mut FeEnv, done: bool) {
     let result = fe.ava.keyboard.finish(done);
     fe.note(format!("keyboard: {}", result.shown()));
-    env.nav_events.push(CLOSE.into());
+    env.nav_events.push(if fe.ava.keyboard.line { LINE_CLOSE } else { CLOSE }.into());
 }
 
 pub fn text_input(fe: &mut FrontEnd, env: &mut FeEnv, input: TextInput) {
@@ -362,6 +402,7 @@ pub fn text_input(fe: &mut FrontEnd, env: &mut FeEnv, input: TextInput) {
     match input {
         TextInput::Enter => close(fe, env, true),
         TextInput::Escape => close(fe, env, false),
+        TextInput::Line(key) => line_key(&mut fe.ava.keyboard, key),
         i => {
             edit(&mut fe.ava.keyboard, i);
             fe.publish.push(DP.into());
@@ -464,6 +505,7 @@ mod tests {
             password,
             initial: initial.into(),
             page: Page::Letters,
+            line: false,
         };
         assert!(k.accept(req(Requester::Host(1), 0, false, "")).is_err());
         assert!(k.accept(req(Requester::Host(1), MAX_LEN + 1, false, "")).is_err());

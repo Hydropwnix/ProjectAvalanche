@@ -186,3 +186,9 @@ fn a_development_process_takes_the_variables_it_started_with() {
     assert_eq!(in_a_child(Some(OFFICIAL_SERVICE), Some(OFFICIAL_ISSUER)), (none(), none()), "never the project's");
     assert_eq!(in_a_child(Some("http://203.0.113.5:8080"), Some("http://203.0.113.5:8081/r")), (none(), none()));
 }
+
+#[test]
+fn a_players_page_escapes_all_a_name_could_break_out_with() {
+    assert_eq!(player_page("Elise_92"), "https://projavalanche.com/user/Elise_92/");
+    assert_eq!(player_page("../a?b#c@d é\"$"), "https://projavalanche.com/user/%2E%2E%2Fa%3Fb%23c%40d%20%C3%A9%22%24/");
+}

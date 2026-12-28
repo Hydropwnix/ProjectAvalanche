@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ssx_assets::career::CareerDb;
 use ssx_ridernet_proto::EntityId;
-use ssx_ridernet_proto::liveevents::EventSetting;
+use ssx_ridernet_proto::liveevents::{EventSetting, Network};
 
 use super::super::cache::{Entry, EventCache};
 use super::super::drops::DropHandle;
@@ -30,6 +30,40 @@ impl Sums {
         self.pool = self.pool.wrapping_add(e.pool);
     }
 
+    fn of(cache: &EventCache, tu302: bool, on: impl Fn(&Entry) -> bool, there: impl Fn(u32) -> bool) -> Self {
+        let mut s = Sums::default();
+        let mut public: BTreeMap<u32, Sums> = BTreeMap::new();
+        for e in cache.entries.iter().filter(|e| e.drop.valid() && on(e)) {
+            if e.degs == Network::Public as u8 {
+                public.entry(e.track.0).or_default().add(e, tu302);
+            } else {
+                s.add(e, tu302);
+            }
+        }
+        for (&drop, totals) in cache.public_totals().iter().filter(|(drop, _)| there(**drop)) {
+            let held = public.entry(drop).or_default();
+            held.events = held.events.max(totals.events);
+            held.players = held.players.max(totals.players);
+            held.pool = held.pool.max(totals.pool);
+        }
+        for p in public.values() {
+            s.add_public(p);
+        }
+        s
+    }
+
+    // PORT(choice): the panels count every public custom event of a drop, by the sums the service tells (publicCustomTotals),
+    // not only those the game has loaded; a number the held ones exceed (one made since the last sums) is theirs. What the
+    // player joined and the friends competing are the held entries' alone: those events are always held. The console's
+    // walks summed the cache's entries, which held every event it could show.
+    fn add_public(&mut self, p: &Sums) {
+        self.events = self.events.wrapping_add(p.events);
+        self.players = self.players.wrapping_add(p.players);
+        self.pool = self.pool.wrapping_add(p.pool);
+        self.joined = self.joined.wrapping_add(p.joined);
+        self.friends_competing = self.friends_competing.wrapping_add(p.friends_competing);
+    }
+
     fn add_friends(&mut self, e: &Entry) {
         self.friends.extend(e.friends.keys().copied());
     }
@@ -39,38 +73,37 @@ pub fn peak_of(drops: &dyn DropRecords, career: &CareerDb, drop: &DropHandle) ->
     drops.record(drop.key()).map_or(0, |e| career.peak_and_range(e).0)
 }
 
-pub fn in_range(drops: &dyn DropRecords, career: &CareerDb, e: &Entry, range: u32) -> bool {
-    career.peak(peak_of(drops, career, &e.drop)).is_some_and(|p| p.range == range)
+pub fn in_range(drops: &dyn DropRecords, career: &CareerDb, drop: &DropHandle, range: u32) -> bool {
+    career.peak(peak_of(drops, career, drop)).is_some_and(|p| p.range == range)
 }
 
 pub fn drop_sums(cache: &EventCache, drop: u32, tu302: bool) -> Sums {
-    let mut s = Sums::default();
-    if cache.answered {
-        for e in cache.entries.iter().filter(|e| e.drop.valid() && cache.generated.parent(e.drop.key()) == drop) {
-            s.add(e, tu302);
-        }
+    if !cache.answered {
+        return Sums::default();
     }
-    s
+    Sums::of(cache, tu302, |e| cache.generated.parent(e.drop.key()) == drop, |d| d == drop)
 }
 
 pub fn range_sums(cache: &EventCache, drops: &dyn DropRecords, career: &CareerDb, range: u32, tu302: bool) -> Sums {
-    let mut s = Sums::default();
-    if cache.answered {
-        for e in cache.entries.iter().filter(|e| e.drop.valid() && in_range(drops, career, e, range)) {
-            s.add(e, tu302);
-            s.add_friends(e);
-        }
+    if !cache.answered {
+        return Sums::default();
+    }
+    let on = |e: &Entry| in_range(drops, career, &e.drop, range);
+    let mut s = Sums::of(cache, tu302, on, |d| in_range(drops, career, &drops.lookup(d), range));
+    for e in cache.entries.iter().filter(|e| e.drop.valid() && on(e)) {
+        s.add_friends(e);
     }
     s
 }
 
 pub fn peak_sums(cache: &EventCache, drops: &dyn DropRecords, career: &CareerDb, peak: u32, tu302: bool) -> Sums {
-    let mut s = Sums::default();
-    if cache.answered {
-        for e in cache.entries.iter().filter(|e| e.drop.valid() && peak_of(drops, career, &e.drop) == peak) {
-            s.add(e, tu302);
-            s.add_friends(e);
-        }
+    if !cache.answered {
+        return Sums::default();
+    }
+    let on = |e: &Entry| peak_of(drops, career, &e.drop) == peak;
+    let mut s = Sums::of(cache, tu302, on, |d| peak_of(drops, career, &drops.lookup(d)) == peak);
+    for e in cache.entries.iter().filter(|e| e.drop.valid() && on(e)) {
+        s.add_friends(e);
     }
     s
 }

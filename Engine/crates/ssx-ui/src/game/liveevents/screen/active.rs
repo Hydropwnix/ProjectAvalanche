@@ -140,6 +140,9 @@ impl LiveEvents {
         let network = match r.degs {
             0 => "TXT_FRIENDS_ONLY",
             1 => "TXT_FRIENDS_OF_FRIENDS",
+            // PORT(choice): 3 is the port's own size Public, with the port's text; the console's code shows every value
+            // but 0 and 1 as TXT_EVERYONE (0x824275A4-0x82427620), and its servers sent no 3.
+            3 => "TXT_AVA_PUBLIC",
             _ => "TXT_EVERYONE",
         };
         for (id, key) in [

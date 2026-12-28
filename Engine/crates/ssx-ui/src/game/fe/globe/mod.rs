@@ -75,6 +75,7 @@ pub struct Globe {
     pub custom_list_open: bool,
     pub custom_list_drop: u32,
     pub custom_list_index: i32,
+    pub custom_list_focus: custom_list::ListFocus,
     pub custom_event: Option<custom_event::CustomEvent>,
 }
 
@@ -287,11 +288,13 @@ pub fn construct(fe: &mut FrontEnd) {
 pub fn destroy(fe: &mut FrontEnd, env: &mut FeEnv) {
     if std::mem::take(&mut fe.globe.custom_list_open) {
         custom_list::input_lock(env.values, true);
+        env.live_events.0.close_public();
     }
     crate::game::fe::ridernet::friend_card::abandon_globe(fe, env);
 }
 
 pub fn provider_update(fe: &mut FrontEnd, env: &mut FeEnv) {
+    custom_list::update(fe);
     builder(fe, env);
     tutorial_stat(fe);
     fe.publish.push(DP_PROFILE_CALLOUT.into());

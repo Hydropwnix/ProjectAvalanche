@@ -119,11 +119,21 @@ impl Launcher {
     pub fn install_overlays(&mut self, ctx: &egui::Context) {
         let next = match &mut self.install_offer {
             Offer::Reading(job) => match job.take() {
-                Some(Ok(target)) => Some(Offer::Page(Box::new(Page::new(target, links_are_ours())))),
+                Some(Ok(target)) => {
+                    Some(Offer::Page(Box::new(Page::new(target, self.settings.game_links != Some(false)))))
+                }
                 Some(Err(why)) => Some(Offer::Asked(Some(why))),
                 None => None,
             },
-            Offer::Page(page) => install_dialog(ctx, page),
+            Offer::Page(page) => {
+                let next = install_dialog(ctx, page);
+                if matches!(next, Some(Offer::Installing(..)))
+                    && page.links != (self.settings.game_links != Some(false))
+                {
+                    self.settings.game_links = Some(page.links);
+                }
+                next
+            }
             Offer::Installing(_, job) => match job.take() {
                 Some(Ok(Done::Elsewhere(launcher))) => {
                     self.settings_save.flush(&mut self.settings, &mut self.saved);
@@ -170,10 +180,6 @@ impl Launcher {
             std::process::exit(0);
         }
     }
-}
-
-fn links_are_ours() -> bool {
-    crate::link_handler::status() == crate::link_handler::Status::Ours
 }
 
 fn start_installed(launcher: &std::path::Path) -> Offer {
@@ -263,7 +269,7 @@ fn install_dialog(ctx: &egui::Context, page: &mut Page) -> Option<Offer> {
         dialog::switch_row(
             ui,
             egui::Id::new("install links"),
-            "Open avalanche:// server links with it",
+            "Open avalanche:// links with it: servers, live events, mods",
             &mut page.links,
             true,
         );

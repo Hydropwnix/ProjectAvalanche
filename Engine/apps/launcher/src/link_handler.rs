@@ -2,10 +2,42 @@ use std::path::Path;
 #[cfg(not(windows))]
 use std::path::PathBuf;
 
+use ssx_ridernet_proto::event_links::LinkCode;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Handler {
+    scheme: &'static str,
+    #[cfg(not(windows))]
+    desktop_file: &'static str,
+    title: &'static str,
+    words: (&'static str, &'static str),
+}
+
+pub const GAME_LINKS: Handler = Handler {
+    scheme: "avalanche",
+    #[cfg(not(windows))]
+    desktop_file: "project-avalanche-link.desktop",
+    title: "Project Avalanche links",
+    words: ("--link %u", "--link \"%1\""),
+};
+
+// PORT(choice): the scheme is the one Discord starts a game by; the command is the launcher's own `--play` and takes
+// nothing of the link, so no word of it reaches a command line: Discord hands the event to the game it started over
+// the socket the game opens (it keeps the join 180 s). The console had no Discord.
+pub const DISCORD_JOIN: Handler = Handler {
+    scheme: "discord-1571572936433995906",
+    #[cfg(not(windows))]
+    desktop_file: "discord-1571572936433995906.desktop",
+    title: "Project Avalanche (Discord)",
+    words: ("--play", "--play"),
+};
+
 #[cfg(not(windows))]
-pub const DESKTOP_FILE: &str = "project-avalanche-link.desktop";
-#[cfg(not(windows))]
-const MIME: &str = "x-scheme-handler/avalanche";
+impl Handler {
+    fn mime(&self) -> String {
+        format!("x-scheme-handler/{}", self.scheme)
+    }
+}
 #[cfg(not(windows))]
 const SECTION: &str = "[Default Applications]";
 // PORT(choice): 1 MiB (a desktop's list is a few KiB; the specification states no limit), the port's reader; the
@@ -18,6 +50,7 @@ pub enum Status {
     Ours,
     None,
     Other(String),
+    Copy(String),
     Unavailable(String),
 }
 
@@ -48,16 +81,60 @@ pub fn exec_quoted(path: &Path) -> String {
 }
 
 #[cfg(not(windows))]
-pub fn desktop_entry(exe: &Path) -> String {
+fn launcher_of(links: &Handler, file: &str) -> Option<PathBuf> {
+    let exec = file.lines().find_map(|line| line.strip_prefix("Exec="))?;
+    let quoted = exec.strip_suffix(links.words.0)?.strip_suffix(' ')?;
+    let mut value = String::with_capacity(quoted.len());
+    let mut chars = quoted.chars();
+    while let Some(c) = chars.next() {
+        value.push(match c {
+            '\\' => match chars.next()? {
+                '\\' => '\\',
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                _ => return None,
+            },
+            c => c,
+        });
+    }
+    let mut path = String::with_capacity(value.len());
+    let mut chars = value.strip_prefix('"')?.strip_suffix('"')?.chars();
+    while let Some(c) = chars.next() {
+        path.push(match c {
+            '\\' => chars.next()?,
+            '%' => chars.next().filter(|&c| c == '%')?,
+            c => c,
+        });
+    }
+    Some(PathBuf::from(path)).filter(|path| path.is_absolute())
+}
+
+fn another_program(name: &str) -> String {
+    format!("Another program ({})", ssx_core::text::shown_max(name, 200))
+}
+
+fn another_copy(launcher: &Path) -> Status {
+    if matches!(launcher.try_exists(), Ok(false)) {
+        return Status::None;
+    }
+    Status::Copy(ssx_core::text::shown_max(&launcher.to_string_lossy(), 200).to_string())
+}
+
+#[cfg(not(windows))]
+pub fn desktop_entry(links: &Handler, exe: &Path) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=Project Avalanche (server links)\nExec={} --link %u\n\
-         MimeType={MIME};\nNoDisplay=true\nTerminal=false\n",
-        exec_quoted(exe)
+        "[Desktop Entry]\nType=Application\nName={}\nExec={} {}\nMimeType={};\nNoDisplay=true\nTerminal=false\n",
+        links.title,
+        exec_quoted(exe),
+        links.words.0,
+        links.mime()
     )
 }
 
 #[cfg(not(windows))]
-pub fn edit_mimeapps(text: &str, handler: Option<&str>) -> Option<String> {
+pub fn edit_mimeapps(links: &Handler, text: &str, on: bool) -> Option<String> {
+    let mime = links.mime();
     let cr = if text.contains("\r\n") { "\r" } else { "" };
     let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
     let ended = text.ends_with('\n');
@@ -76,15 +153,15 @@ pub fn edit_mimeapps(text: &str, handler: Option<&str>) -> Option<String> {
             }
             continue;
         }
-        if current == SECTION && t.split_once('=').is_some_and(|(k, _)| k.trim() == MIME) {
+        if current == SECTION && t.split_once('=').is_some_and(|(k, _)| k.trim() == mime) {
             found = Some(i);
         }
     }
-    let ours = format!("{MIME}={DESKTOP_FILE};");
-    match (handler, found) {
-        (Some(_), Some(i)) if lines[i].trim() == ours => return None,
-        (Some(_), Some(i)) => lines[i] = format!("{ours}{cr}"),
-        (Some(_), None) => match section {
+    let ours = format!("{mime}={};", links.desktop_file);
+    match (on, found) {
+        (true, Some(i)) if lines[i].trim() == ours => return None,
+        (true, Some(i)) => lines[i] = format!("{ours}{cr}"),
+        (true, None) => match section {
             Some(s) => lines.insert(s + 1, format!("{ours}{cr}")),
             None => {
                 if lines.last().is_some_and(|l| !l.trim().is_empty()) {
@@ -94,15 +171,15 @@ pub fn edit_mimeapps(text: &str, handler: Option<&str>) -> Option<String> {
                 lines.push(format!("{ours}{cr}"));
             }
         },
-        (None, Some(i)) => {
+        (false, Some(i)) => {
             let value = lines[i].split_once('=').map_or("", |(_, v)| v).trim().trim_end_matches(';');
-            if value.split(';').map(str::trim).any(|d| d == DESKTOP_FILE) {
+            if value.split(';').map(str::trim).any(|d| d == links.desktop_file) {
                 lines.remove(i);
             } else {
                 return None;
             }
         }
-        (None, None) => return None,
+        (false, None) => return None,
     }
     let mut out = lines.join("\n");
     if ended || text.is_empty() {
@@ -122,10 +199,10 @@ mod platform {
         }
     }
 
-    fn paths() -> Option<(PathBuf, PathBuf)> {
+    fn paths(links: &Handler) -> Option<(PathBuf, PathBuf)> {
         let data = home_dir("XDG_DATA_HOME", ".local/share")?;
         let config = home_dir("XDG_CONFIG_HOME", ".config")?;
-        Some((data.join("applications").join(DESKTOP_FILE), config.join("mimeapps.list")))
+        Some((data.join("applications").join(links.desktop_file), config.join("mimeapps.list")))
     }
 
     fn read_capped(path: &Path) -> Result<Option<String>, String> {
@@ -149,52 +226,102 @@ mod platform {
         ssx_files::replace(path, text.as_bytes(), &ssx_files::Options::new()).map_err(|e| e.to_string())
     }
 
-    pub fn status(exe: &Path) -> Status {
-        let Some((desktop, mimeapps)) = paths() else { return Status::Unavailable("no home folder".into()) };
-        status_at(&desktop, &mimeapps, exe)
+    pub fn status(links: &Handler, exe: &Path) -> Status {
+        let Some((desktop, mimeapps)) = paths(links) else { return Status::Unavailable("no home folder".into()) };
+        status_at(links, &desktop, &mimeapps, &lists(), exe)
     }
 
-    pub fn status_at(desktop: &Path, mimeapps: &Path, exe: &Path) -> Status {
-        let (file, list) = match (read_capped(desktop), read_capped(mimeapps)) {
-            (Ok(f), Ok(l)) => (f.unwrap_or_default(), l.unwrap_or_default()),
-            (Err(e), _) | (_, Err(e)) => return Status::Unavailable(e),
+    fn lists() -> Vec<PathBuf> {
+        let folders = |var: &str, fallback: &str| {
+            let all = std::env::var_os(var).filter(|v| !v.is_empty()).unwrap_or_else(|| fallback.into());
+            std::env::split_paths(&all).filter(|p| p.is_absolute()).collect::<Vec<_>>()
         };
-        let ours = file == desktop_entry(exe);
-        match edit_mimeapps(&list, Some(DESKTOP_FILE)) {
-            None if ours => Status::Ours,
-            None => Status::Other(format!("{DESKTOP_FILE} names another program")),
-            Some(_) => {
-                let other = list.lines().find(|l| l.trim_start().starts_with(MIME)).map(str::to_string);
-                other.map_or(Status::None, Status::Other)
+        let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let desktops = desktops.split(':').filter(|d| !d.is_empty() && !d.contains('/'));
+        let mut names: Vec<String> = desktops.map(|d| format!("{}-mimeapps.list", d.to_ascii_lowercase())).collect();
+        names.push("mimeapps.list".into());
+        let mut lists = Vec::new();
+        let config = home_dir("XDG_CONFIG_HOME", ".config").into_iter().chain(folders("XDG_CONFIG_DIRS", "/etc/xdg"));
+        lists.extend(config.flat_map(|dir| names.iter().map(move |name| dir.join(name)).collect::<Vec<_>>()));
+        names.push("mimeinfo.cache".into());
+        let data = home_dir("XDG_DATA_HOME", ".local/share").into_iter();
+        for dir in data.chain(folders("XDG_DATA_DIRS", "/usr/local/share:/usr/share")) {
+            lists.extend(names.iter().map(|name| dir.join("applications").join(name)));
+        }
+        lists
+    }
+
+    fn named(links: &Handler, list: &str) -> Option<String> {
+        let mime = links.mime();
+        let mut counts = true;
+        for line in list.lines().map(str::trim) {
+            if line.starts_with('[') {
+                counts = line != "[Removed Associations]";
+            } else if counts
+                && let Some((key, value)) = line.split_once('=')
+                && key.trim() == mime
+                && let Some(name) = value.split(';').map(str::trim).find(|name| !name.is_empty())
+                && name != links.desktop_file
+            {
+                return Some(another_program(name.strip_suffix(".desktop").unwrap_or(name)));
             }
         }
+        None
     }
 
-    pub fn register(exe: &Path) -> Result<String, String> {
-        let (desktop, mimeapps) = paths().ok_or("no home folder")?;
-        register_at(&desktop, &mimeapps, exe)
+    pub fn status_at(links: &Handler, desktop: &Path, mimeapps: &Path, others: &[PathBuf], exe: &Path) -> Status {
+        let (file, list) = match (read_capped(desktop), read_capped(mimeapps)) {
+            (Ok(f), Ok(l)) => (f, l.unwrap_or_default()),
+            (Err(e), _) | (_, Err(e)) => return Status::Unavailable(e),
+        };
+        if let Some(other) = named(links, &list) {
+            return Status::Other(other);
+        }
+        if let Some(file) = &file {
+            match launcher_of(links, file) {
+                Some(launcher) if launcher == exe => {
+                    if *file == desktop_entry(links, exe) && edit_mimeapps(links, &list, true).is_none() {
+                        return Status::Ours;
+                    }
+                }
+                Some(launcher) => {
+                    let copy = another_copy(&launcher);
+                    if copy != Status::None {
+                        return copy;
+                    }
+                }
+                None => return Status::Other(another_program(links.desktop_file)),
+            }
+        }
+        let other = others.iter().find_map(|path| named(links, &read_capped(path).ok()??));
+        other.map_or(Status::None, Status::Other)
     }
 
-    pub fn register_at(desktop: &Path, mimeapps: &Path, exe: &Path) -> Result<String, String> {
+    pub fn register(links: &Handler, exe: &Path) -> Result<String, String> {
+        let (desktop, mimeapps) = paths(links).ok_or("no home folder")?;
+        register_at(links, &desktop, &mimeapps, exe)
+    }
+
+    pub fn register_at(links: &Handler, desktop: &Path, mimeapps: &Path, exe: &Path) -> Result<String, String> {
         let list = read_capped(mimeapps)?.unwrap_or_default();
-        write_whole(desktop, &desktop_entry(exe))?;
-        if let Some(text) = edit_mimeapps(&list, Some(DESKTOP_FILE)) {
+        write_whole(desktop, &desktop_entry(links, exe))?;
+        if let Some(text) = edit_mimeapps(links, &list, true) {
             write_whole(mimeapps, &text)?;
         }
-        Ok(format!("wrote {} and the line {MIME}={DESKTOP_FILE}; in {}", desktop.display(), mimeapps.display()))
+        Ok(format!("wrote {} and its line in {}", desktop.display(), mimeapps.display()))
     }
 
-    pub fn unregister(_exe: &Path) -> Result<String, String> {
-        let (desktop, mimeapps) = paths().ok_or("no home folder")?;
-        unregister_at(&desktop, &mimeapps)
+    pub fn unregister(links: &Handler, _exe: &Path) -> Result<String, String> {
+        let (desktop, mimeapps) = paths(links).ok_or("no home folder")?;
+        unregister_at(links, &desktop, &mimeapps)
     }
 
-    pub fn unregister_at(desktop: &Path, mimeapps: &Path) -> Result<String, String> {
+    pub fn unregister_at(links: &Handler, desktop: &Path, mimeapps: &Path) -> Result<String, String> {
         let mut done = Vec::new();
         let list = read_capped(mimeapps)?.unwrap_or_default();
-        if let Some(text) = edit_mimeapps(&list, None) {
+        if let Some(text) = edit_mimeapps(links, &list, false) {
             write_whole(mimeapps, &text)?;
-            done.push(format!("removed the line {MIME}={DESKTOP_FILE}; from {}", mimeapps.display()));
+            done.push(format!("removed its line from {}", mimeapps.display()));
         }
         match std::fs::remove_file(desktop) {
             Ok(()) => done.push(format!("deleted {}", desktop.display())),
@@ -209,25 +336,67 @@ mod platform {
 #[path = "link_handler_windows.rs"]
 mod platform;
 
-pub fn status() -> Status {
-    match std::env::current_exe() {
-        Ok(exe) => platform::status(&exe),
-        Err(e) => Status::Unavailable(format!("the launcher's own path: {e}")),
+impl Handler {
+    pub fn status(&self) -> Status {
+        match std::env::current_exe() {
+            Ok(exe) => platform::status(self, &exe),
+            Err(e) => Status::Unavailable(format!("the launcher's own path: {e}")),
+        }
+    }
+
+    // PORT(choice): both kinds of links are on by default (the user's decision, 2026-12-28), registered by the launcher
+    // for this user alone at a start: without them a Join on Discord or "Join in game" on the website does nothing on
+    // most PCs. A link only opens the event's drop screen (or asks before a server is joined), where the player himself
+    // starts and pays. The player's choice is kept apart from the default (`settings.json`'s `game_links` and
+    // `discord_starts`) and always wins, and links that another program opens are left to it. The console had no links
+    // and no Discord.
+    pub fn at_start(&self, choice: Option<bool>) -> Option<Result<String, String>> {
+        due(choice, &self.status()).then(|| self.register())
+    }
+
+    pub fn register(&self) -> Result<String, String> {
+        let exe = std::env::current_exe().map_err(|e| format!("the launcher's own path: {e}"))?;
+        platform::register(self, &exe)
+    }
+
+    pub fn take_for(&self, exe: &Path) -> Result<String, String> {
+        match self.status() {
+            Status::None | Status::Ours | Status::Copy(_) => self.register_for(exe),
+            Status::Other(who) => Ok(format!("{who} opens these links: left as they are")),
+            Status::Unavailable(why) => Err(why),
+        }
+    }
+
+    pub fn register_for(&self, exe: &Path) -> Result<String, String> {
+        platform::register(self, exe)
+    }
+
+    pub fn unregister(&self) -> Result<String, String> {
+        let exe = std::env::current_exe().map_err(|e| format!("the launcher's own path: {e}"))?;
+        platform::unregister(self, &exe)
     }
 }
 
-pub fn register() -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("the launcher's own path: {e}"))?;
-    platform::register(&exe)
+fn due(choice: Option<bool>, status: &Status) -> bool {
+    choice != Some(false) && *status == Status::None
 }
 
-pub fn register_for(exe: &Path) -> Result<String, String> {
-    platform::register(exe)
+#[derive(Default)]
+pub struct LinkSwitch {
+    status: Option<Status>,
+    pub note: Option<String>,
 }
 
-pub fn unregister() -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("the launcher's own path: {e}"))?;
-    platform::unregister(&exe)
+impl LinkSwitch {
+    pub fn status(&mut self, links: &Handler) -> &Status {
+        self.status.get_or_insert_with(|| links.status())
+    }
+
+    pub fn set(&mut self, links: &Handler, on: bool) {
+        let done = if on { links.register() } else { links.unregister() };
+        self.status = None;
+        self.note = done.err().map(|e| format!("Not changed: {e}"));
+    }
 }
 
 pub const MAX_LINK: usize = "avalanche://connect/".len() + 262;
@@ -256,7 +425,10 @@ fn shown_words(words: &[String]) -> String {
 pub enum Link<'a> {
     Connect(&'a str),
     Mod(&'a str),
+    Event(LinkCode),
 }
+
+const SHAPES: &str = "avalanche://connect/host:port, avalanche://event/<code> or avalanche://mod/<name>";
 
 pub fn parse(link: &str) -> Result<Link<'_>, String> {
     if link.len() > MAX_LINK {
@@ -267,15 +439,17 @@ pub fn parse(link: &str) -> Result<Link<'_>, String> {
     }
     let rest = match link.get(..12) {
         Some(scheme) if scheme.eq_ignore_ascii_case("avalanche://") => &link[12..],
-        _ => return Err("the link is not avalanche://connect/host:port or avalanche://mod/<name>".into()),
+        _ => return Err(format!("the link is not {SHAPES}")),
     };
     if let Some(name) = rest.strip_prefix("mod/") {
         ssx_modindex::valid_package_name(name).map_err(|why| format!("the link's mod name {name:?}: {why}"))?;
         return Ok(Link::Mod(name));
     }
-    let address = rest
-        .strip_prefix("connect/")
-        .ok_or("the link is not avalanche://connect/host:port or avalanche://mod/<name>")?;
+    if let Some(code) = rest.strip_prefix("event/") {
+        let code = LinkCode::read(code.strip_suffix('/').unwrap_or(code));
+        return code.map(Link::Event).ok_or_else(|| "the link's event code is not a whole one".into());
+    }
+    let address = rest.strip_prefix("connect/").ok_or_else(|| format!("the link is not {SHAPES}"))?;
     if let Some(c) = address.chars().find(|&c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')))
     {
         return Err(format!("the link has {c:?} in its address (only host:port may follow connect/)"));
@@ -323,25 +497,28 @@ mod tests {
         );
         assert_eq!(exec_quoted(Path::new("/a\"b$c`d\\e%f")), r#""/a\\"b\\$c\\`d\\\\e%%f""#);
         assert_eq!(exec_quoted(Path::new("/a\nb\tc")), r#""/a\nb\tc""#);
-        assert!(desktop_entry(Path::new("/x")).contains("Exec=\"/x\" --link %u\n"));
+        assert!(desktop_entry(&GAME_LINKS, Path::new("/x")).contains("Exec=\"/x\" --link %u\n"));
     }
 
     #[cfg(not(windows))]
     #[test]
     fn mimeapps_keeps_every_other_line() {
         let list = "[Added Associations]\ntext/plain=gedit.desktop;\n\n[Default Applications]\nx-scheme-handler/http=firefox.desktop\n";
-        let on = edit_mimeapps(list, Some(DESKTOP_FILE)).expect("added");
+        let on = edit_mimeapps(&GAME_LINKS, list, true).expect("added");
         assert_eq!(
             on,
             "[Added Associations]\ntext/plain=gedit.desktop;\n\n[Default Applications]\nx-scheme-handler/avalanche=project-avalanche-link.desktop;\nx-scheme-handler/http=firefox.desktop\n"
         );
-        assert_eq!(edit_mimeapps(&on, Some(DESKTOP_FILE)), None, "once");
-        assert_eq!(edit_mimeapps(&on, None).as_deref(), Some(list));
-        let empty = edit_mimeapps("", Some(DESKTOP_FILE)).expect("a section made");
+        assert_eq!(edit_mimeapps(&GAME_LINKS, &on, true), None, "once");
+        assert_eq!(edit_mimeapps(&GAME_LINKS, &on, false).as_deref(), Some(list));
+        let empty = edit_mimeapps(&GAME_LINKS, "", true).expect("a section made");
         assert_eq!(empty, "[Default Applications]\nx-scheme-handler/avalanche=project-avalanche-link.desktop;\n");
         let other = "[Default Applications]\nx-scheme-handler/avalanche=someone-else.desktop;\n";
-        assert_eq!(edit_mimeapps(other, None), None, "another program's handler is left");
-        assert!(edit_mimeapps(other, Some(DESKTOP_FILE)).is_some_and(|t| t.contains(DESKTOP_FILE)), "taken when asked");
+        assert_eq!(edit_mimeapps(&GAME_LINKS, other, false), None, "another program's handler is left");
+        assert!(
+            edit_mimeapps(&GAME_LINKS, other, true).is_some_and(|t| t.contains(GAME_LINKS.desktop_file)),
+            "taken when asked"
+        );
     }
 
     #[cfg(not(windows))]
@@ -350,46 +527,120 @@ mod tests {
         use super::platform::{register_at, status_at, unregister_at};
         let dir = std::env::temp_dir().join(format!("ava-links-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let (desktop, mimeapps) = (dir.join("data/applications").join(DESKTOP_FILE), dir.join("config/mimeapps.list"));
+        let (desktop, mimeapps) =
+            (dir.join("data/applications").join(GAME_LINKS.desktop_file), dir.join("config/mimeapps.list"));
         std::fs::create_dir_all(mimeapps.parent().unwrap()).unwrap();
         let before = "[Default Applications]\nx-scheme-handler/http=firefox.desktop\n";
         std::fs::write(&mimeapps, before).unwrap();
         let exe = Path::new("/opt/Project Avalanche/project-avalanche");
-        assert_eq!(status_at(&desktop, &mimeapps, exe), Status::None);
-        register_at(&desktop, &mimeapps, exe).unwrap();
-        assert_eq!(status_at(&desktop, &mimeapps, exe), Status::Ours);
-        assert_eq!(std::fs::read_to_string(&desktop).unwrap(), desktop_entry(exe));
-        unregister_at(&desktop, &mimeapps).unwrap();
+        assert_eq!(status_at(&GAME_LINKS, &desktop, &mimeapps, &[], exe), Status::None);
+        register_at(&GAME_LINKS, &desktop, &mimeapps, exe).unwrap();
+        assert_eq!(status_at(&GAME_LINKS, &desktop, &mimeapps, &[], exe), Status::Ours);
+        assert_eq!(std::fs::read_to_string(&desktop).unwrap(), desktop_entry(&GAME_LINKS, exe));
+        unregister_at(&GAME_LINKS, &desktop, &mimeapps).unwrap();
         assert!(!desktop.exists());
         assert_eq!(std::fs::read_to_string(&mimeapps).unwrap(), before);
-        assert_eq!(status_at(&desktop, &mimeapps, exe), Status::None);
-        register_at(&desktop, &mimeapps, exe).unwrap();
+        assert_eq!(status_at(&GAME_LINKS, &desktop, &mimeapps, &[], exe), Status::None);
+        register_at(&GAME_LINKS, &desktop, &mimeapps, exe).unwrap();
         let on = std::fs::read_to_string(&mimeapps).unwrap();
         std::fs::write(&mimeapps, vec![b'#'; (MAX_LIST_BYTES + 1) as usize]).unwrap();
-        assert!(matches!(status_at(&desktop, &mimeapps, exe), Status::Unavailable(e) if e.contains("larger than")));
-        assert!(unregister_at(&desktop, &mimeapps).is_err_and(|e| e.contains("larger than")));
+        assert!(
+            matches!(status_at(&GAME_LINKS, &desktop, &mimeapps, &[], exe), Status::Unavailable(e) if e.contains("larger than"))
+        );
+        assert!(unregister_at(&GAME_LINKS, &desktop, &mimeapps).is_err_and(|e| e.contains("larger than")));
         assert!(desktop.exists(), "the desktop file stays while its line cannot be removed");
         std::fs::write(&mimeapps, [0xff, 0xfe, b'\n']).unwrap();
-        assert!(register_at(&desktop, &mimeapps, exe).is_err_and(|e| e.contains("not UTF-8")));
+        assert!(register_at(&GAME_LINKS, &desktop, &mimeapps, exe).is_err_and(|e| e.contains("not UTF-8")));
         std::fs::write(&mimeapps, &on).unwrap();
-        unregister_at(&desktop, &mimeapps).unwrap();
+        unregister_at(&GAME_LINKS, &desktop, &mimeapps).unwrap();
         assert_eq!(std::fs::read_to_string(&mimeapps).unwrap(), before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(not(windows))]
     #[test]
+    fn a_desktop_file_names_its_launcher() {
+        for path in
+            ["/opt/Project Avalanche/project-avalanche", "/a\"b$c`d\\e%f", "/a\nb\tc\rd", "/\u{dc}bung \u{96ea}"]
+        {
+            for links in [&GAME_LINKS, &DISCORD_JOIN] {
+                assert_eq!(launcher_of(links, &desktop_entry(links, Path::new(path))), Some(path.into()), "{path:?}");
+            }
+        }
+        let exec = |exec: &str| launcher_of(&GAME_LINKS, &format!("[Desktop Entry]\nExec={exec}\n"));
+        for other in
+            ["foo %u", "\"/foo\" --link", "\"foo\" --link %u", "\"/f%oo\" --link %u", "\"/foo\\\" --link %u", ""]
+        {
+            assert_eq!(exec(other), None, "{other:?}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_start_registers_what_nobody_has_and_nobody_switched_off() {
+        use super::platform::{register_at, status_at};
+        let dir = std::env::temp_dir().join(format!("ava-links-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, copy) = (dir.join("new/project-avalanche"), dir.join("old/project-avalanche"));
+        let (cache, system) = (dir.join("mimeinfo.cache"), dir.join("system.list"));
+        for links in [&GAME_LINKS, &DISCORD_JOIN] {
+            let (desktop, list) = (dir.join("data").join(links.desktop_file), dir.join("config/mimeapps.list"));
+            let status = || status_at(links, &desktop, &list, &[cache.clone(), system.clone()], &exe);
+            assert_eq!(status(), Status::None);
+            assert!(due(None, &status()) && due(Some(true), &status()) && !due(Some(false), &status()));
+            register_at(links, &desktop, &list, &exe).unwrap();
+            assert_eq!(status(), Status::Ours);
+            assert!(!due(None, &status()) && !due(Some(true), &status()), "nothing written twice");
+            register_at(links, &desktop, &list, &copy).unwrap();
+            assert_eq!(status(), Status::None, "the old folder is gone");
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::write(&copy, "").unwrap();
+            assert!(matches!(status(), Status::Copy(at) if at == copy.to_string_lossy()) && !due(None, &status()));
+            std::fs::remove_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::write(&desktop, "[Desktop Entry]\nExec=/usr/bin/other %u\n").unwrap();
+            assert!(matches!(status(), Status::Other(_)));
+            std::fs::remove_file(&desktop).unwrap();
+            let line = format!("{}=someone.else.desktop;\n", links.mime());
+            for (at, section) in
+                [(&list, "Default Applications"), (&system, "Added Associations"), (&cache, "MIME Cache")]
+            {
+                std::fs::write(at, format!("[{section}]\n{line}")).unwrap();
+                assert_eq!(status(), Status::Other("Another program (someone.else)".into()), "{section}");
+                assert!([None, Some(true), Some(false)].iter().all(|choice| !due(*choice, &status())));
+                std::fs::write(at, format!("[Removed Associations]\n{line}")).unwrap();
+                assert_eq!(status(), Status::None, "{section}");
+                std::fs::remove_file(at).unwrap();
+            }
+        }
+        assert!(!due(None, &Status::Unavailable("a list that cannot be read".into())));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn discord_s_start_is_a_handler_of_its_own() {
+        let list = edit_mimeapps(&GAME_LINKS, "", true).unwrap();
+        let both = edit_mimeapps(&DISCORD_JOIN, &list, true).unwrap();
+        assert!(both.contains("x-scheme-handler/discord-1571572936433995906=discord-1571572936433995906.desktop;\n"));
+        assert_eq!(edit_mimeapps(&DISCORD_JOIN, &both, false).as_deref(), Some(list.as_str()));
+        let entry = desktop_entry(&DISCORD_JOIN, Path::new("/x"));
+        assert!(entry.contains("Exec=\"/x\" --play\n") && !entry.contains('%'), "{entry}");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
     fn mimeapps_keeps_its_line_endings() {
         let crlf = "[Default Applications]\r\nx-scheme-handler/http=firefox.desktop\r\n";
-        let on = edit_mimeapps(crlf, Some(DESKTOP_FILE)).expect("added");
+        let on = edit_mimeapps(&GAME_LINKS, crlf, true).expect("added");
         assert_eq!(
             on,
             "[Default Applications]\r\nx-scheme-handler/avalanche=project-avalanche-link.desktop;\r\n\
              x-scheme-handler/http=firefox.desktop\r\n"
         );
-        assert_eq!(edit_mimeapps(&on, None).as_deref(), Some(crlf));
+        assert_eq!(edit_mimeapps(&GAME_LINKS, &on, false).as_deref(), Some(crlf));
         let open_end = "[Added Associations]\ntext/plain=gedit.desktop;";
-        let on = edit_mimeapps(open_end, Some(DESKTOP_FILE)).expect("added");
+        let on = edit_mimeapps(&GAME_LINKS, open_end, true).expect("added");
         assert!(on.ends_with("project-avalanche-link.desktop;") && on.starts_with(open_end), "{on:?}");
     }
 
@@ -533,8 +784,22 @@ mod tests {
             assert_eq!(strict_link(good), Ok(()), "{good}");
             assert_eq!(parse(good), Ok(Link::Mod(name)), "{good}");
         }
+        let code = LinkCode::read("0123456789abcdef").unwrap();
+        for good in ["avalanche://event/0123456789abcdef", "avalanche://event/0123456789abcdef/"] {
+            assert_eq!(parse(good), Ok(Link::Event(code)), "{good}");
+        }
         for bad in [
             "",
+            "avalanche://event/",
+            "avalanche://event/0123456789abcde",
+            "avalanche://event/0123456789abcdefg",
+            "avalanche://event/0123456789ABCDEF",
+            "avalanche://event/0123456789abcdeo",
+            "avalanche://event/0123456789abcdef//",
+            "avalanche://event/0123456789abcdef?x=1",
+            "avalanche://event/0123456789abcdef\" --install",
+            "avalanche://event/../connect/x:1",
+            "avalanche://Event/0123456789abcdef",
             "--password-file /etc/passwd",
             "http://connect/x:1",
             "avalanche://join/x:1",

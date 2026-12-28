@@ -8,7 +8,7 @@ use ssx_core::output::{Keep, Stream};
 use ssx_install::{note, place};
 use ssx_update::disk::{Files, Patient, Real};
 
-use crate::link_handler::{self, Status};
+use crate::link_handler::{DISCORD_JOIN, GAME_LINKS, Handler, Status};
 use crate::{data_folder, exit};
 
 const INFO: &str = "--uninstall-info";
@@ -83,27 +83,56 @@ fn said(app: &Path) -> String {
 }
 
 fn links(on: bool) -> i32 {
-    let done = match (on, link_handler::status()) {
-        (true, _) => link_handler::register(),
-        (false, Status::Ours) => link_handler::unregister(),
-        (false, Status::Unavailable(why)) => Err(why),
-        (false, Status::None | Status::Other(_)) => Ok("nothing to remove".to_owned()),
+    let done = if on {
+        let this = std::env::current_exe().map_err(|e| format!("the launcher's own path: {e}"));
+        this.and_then(|this| GAME_LINKS.take_for(&this))
+    } else {
+        off(&GAME_LINKS)
     };
-    match done {
-        Ok(done) => {
-            ssx_core::eprintln!("{done}");
-            0
-        }
-        Err(why) => {
-            ssx_core::eprintln!("error: {why}");
-            1
+    let kept = match player_folder() {
+        Ok(app) => keep_choice(&app, on),
+        Err(_) => Err("the choice was not kept".to_owned()),
+    };
+    said_all([done, kept])
+}
+
+fn keep_choice(app: &Path, on: bool) -> Result<String, String> {
+    if ssx_install::links::wanted(app) == on {
+        return Ok("the choice stands".to_owned());
+    }
+    let put = |m: &mut serde_json::Map<String, serde_json::Value>| {
+        m.insert(ssx_install::links::MEMBER.to_owned(), on.into());
+        Ok(())
+    };
+    let written = ssx_config::settings_file::update_object(&app.join("settings.json"), put);
+    written.map(|_| "the choice kept".to_owned()).map_err(|e| e.to_string())
+}
+
+fn off(links: &Handler) -> Result<String, String> {
+    match links.status() {
+        Status::Ours => links.unregister(),
+        Status::Unavailable(why) => Err(why),
+        Status::None | Status::Other(_) | Status::Copy(_) => Ok("nothing to remove".to_owned()),
+    }
+}
+
+fn said_all<const N: usize>(done: [Result<String, String>; N]) -> i32 {
+    let mut code = 0;
+    for done in done {
+        match done {
+            Ok(done) => ssx_core::eprintln!("{done}"),
+            Err(why) => {
+                ssx_core::eprintln!("error: {why}");
+                code = 1;
+            }
         }
     }
+    code
 }
 
 fn run(delete_data: bool, delete_player: bool) -> i32 {
     let mut left = 0;
-    if links(false) != 0 {
+    if said_all([off(&GAME_LINKS), off(&DISCORD_JOIN)]) != 0 {
         left += LEFT_LINKS;
     }
     match player_folder() {
@@ -168,8 +197,8 @@ pub fn remove_this(delete_data: bool, delete_player: bool) -> Result<Vec<String>
         return Err(format!("Please close {} first.", runs.join(", ")));
     }
     let mut stayed = Vec::new();
-    if links(false) != 0 {
-        stayed.push("Server links still open with this launcher.".to_owned());
+    if said_all([off(&GAME_LINKS), off(&DISCORD_JOIN)]) != 0 {
+        stayed.push("Links still open with this launcher.".to_owned());
     }
     match player_folder() {
         Ok(app) => {

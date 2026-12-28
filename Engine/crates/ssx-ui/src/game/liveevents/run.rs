@@ -76,6 +76,11 @@ impl LiveEvents {
         self.record.as_ref().map(|r| r.event)
     }
 
+    pub fn entered_event(&self) -> Option<EventId> {
+        let r = self.record.as_ref()?;
+        (r.joined || self.entered == Some(r.event)).then_some(r.event)
+    }
+
     pub fn join(&mut self, p: &mut Parts<'_>) {
         let Some(event) = self.event() else { return };
         match online::send::<JoinEvent>(p.online, &EventRequest { event }) {
@@ -100,6 +105,7 @@ impl LiveEvents {
         };
         if code == 0 {
             self.notice = false;
+            self.entered = self.event();
         }
         self.messages.push(Message::JoinResult(code));
     }

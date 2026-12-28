@@ -7,6 +7,8 @@
 			{ "viewname": "A_AvaKeyboardSymbols", "actionname": "A_AvaKeyboardSymbols" },
 			{ "viewname": "A_AvaKeyboardCaretLeft", "actionname": "A_AvaKeyboardCaretLeft" },
 			{ "viewname": "A_AvaKeyboardCaretRight", "actionname": "A_AvaKeyboardCaretRight" },
+			{ "viewname": "A_AvaKeyboardNext", "actionname": "A_AvaKeyboardNext" },
+			{ "viewname": "A_AvaKeyboardPrevious", "actionname": "A_AvaKeyboardPrevious" },
 			{ "viewname": "A_AvaKeyboardDone", "actionname": "A_AvaKeyboardDone" },
 			{ "viewname": "A_AvaKeyboardCancel", "actionname": "A_AvaKeyboardCancel" }
 		],

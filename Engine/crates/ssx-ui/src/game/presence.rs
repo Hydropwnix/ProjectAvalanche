@@ -6,6 +6,8 @@ use crate::game::hud::results::{EVENT_TYPE_NAMES, measure, value_text};
 use crate::game::loc::Localization;
 use crate::text::{Align, CharFormat, ParaFormat, parse_html};
 
+pub mod invite;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Doing {
     Starting,

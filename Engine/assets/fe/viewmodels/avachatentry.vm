@@ -1,0 +1,7 @@
+{
+	"view": "ava_chat_entry",
+	"dataproviders":
+	[
+		"avakeyboard"
+	]
+}

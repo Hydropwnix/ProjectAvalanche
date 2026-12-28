@@ -3,6 +3,8 @@
 
 // the game window's display settings and monitors (round display1)
 pub mod display;
+// an event link handed to the running game (round rnjoin1)
+pub mod handover;
 // the packages' menus' keys and recent colours (API level 2, modui1): settings.json's `mod_keys`, `mod_colours`
 #[cfg(feature = "content")]
 pub mod mod_menus;

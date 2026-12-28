@@ -18,6 +18,7 @@ pub mod trick;
 
 use super::clip::Clip;
 use super::drop_db::Live;
+use super::liveevents::ui::NUM_LIVE_EVENTS;
 use super::loc::Localization;
 use super::plain::Plain;
 use super::values::{FriendRow, LeaderboardRow, UiValue, UiValues, id};
@@ -200,14 +201,24 @@ fn formatted(values: &UiValues, loc: &mut Localization, fd: &DataField) -> Plain
             Plain::Str(if key.is_empty() { String::new() } else { loc.text(&key) })
         }
         4 => Plain::List(values.list(fd.value).to_vec().iter().map(|k| Plain::Str(loc.text(k))).collect()),
+        5 if fd.value == NUM_LIVE_EVENTS => Plain::Str(event_count(loc, values.int(fd.value))),
         5 => Plain::Str(loc.int32(values.int(fd.value))),
         _ => Plain::Str(loc.abbreviated_int(values.int(fd.value) as u32)),
     }
 }
 
+// PORT(choice): from 1,000 on the thousands and a k ("12k", at most "99k"), so as wide as three figures at most (DIN
+// Engschrift's advances: a figure 381, k 398, but K 436): the movie puts the number behind its label (its x = the
+// label's + textWidth + TEXT_SPACING) and "My Active Events" ends at the panel's right edge, which leaves room for
+// three figures in French. The console wrote the grouped number (0x8256B828); its count was of the friends' events it
+// held, a few.
+fn event_count(loc: &Localization, events: i32) -> String {
+    if events < 1_000 { loc.int32(events) } else { format!("{}k", (events / 1_000).min(99)) }
+}
+
 pub const LEADERBOARD_ENABLED: u16 = 0x16C;
 pub const ENDED_WHILE_PAUSED: u16 = 0x188;
-pub const LIVEEVENT_RESULTS_SCREEN: u32 = 0x22;
+pub const LIVEEVENT_RESULTS_SCREEN: u32 = crate::game::fe::screens::id::LIVE_EVENT_RESULTS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HudMessage {
@@ -705,6 +716,15 @@ pub(crate) fn with_hud(names: &[&str], f: impl FnOnce(&mut Ctx, &mut HudEnv)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_event_count_is_three_characters_at_most() {
+        let loc = Localization::empty(crate::game::loc::Language::French);
+        let texts = [(0, "0"), (999, "999"), (1_000, "1k"), (12_001, "12k"), (99_999, "99k"), (i32::MAX, "99k")];
+        for (events, text) in texts {
+            assert_eq!(event_count(&loc, events), text);
+        }
+    }
 
     #[test]
     fn the_hud_shown_under_an_nis_has_no_element() {

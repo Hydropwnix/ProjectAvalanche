@@ -1,4 +1,5 @@
 pub mod build;
+pub mod chat;
 pub mod eastl;
 pub mod install;
 pub mod layout;

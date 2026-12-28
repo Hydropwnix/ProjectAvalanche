@@ -96,12 +96,29 @@ fn reposition_if_sd(cx: &mut Ctx, _this: Value, a: &[Value]) -> R {
         // `ssx_hud*` clip) move out by the window's extra stage width towards their side; the console's displays are
         // 16:9 or 4:3.
         if in_hud(cx.player, id) {
-            let extra = cx.player.hud_extra;
-            if extra > 0.0 {
-                let x = number(cx, &clip, "_x")?;
-                cx.set_member(&clip, "_x", Value::Number(if anchored_left { x - extra } else { x + extra }))?;
-            }
-            keep(&mut cx.vm.natives.hud_wide, cx.player, id, (anchored_left, extra));
+            move_out(cx, &clip, id, anchored_left)?;
+        }
+    }
+    Ok(Value::Undefined)
+}
+
+fn move_out(cx: &mut Ctx, clip: &Value, id: InstanceId, left: bool) -> Result<(), Fault> {
+    let extra = cx.player.hud_extra;
+    if extra > 0.0 {
+        let x = number(cx, clip, "_x")?;
+        cx.set_member(clip, "_x", Value::Number(if left { x - extra } else { x + extra }))?;
+    }
+    keep(&mut cx.vm.natives.hud_wide, cx.player, id, (left, extra));
+    Ok(())
+}
+
+// PORT(choice): for windows wider than 16:9 the chat over the HUD keeps the HUD's left edge and the chat beside the
+// pause or the results keeps its distance to them; the console's displays are 16:9 or 4:3 and it had no text chat.
+pub fn place_side(cx: &mut Ctx, clip: &Value, over_hud: bool) -> R {
+    if let Some(id) = cx.display_of(clip) {
+        cx.vm.natives.hud_wide.remove(&id);
+        if over_hud {
+            move_out(cx, clip, id, true)?;
         }
     }
     Ok(Value::Undefined)
@@ -311,6 +328,21 @@ mod tests {
     fn place(cx: &mut Ctx, name: &str) -> (f64, f64, f64) {
         let c = clip(cx, name);
         (number(cx, &c, "_x").unwrap(), number(cx, &c, "_y").unwrap(), number(cx, &c, "_xscale").unwrap())
+    }
+
+    #[test]
+    fn a_side_goes_out_with_the_hud_and_stays_beside_a_screen() {
+        let (mut vm, mut lib, mut player) = world(true);
+        player.hud_extra = 100.0;
+        let mut cx = vm.ctx(&mut lib, &mut player);
+        let a = clip(&mut cx, "a");
+        let id = cx.display_of(&a).unwrap();
+        for (x, over_hud, shown) in [(96.0, true, -4.0), (830.0, false, 830.0), (96.0, true, -4.0)] {
+            cx.set_member(&a, "_x", Value::Number(x)).unwrap();
+            place_side(&mut cx, &a, over_hud).unwrap();
+            assert_eq!(place(&mut cx, "a").0, shown);
+            assert_eq!(cx.vm.natives.hud_wide.get(&id).copied(), over_hud.then_some((true, 100.0)));
+        }
     }
 
     #[test]

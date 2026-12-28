@@ -118,6 +118,7 @@ fn main() -> eframe::Result {
     }
     let args = if link_handler::link_start_asked(&words) {
         match texts(&words).and_then(|t| link_handler::link_start(&t)) {
+            Ok(link) if handed_over(&link) => std::process::exit(0),
             Ok(link) => args::Args { link: Some(link), ..Default::default() },
             Err(reason) => {
                 ssx_core::eprintln!("error: the link was not opened: {reason}");
@@ -197,6 +198,9 @@ fn main() -> eframe::Result {
     }
     if let Some(dir) = &args.dump_art {
         std::process::exit(dump_art(&settings, dir));
+    }
+    if args.screenshot.is_none() {
+        links_at_start(&settings);
     }
     let data_state = settings.data_state();
     let gallery = art::Gallery::start(app::art_request(&settings, data_state.playable()));
@@ -332,16 +336,41 @@ fn main() -> eframe::Result {
     )
 }
 
+fn links_at_start(settings: &settings::Settings) {
+    if ssx_config::settings_file::read_object(&settings::Settings::path()).is_err() {
+        return;
+    }
+    let kinds =
+        [(&link_handler::GAME_LINKS, settings.game_links), (&link_handler::DISCORD_JOIN, settings.discord_starts)];
+    for (links, choice) in kinds {
+        match links.at_start(choice) {
+            Some(Ok(done)) => ssx_core::eprintln!("links: {done}"),
+            Some(Err(why)) => ssx_core::eprintln!("error: links: {why}"),
+            None => {}
+        }
+    }
+}
+
 fn link_start(link: Option<&str>) -> (Option<String>, Option<String>, bool) {
     match link.map(crate::link_handler::parse) {
-        Some(Ok(crate::link_handler::Link::Connect(_))) => (link.map(str::to_string), None, true),
+        Some(Ok(crate::link_handler::Link::Connect(_) | crate::link_handler::Link::Event(_))) => {
+            (link.map(str::to_string), None, true)
+        }
         Some(Ok(crate::link_handler::Link::Mod(name))) => (None, Some(name.to_string()), false),
         _ => (None, None, false),
     }
 }
 
+fn handed_over(link: &str) -> bool {
+    let Ok(link_handler::Link::Event(code)) = link_handler::parse(link) else { return false };
+    ssx_config::handover::hand_over(&settings::app_dir(), code.as_str()).unwrap_or_else(|e| {
+        ssx_core::eprintln!("error: the running game was not told of the link: {e}");
+        false
+    })
+}
+
 const LINK_NOTE: &str =
-    "A server link starts Project Avalanche with the link alone. Nothing was started and nothing was written.";
+    "A link starts Project Avalanche with the link alone. Nothing was started and nothing was written.";
 const APP_FOLDER_NOTE: &str = "Nothing was started and nothing was written. Settings, Storage & backups names the folder in use once \
      the launcher starts.";
 
@@ -478,6 +507,9 @@ mod tests {
         let connect = "avalanche://connect/127.0.0.1:27450";
         let (game, module, plays) = link_start(Some(connect));
         assert_eq!((game.as_deref(), module, plays), (Some(connect), None, true));
+        let event = "avalanche://event/0123456789abcdef";
+        let (game, module, plays) = link_start(Some(event));
+        assert_eq!((game.as_deref(), module, plays), (Some(event), None, true));
         let (game, module, plays) = link_start(Some("not a link"));
         assert_eq!((game, module, plays), (None, None, false));
         assert_eq!(link_start(None), (None, None, false));

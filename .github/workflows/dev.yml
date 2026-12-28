@@ -48,7 +48,7 @@ jobs:
       run:
         working-directory: Engine
     steps:
-      # A pushed `Snapshot build <n>: …` commit's full run on this branch built the publisher in its storage job and
+      # A pushed `Snapshot build <n>: …` commit's full run on this branch built the publisher for its storage job and
       # kept it 90 days (artifact `publisher`): taken when that job succeeded in the run's latest attempt and the
       # artifact is still there. A commit without such a run (a pull request merged since the snapshot) or one older
       # than the artifacts is compiled. Only a push run of this repository qualifies (a pull request's run is

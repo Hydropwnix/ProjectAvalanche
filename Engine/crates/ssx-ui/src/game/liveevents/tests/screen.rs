@@ -150,6 +150,17 @@ fn entry(event: u32, drop: u32, players: u32, pool: i64, joined: bool, friends: 
 }
 
 #[test]
+fn the_network_size_s_text_of_each_size() {
+    let texts = ["TXT_FRIENDS_ONLY", "TXT_FRIENDS_OF_FRIENDS", "TXT_EVERYONE", "TXT_AVA_PUBLIC", "TXT_EVERYONE"];
+    for (degs, text) in (0..).zip(texts) {
+        let mut f = Fixture::new();
+        f.m.cache.entries[0].degs = degs;
+        f.screen(|m, s| m.select_node(s, Selection::Drop(GEN_A)));
+        assert_eq!(f.values.str(ui::SETTING_NETWORK_SIZE), text, "{degs}");
+    }
+}
+
+#[test]
 fn a_drop_with_an_event_writes_the_event_s_values() {
     let mut f = Fixture::new();
     let time = 2 * 86_400_000 + 3 * 3_600_000 + 4 * 60_000 + 5_000;

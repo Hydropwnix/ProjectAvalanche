@@ -20,7 +20,7 @@ pub mod screen;
 pub mod top_friends;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use ssx_assets::career::Profile;
 use ssx_ridernet_proto::DropKey;
@@ -141,6 +141,7 @@ pub enum Message {
     Expired { track: DropKey, event: EventId, pool: i64, players: u32 },
     DataChanged,
     EntryFilled { track: DropKey, event: EventId },
+    PublicRows { track: DropKey },
     EntryChanged { drop: u32, event: EventId },
     Brackets { event: EventId, brackets: Vec<BracketInfo> },
     BracketFell { event: EventId, from: u32, to: u32 },
@@ -229,6 +230,7 @@ pub struct LiveEvents {
     pub notice: bool,
     pub paused: bool,
     pub joined_count: i32,
+    pub(super) entered: Option<EventId>,
     pub clock_ms: u64,
     requests: run::Requests,
     pub ghost_task: ghost_task::GhostTask,

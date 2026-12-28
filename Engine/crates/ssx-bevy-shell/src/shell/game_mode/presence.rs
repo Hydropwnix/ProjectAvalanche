@@ -9,8 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
 use ssx_config::port_options::DiscordPresence;
-use ssx_discord::{Activity, ActivityType, AssetKey, Button, Client, Config, Text, Timing};
+use ssx_discord::join::{Join, Privacy};
+use ssx_discord::{Activity, ActivityType, AssetKey, Button, Client, Config, Image, Text, Timing};
 use ssx_ui::game::GameUi;
+use ssx_ui::game::fe::ridernet::event_share::Party;
 use ssx_ui::game::presence::{self as words, Doing, Lines, Menu, Part, Ride, RideNames, Round, Timer};
 
 use super::{GameUiRes, Shell, Stage};
@@ -40,6 +42,7 @@ pub const BUTTONS: [(&str, &str); 2] = [
 struct Presence {
     client: Client,
     doing: Option<Doing>,
+    party: Option<Party>,
     /// When the game started (Unix seconds; none when the clock is before 1970).
     game_start: Option<u64>,
     /// The run whose timer shows (its launch and restart count) and its start.
@@ -66,7 +69,7 @@ pub(super) fn register(app: &mut App, choice: DiscordPresence) {
         Some(Err(e)) => warn!("presence: Discord Rich Presence could not start its thread: {e}"),
         Some(Ok(client)) => {
             info!("presence: Discord Rich Presence is on (the Discord app on this computer, when it runs)");
-            app.insert_resource(Presence { client, doing: None, game_start: unix_now(), run: None });
+            app.insert_resource(Presence { client, doing: None, party: None, game_start: unix_now(), run: None });
             #[cfg(feature = "net")]
             app.add_systems(Update, update.after(super::frame::shell_step).after(super::NetRoundSync));
             #[cfg(not(feature = "net"))]
@@ -118,7 +121,7 @@ fn observe(shell: &Shell, ui: &GameUi, level: Option<&LevelGame>, online: Option
 
 /// The activity of the lines: Playing (or Competing in a session's round), the timer's start, the logo, the buttons;
 /// every text cleaned and bounded (`ssx_discord::Text`).
-fn activity(lines: &Lines, start: Option<u64>) -> Activity {
+fn activity(lines: &Lines, start: Option<u64>, party: Option<Party>) -> Activity {
     let mut a = Activity::new(if lines.competing { ActivityType::Competing } else { ActivityType::Playing });
     a.details = Text::new(&lines.details);
     a.state = lines.state.as_deref().and_then(Text::new);
@@ -129,7 +132,31 @@ fn activity(lines: &Lines, start: Option<u64>) -> Activity {
     for b in BUTTONS.into_iter().filter_map(|(label, url)| Button::new(label, url)) {
         a.push_button(b);
     }
+    a.join = party.and_then(join);
     a
+}
+
+/// The most riders a party shows, and its room.
+const MAX_RIDERS: u32 = 100_000;
+
+/// The live event the player is in as Discord's party: Join, Ask to Join and Invite to Play open its link's code in
+/// the game of whoever joins, where the service admits him or not.
+// Docs/architecture/discord.md §12
+// PORT(choice): the party is the event (its number, which everybody's events list has), its size the event's riders (at
+// least the player himself) and its room 100,001, for an event has no limit and Discord offers Join only while there is
+// room; the secret is the link's code, which ends with the event. One for friends only is private: Discord offers no Join
+// for it to whoever sees the presence, only an invite and Ask to Join. The console had no Discord.
+fn join(p: Party) -> Option<Join> {
+    let party = format!("event-{}", p.event.get());
+    let privacy = if p.open { Privacy::Public } else { Privacy::Private };
+    let join = Join::new(&party, p.code.as_str(), p.riders.clamp(1, MAX_RIDERS), MAX_RIDERS + 1, privacy)?;
+    // its invites show its mountain, else the logo
+    let mountain = p.plate.and_then(|plate| Image::url(&words::invite::address(plate)));
+    let cover = mountain.or_else(|| AssetKey::new(LARGE_IMAGE).map(Image::asset));
+    Some(match cover {
+        Some(cover) => join.with_cover(cover),
+        None => join,
+    })
 }
 
 /// Once per frame: the doing read; when it changed, its lines made and handed to the presence's thread.
@@ -141,15 +168,26 @@ fn update(
     #[cfg(feature = "net")] rounds: Option<Res<super::NetRoundStatus>>,
     mut presence: ResMut<Presence>,
 ) {
+    // a join on Discord goes the way of every link
+    if let Some(secret) = presence.client.joined() {
+        info!("presence: a join on Discord");
+        if !super::event_links::want(&mut ui.0, &secret) {
+            warn!("presence: the join's secret is no event's code");
+        }
+    }
+    let party = ui.0.fe.as_mut().and_then(|fe| {
+        fe.event_share.presence = true;
+        fe.event_share.party
+    });
     #[cfg(feature = "net")]
     let online = round(live.as_deref(), rounds.as_deref());
     #[cfg(not(feature = "net"))]
     let online = round(live.as_deref());
     let doing = observe(&shell, &ui.0, level.as_deref(), online);
-    if presence.doing == Some(doing) {
+    if presence.doing == Some(doing) && presence.party == party {
         return;
     }
-    presence.doing = Some(doing);
+    (presence.doing, presence.party) = (Some(doing), party);
     let ui = &mut ui.0;
     // the ride's names from the launch the shell rides, its results' line from the level's result
     let (names, outcome) = match (doing, shell.launch.as_ref()) {
@@ -174,7 +212,7 @@ fn update(
         _ => presence.game_start,
     };
     debug!("presence: {doing:?}: {lines:?}");
-    presence.client.set(activity(&lines, start));
+    presence.client.set(activity(&lines, start, party));
 }
 
 #[cfg(test)]

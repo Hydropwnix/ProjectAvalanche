@@ -46,10 +46,11 @@ pub enum Listener {
     Settings,
     Friends,
     Flow,
+    EventEntry,
 }
 
 impl Listener {
-    const COUNT: usize = 6;
+    const COUNT: usize = 7;
 
     fn index(self) -> usize {
         self as usize
@@ -63,6 +64,7 @@ impl Listener {
             Listener::Settings => "the settings'",
             Listener::Friends => "the friends screen's",
             Listener::Flow => "the flow manager's",
+            Listener::EventEntry => "the event entry's",
         }
     }
 }
@@ -654,6 +656,7 @@ fn ended(
                     Listener::Settings => super::settings::save_ended(fe, env),
                     Listener::Friends => super::ridernet::friends::save_ended(fe, env),
                     Listener::Flow => super::notify::flow_saved(fe, env),
+                    Listener::EventEntry => super::ridernet::event_join::entry_saved(fe, env),
                 }
             }
         }

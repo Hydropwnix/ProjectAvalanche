@@ -28,6 +28,10 @@ impl Said {
         Self::new("ok").with(place)
     }
 
+    pub fn links(self, on: bool) -> Self {
+        self.line("links", if on { "on" } else { "off" })
+    }
+
     pub fn warned(place: &Place) -> Self {
         Self::new("refused").line("reason", "warned").with(place)
     }

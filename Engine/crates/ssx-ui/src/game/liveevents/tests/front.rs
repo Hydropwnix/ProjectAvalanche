@@ -17,7 +17,8 @@ fn the_create_result_texts_follow_the_router_s_switch() {
     assert_eq!(create_result_text(1), "TXT_GLOBAL_EVENT_CREATE_FAILURE_MAX_EVENTS_ON_SERVER");
     assert_eq!(create_result_text(2), "TXT_GLOBAL_EVENT_CREATE_FAILURE_MAX_EVENTS_CREATED");
     assert_eq!(create_result_text(3), "TXT_GLOBAL_EVENT_CREATE_FAILURE_MAX_EVENTS_CREATED_ON_DROP");
-    for other in [4, -1, i32::MAX] {
+    assert_eq!(create_result_text(5), "TXT_AVA_PUBLIC_EVENTS_OFF", "the port's own refusal");
+    for other in [4, 6, -1, i32::MAX] {
         assert_eq!(create_result_text(other), "TXT_GLOBAL_EVENT_CREATE_FAILURE_GENERIC", "code {other}");
     }
 }

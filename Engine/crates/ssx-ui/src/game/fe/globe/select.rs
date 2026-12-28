@@ -231,7 +231,7 @@ pub fn previous(fe: &mut FrontEnd, env: &mut FeEnv) {
         return;
     }
     if fe.globe.custom_list_open {
-        super::custom_list::set_open(fe, env.values, false);
+        super::custom_list::close(fe, env);
         fe.play_sound(4);
         let drop = fe.globe.custom_list_drop;
         super::custom_list::select_node(fe, env, drop);

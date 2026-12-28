@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ssx_formats::gfx::place::{Filter, PlaceObject};
+use ssx_formats::gfx::place::{Filter, FilterBlur, PlaceObject};
 use ssx_formats::gfx::shape::{DefineShape, FillStyle, Shape, ShapeRecord, Styles};
 use ssx_formats::gfx::text::{EditText, Font, TextLayout};
 use ssx_formats::gfx::types::{ColorTransform, Matrix, Rect, Rgba};
 
 use super::json::Pos;
-use super::{Align, CellDef, CellLook, Child, ChildKind, Layout, LayoutError, TextDef, listing};
+use super::{
+    Align, CellDef, CellLook, Child, ChildKind, Layout, LayoutError, RectDef, RectForm, ShadowDef, TextDef, listing,
+};
 use crate::fs::PackageOrigin;
 use crate::geom::RectF;
 use crate::library::{CharRef, Character, FrameDef, FrameTag, Import, Library, MovieDef, MovieId, TimelineDef};
@@ -106,6 +108,9 @@ impl BuildLayout for Layout {
                     frame.tags.push(FrameTag::Place(Arc::new(filtered(under, depth, listing::twin_filter()))));
                     tag = filtered(tag, 0, listing::text_filter());
                 }
+                if let ChildKind::Text(TextDef { shadow: Some(s), .. }) = &c.kind {
+                    tag = filtered(tag, 0, shadow(s));
+                }
                 depth += 1;
                 tag.depth = depth;
                 frame.tags.push(FrameTag::Place(Arc::new(tag)));
@@ -195,7 +200,7 @@ impl<'l> Builder<'l> {
             ChildKind::Rect(r) => {
                 let id = self.fresh(c.pos)?;
                 let [red, g, b, a] = r.color;
-                let shape = rect_shape(id, (r.width * 20.0) as i32, (r.height * 20.0) as i32, Rgba { r: red, g, b, a });
+                let shape = rect_shape(id, r, Rgba { r: red, g, b, a });
                 self.chars.insert(id, Character::Shape(Arc::new(shape)));
                 Ok(id)
             }
@@ -280,14 +285,26 @@ pub fn escape(s: &str) -> String {
     out
 }
 
-fn rect_shape(id: u16, w: i32, h: i32, color: Rgba) -> DefineShape {
-    let records = vec![
-        ShapeRecord::StyleChange { move_to: Some((0, 0)), fill0: None, fill1: Some(1), line: None, new_styles: None },
-        ShapeRecord::Straight { dx: w, dy: 0 },
-        ShapeRecord::Straight { dx: 0, dy: h },
-        ShapeRecord::Straight { dx: -w, dy: 0 },
-        ShapeRecord::Straight { dx: 0, dy: -h },
-    ];
+fn rect_shape(id: u16, r: &RectDef, color: Rgba) -> DefineShape {
+    let twips = |v: f32| (v * 20.0) as i32;
+    let (w, h) = (twips(r.width), twips(r.height));
+    let sides = match r.form {
+        RectForm::Whole => vec![(w, 0), (0, h), (-w, 0), (0, -h)],
+        RectForm::Cut(c) => vec![(w - twips(c), 0), (twips(c), twips(c)), (0, h - twips(c)), (-w, 0), (0, -h)],
+        RectForm::Slant(t) => {
+            let t = twips(t);
+            vec![(t, 0), (w - t, h - t), (0, t), (-t, 0), (t - w, t - h), (0, -t)]
+        }
+    };
+    let mut records = vec![ShapeRecord::StyleChange {
+        move_to: Some((0, 0)),
+        fill0: None,
+        fill1: Some(1),
+        line: None,
+        new_styles: None,
+    }];
+    let side = |&(dx, dy): &(i32, i32)| ShapeRecord::Straight { dx, dy };
+    records.extend(sides.iter().filter(|s| **s != (0, 0)).map(side));
     DefineShape {
         version: 3,
         id,
@@ -298,6 +315,25 @@ fn rect_shape(id: u16, w: i32, h: i32, color: Rgba) -> DefineShape {
         uses_non_scaling_strokes: false,
         uses_scaling_strokes: false,
         shape: Shape { styles: Styles { fills: vec![FillStyle::Solid(color)], lines: Vec::new() }, records },
+    }
+}
+
+fn shadow(s: &ShadowDef) -> Filter {
+    let [r, g, b, a] = s.color;
+    Filter::DropShadow {
+        color: Rgba { r, g, b, a },
+        blur: FilterBlur {
+            blur_x: s.blur,
+            blur_y: s.blur,
+            angle: std::f32::consts::FRAC_PI_4,
+            distance: 0.0,
+            strength: s.strength,
+            inner: false,
+            knockout: false,
+            composite_source: true,
+            on_top: false,
+            passes: s.passes,
+        },
     }
 }
 
