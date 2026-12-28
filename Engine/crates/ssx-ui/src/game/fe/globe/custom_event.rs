@@ -31,6 +31,13 @@ struct Spec {
     initial: usize,
 }
 
+// PORT(choice): a fourth option, Public (DEGS 3), after the three, which keep their order and meaning: every signed-in
+// player sees the event and may join it (the user's decision of 2026-12-28). The control takes any number of options
+// (0x82606C68 steps its index around its vector's length; the movie shows the one label it is published). The console
+// had three, the widest "All Connected Friends".
+const OPEN_TO: [(&str, i32); 4] =
+    [("TXT_FRIENDS_ONLY", 0), ("TXT_FRIENDS_OF_FRIENDS", 1), ("TXT_EVERYONE", 2), ("TXT_AVA_PUBLIC", 3)];
+
 const SPECS: [Spec; 9] = [
     Spec {
         dp: "dp_custom_event_win_condition",
@@ -87,7 +94,7 @@ const SPECS: [Spec; 9] = [
         title: "TXT_LIVEEVENT_EVENT_OPEN_TO",
         ui: 0x19B,
         write: Write::Byte,
-        options: &[("TXT_FRIENDS_ONLY", 0), ("TXT_FRIENDS_OF_FRIENDS", 1), ("TXT_EVERYONE", 2)],
+        options: &OPEN_TO,
         initial: 0,
     },
     Spec {
@@ -168,7 +175,7 @@ const SPECS_302: [Spec; 10] = [
         title: "TXT_LIVEEVENT_EVENT_OPEN_TO",
         ui: ui_key("LIVEEVENT_CreateNetworkSize"),
         write: Write::Byte,
-        options: &[("TXT_FRIENDS_ONLY", 0), ("TXT_FRIENDS_OF_FRIENDS", 1), ("TXT_EVERYONE", 2)],
+        options: &OPEN_TO,
         initial: 0,
     },
     Spec {
@@ -422,18 +429,20 @@ fn advance(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
     match definition(env.values, fe.globe.drop) {
         Some(d) => fe.live_calls.push(Call::Create(d)),
-        None => fe.note("customevent: LIVEEVENT_CreateNetworkSize is not 0, 1 or 2: no creation asked"),
+        None => fe.note("customevent: LIVEEVENT_CreateNetworkSize is not 0 to 3: no creation asked"),
     }
 }
 
 pub fn definition(values: &UiValues, drop: u32) -> Option<Definition> {
-    // PORT(choice): a `LIVEEVENT_CreateNetworkSize` (UI 0x19B) other than 0, 1 or 2 asks for no creation: the port's
-    // protocol carries `DEGS` as the three sizes it names. The console copied the byte into `DEGS`; its create screen
-    // writes only 0, 1 and 2 there (the control at provider +0x14C, 0x82607500…0x82607508).
+    // PORT(choice): a `LIVEEVENT_CreateNetworkSize` (UI 0x19B) other than 0 to 3 asks for no creation: the port's
+    // protocol carries `DEGS` as the sizes it names, the console's three and the port's Public (3, `OPEN_TO`). The
+    // console copied the byte into `DEGS`; its create screen writes only 0, 1 and 2 there (the control at provider
+    // +0x14C, 0x82607500…0x82607508).
     let network = match values.int(0x19B) as u8 {
         0 => Network::Friends,
         1 => Network::FriendsOfFriends,
         2 => Network::Everyone,
+        3 => Network::Public,
         _ => return None,
     };
     Some(Definition {

@@ -94,7 +94,7 @@ impl Notifications {
         self.lock().connections
     }
 
-    fn connected_anew(&self) {
+    pub(super) fn connected_anew(&self) {
         let mut table = self.lock();
         table.connections = table.connections.wrapping_add(1);
     }

@@ -19,6 +19,8 @@ pub enum Behaviour {
     PingAfterReady,
     Close(i64, String),
     RefuseActivities,
+    Dispatch(Vec<(&'static str, serde_json::Value)>),
+    RequestAfterActivity(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +29,7 @@ pub enum Seen {
     Handshake(serde_json::Value),
     Activity { at: Instant, payload: serde_json::Value },
     Pong(Vec<u8>),
+    Command(serde_json::Value),
     Other(Opcode, Vec<u8>),
     Disconnected,
 }
@@ -167,7 +170,29 @@ fn serve(
                             serde_json::json!({ "cmd": "SET_ACTIVITY", "evt": null, "nonce": json["nonce"],
                                 "data": json["args"]["activity"] })
                         };
-                        if !send(&mut s, Opcode::Frame, reply.to_string().as_bytes()) {
+                        let mut ok = send(&mut s, Opcode::Frame, reply.to_string().as_bytes());
+                        if let Behaviour::RequestAfterActivity(id) = &behaviour {
+                            let asks = serde_json::json!({ "cmd": "DISPATCH", "evt": "ACTIVITY_JOIN_REQUEST",
+                                "nonce": null, "data": { "user": { "id": id } } });
+                            ok &= send(&mut s, Opcode::Frame, asks.to_string().as_bytes());
+                        }
+                        if !ok {
+                            break 'conn;
+                        }
+                    }
+                    Opcode::Frame if json["cmd"].is_string() => {
+                        log(Seen::Command(json.clone()));
+                        let reply =
+                            serde_json::json!({ "cmd": json["cmd"], "evt": null, "nonce": json["nonce"], "data": {} });
+                        let mut ok = send(&mut s, Opcode::Frame, reply.to_string().as_bytes());
+                        if let Behaviour::Dispatch(events) = &behaviour {
+                            for (event, data) in events.iter().filter(|(e, _)| json["evt"] == *e) {
+                                let d =
+                                    serde_json::json!({ "cmd": "DISPATCH", "evt": event, "nonce": null, "data": data });
+                                ok &= send(&mut s, Opcode::Frame, d.to_string().as_bytes());
+                            }
+                        }
+                        if !ok {
                             break 'conn;
                         }
                     }

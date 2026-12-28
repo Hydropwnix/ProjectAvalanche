@@ -101,7 +101,7 @@ const PADS: &[PadRow] = &[
     (GamepadButton::RightThumb, "pad:rs", "TXT_AVA_MODS_PAD_RS", &[RCLICK, SEARCH]),
     (GamepadButton::DPadUp, "pad:up", "TXT_AVA_MODS_PAD_UP", &[DPAD]),
     (GamepadButton::DPadDown, "pad:down", "TXT_AVA_MODS_PAD_DOWN", &[DPAD]),
-    (GamepadButton::DPadLeft, "pad:left", "TXT_AVA_MODS_PAD_LEFT", &[DPAD]),
+    (GamepadButton::DPadLeft, "pad:left", "TXT_AVA_MODS_PAD_LEFT", &[DPAD, QUICK_CHAT]),
     (GamepadButton::DPadRight, "pad:right", "TXT_AVA_MODS_PAD_RIGHT", &[DPAD]),
     (GamepadButton::C, "pad:c", "TXT_AVA_MODS_PAD_C", &[]),
     (GamepadButton::Z, "pad:z", "TXT_AVA_MODS_PAD_Z", &[]),

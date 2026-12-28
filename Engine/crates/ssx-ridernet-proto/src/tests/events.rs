@@ -136,7 +136,7 @@ fn settings_are_the_decoded_bits() {
     assert_eq!(EventSettings::from_bits(0).map(|settings| settings.0.len()), Ok(0));
 }
 
-fn worst_event(n: usize) -> EventData {
+pub(super) fn worst_event(n: usize) -> EventData {
     EventData {
         event: event(u32::MAX - n as u32),
         name: worst_text(MAX_EVENT_NAME_BYTES, n),
@@ -507,10 +507,10 @@ fn a_frame_names_its_connection_strictly_and_a_pushed_part_holds_a_full_queue() 
     for value in hostile {
         assert!(Frame::parse(value.as_bytes()).is_err(), "{value:?}");
     }
-    for (value, length) in [("1", Some(1)), ("1536000", Some(MAX_PUSHED_BYTES)), ("0000012", Some(12))] {
+    for (value, length) in [("1", Some(1)), ("1689600", Some(MAX_PUSHED_BYTES)), ("0000012", Some(12))] {
         assert_eq!(Pushed::length(value.as_bytes()), length, "{value:?}");
     }
-    for value in ["", "0", "1536001", "00000001", "+1", "1 ", "-1", "1e3", "99999999999999999999"] {
+    for value in ["", "0", "1689601", "00000001", "+1", "1 ", "-1", "1e3", "99999999999999999999"] {
         assert_eq!(Pushed::length(value.as_bytes()), None, "{value:?}");
     }
     let quotes = BracketPlayer {
@@ -530,7 +530,7 @@ fn a_frame_names_its_connection_strictly_and_a_pushed_part_holds_a_full_queue() 
     let notification = worst.to_json().expect("writes").len();
     let most =
         MAX_PUSHED_ITEMS * (notifications::MAX_NOTIFICATION_BYTES + one - notification) + MAX_PUSHED_ITEMS - 1 + 12;
-    assert_eq!(most, 1_513_211, "the PORT(choice) at MAX_PUSHED_BYTES names this size");
+    assert_eq!(most, 1_674_619, "the PORT(choice) at MAX_PUSHED_BYTES names this size");
     assert!(most <= MAX_PUSHED_BYTES);
     let mut over = full.clone();
     over.items.insert(0, queued(1));

@@ -63,7 +63,8 @@ pub fn live(fe: &FrontEnd) -> bool {
     fe.friend_screen.active || fe.friends.signed_in() || fe.friends.lists.friends.is_some()
 }
 
-pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
+pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv, view_model: &str) {
+    fe.event_join.page = super::event_join::Page::of(view_model);
     if !live(fe) {
         return;
     }
@@ -87,6 +88,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn deactivate(fe: &mut FrontEnd, env: &mut FeEnv) {
+    (fe.event_join.page, fe.event_join.event) = Default::default();
     if !fe.friend_screen.active {
         return;
     }
@@ -204,17 +206,21 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
     }
 }
 
-fn save(fe: &mut FrontEnd, env: &mut FeEnv, mode: i32) {
+pub(super) fn save(fe: &mut FrontEnd, env: &mut FeEnv, mode: i32) {
     fe.friend_screen.save_mode = mode;
     fe.savemgr.listen(crate::game::fe::savemgr::Listener::Friends);
     crate::game::fe::savemgr::fe_manager_save(fe, env);
 }
 
 pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if fe.friend_screen.save_mode != super::event_join::SAVE_MODE {
+        fe.event_join.event = None;
+    }
     let event = match fe.friend_screen.save_mode {
         0 => "close_activity_feed",
         1 => return challenges::start(fe, env),
         2 => "go_to_activity_feed_home",
+        super::event_join::SAVE_MODE => return super::event_join::start(fe, env),
         _ => return,
     };
     fe.note(format!("friends: the save ended (0x826187F8): {event}"));
@@ -308,8 +314,13 @@ fn details(fe: &mut FrontEnd, loc: &mut Localization) {
     // `mcWallHeader`'s `mcConnectivity` (0x2FD6, 0x3189; nothing else reads it). The page knows no status of a sent
     // request's player, and "Add a friend" is no player. The console had no such rows (its requests and its adding
     // were Xbox Live's guide).
+
+    // PORT(choice): an online friend who is in a live event has "In a Global Event" in the online status's place; the
+    // console's status said online or offline (TXT_INV_LOGGED_IN, TXT_ONLINE_STATUS_0) and no more.
+    let in_event = !port && r.state == STATE_FRIEND && r.online && fe.friend_events.of(r.id).is_some();
     let online = match (port, r.online) {
         (true, _) => String::new(),
+        (false, true) if in_event => loc.text("TXT_AVA_EVENTS_FRIEND_IN"),
         (false, true) => loc.text("TXT_INV_LOGGED_IN"),
         (false, false) => loc.text("TXT_ONLINE_STATUS_0"),
     };

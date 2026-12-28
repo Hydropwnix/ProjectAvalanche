@@ -1,0 +1,96 @@
+name: The vendored crates' build
+description: >-
+  Keeps what cargo built of the patched crates in Engine/vendor (rust-cache keeps no crate below the workspace's
+  folder), so a run compiles only our own crates.
+
+# Cargo takes a path crate as built when no file of it is newer than its build, and a checkout makes every file new.
+# This action therefore gives the files in Engine/vendor one old time, which is right only while their content is what
+# the kept build was made from: the key holds the content of all of them, of the lockfile, of the manifests, of cargo's
+# configuration and of the toolchain's version, it is matched whole (no restore-keys), and nothing else brings a build
+# of these crates into the target folder (rust-cache removes them before it saves). Which features, profile, flags and
+# compiler a kept crate was built with cargo compares itself, by the hash in its folder's name and its fingerprint.
+# crates.io's crates that depend on the vendored ones (bevy, bevy_internal, bevy_gilrs, lightyear's others) are kept
+# with them: they are fresh only beside the build they were made with.
+#
+# mode "restore": after rust-cache and before the first cargo command. mode "save": after the last one, with the
+# restore's key; it writes on `main` and the release branches alone, so a pull request's run reads what `main` built
+# and leaves nothing for anybody.
+
+inputs:
+  mode:
+    description: restore or save
+    required: true
+  job:
+    description: "restore: the entry's name (jobs that build with one profile and one selection share it)"
+    required: false
+    default: ""
+  key:
+    description: "save: the restore's output `key`"
+    required: false
+    default: ""
+  hit:
+    description: "save: the restore's output `hit`"
+    required: false
+    default: ""
+
+outputs:
+  key:
+    description: The entry's key
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  hit:
+    description: "'true' when the kept build was there"
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: The kept build
+      id: restore
+      if: inputs.mode == 'restore'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          Engine/target/*/build/bevy
+          Engine/target/*/build/bevy_gilrs
+          Engine/target/*/build/bevy_internal
+          Engine/target/*/build/bevy_replicon
+          Engine/target/*/build/gilrs
+          Engine/target/*/build/gilrs-core
+          Engine/target/*/build/lightyear*
+          Engine/target/*/build/rav1d
+        key: >-
+          vendored-${{ inputs.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Engine/vendor/**',
+          'Engine/Cargo.lock', 'Engine/Cargo.toml', 'Engine/crates/*/Cargo.toml', 'Engine/apps/*/Cargo.toml',
+          'Engine/tools/*/Cargo.toml', 'Engine/.cargo/config.toml', 'Engine/rust-toolchain.toml') }}
+    # the sources' one old time (also when nothing was kept: cargo records it with the build this run makes), and one
+    # time for all that was kept, so none of it is older than a crate of crates.io it was built from
+    - name: The files' times
+      if: inputs.mode == 'restore'
+      shell: bash
+      working-directory: Engine
+      run: |
+        find vendor -exec touch -h -d '2001-01-01T00:00:00Z' {} +
+        shopt -s nullglob
+        kept=(target/*/build/{bevy,bevy_gilrs,bevy_internal,bevy_replicon,gilrs,gilrs-core,lightyear*,rav1d})
+        if [ ${#kept[@]} -gt 0 ]; then
+          touch ../vendored-now
+          find "${kept[@]}" -exec touch -h -r ../vendored-now {} +
+          rm ../vendored-now
+        fi
+        echo "${#kept[@]} crates' builds are kept"
+    - name: Keep the build
+      if: >-
+        inputs.mode == 'save' && inputs.hit != 'true' && github.event_name != 'pull_request' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          Engine/target/*/build/bevy
+          Engine/target/*/build/bevy_gilrs
+          Engine/target/*/build/bevy_internal
+          Engine/target/*/build/bevy_replicon
+          Engine/target/*/build/gilrs
+          Engine/target/*/build/gilrs-core
+          Engine/target/*/build/lightyear*
+          Engine/target/*/build/rav1d
+        key: ${{ inputs.key }}

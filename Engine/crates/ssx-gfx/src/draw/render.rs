@@ -1868,9 +1868,13 @@ fn wide_leaderboard(lib: &Library, player: &Player, inst: &Instance) -> Option<M
 }
 
 fn is_side_dimmer(lib: &Library, player: &Player, inst: &Instance) -> bool {
-    inst.character.as_ref().is_some_and(|c| c.id == 2)
-        && inst.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name == "mcDimmer")
-        && lib.movie(inst.movie).path.to_ascii_lowercase().rsplit(['/', '\\']).next() == Some("dimmer.gfx")
+    let Some(id) = inst.character.as_ref().map(|c| c.id).filter(|id| matches!(id, 2 | 5)) else { return false };
+    let path = lib.movie(inst.movie).path.to_ascii_lowercase();
+    match (path.rsplit(['/', '\\']).next(), id) {
+        (Some("dimmer.gfx"), 2) => inst.parent.and_then(|p| player.get(p)).is_some_and(|p| p.name == "mcDimmer"),
+        (Some("customglobalevent.gfx"), 2) | (Some("settings.gfx" | "controllersettings.gfx"), 5) => true,
+        _ => false,
+    }
 }
 
 impl Renderer {
@@ -2060,7 +2064,7 @@ mod tests {
             uses_scaling_strokes: false,
             shape: Shape { styles: Styles { fills: vec![gradient], lines: Vec::new() }, records },
         };
-        let build = |tx: i32, extra: f64| {
+        let build_in = |path: &str, side: u16, tx: i32, extra: f64| {
             let mut lib = empty_lib();
             let id = lib.movies().len();
             let frame = |tags: Vec<FrameTag>| vec![FrameDef { tags, ..Default::default() }];
@@ -2068,12 +2072,12 @@ mod tests {
                 |sid: u16, tags| Character::Sprite(Arc::new(TimelineDef { movie: id, id: sid, frames: frame(tags) }));
             let mut chars = HashMap::new();
             chars.insert(1, Character::Shape(Arc::new(shape.clone())));
-            chars.insert(2, sprite(2, vec![FrameTag::Place(Arc::new(po(1, Some(1), false, 0)))]));
-            chars.insert(7, sprite(7, vec![FrameTag::Place(Arc::new(po(1, Some(2), false, tx)))]));
+            chars.insert(side, sprite(side, vec![FrameTag::Place(Arc::new(po(1, Some(1), false, 0)))]));
+            chars.insert(7, sprite(7, vec![FrameTag::Place(Arc::new(po(1, Some(side), false, tx)))]));
             let named =
                 ssx_formats::gfx::place::PlaceObject { name: Some("mcDimmer".into()), ..po(1, Some(7), false, 0) };
             let m = lib.insert_movie(MovieDef {
-                path: "views/dimmer.gfx".into(),
+                path: path.into(),
                 dir: String::new(),
                 version: 8,
                 frame_rate: 30.0,
@@ -2106,6 +2110,17 @@ mod tests {
         };
         // (the Enhanced Menus mod off, as in the tests: the side dimmer drawn as the game has it (with the mod on,
         // `hidden_side_dimmer` leaves it out); the switch is global, so it isn't set here)
+        let build = |tx: i32, extra: f64| build_in("views/dimmer.gfx", 2, tx, extra);
+        for (path, side, draws) in [
+            ("views/customglobalevent.gfx", 2, 2),
+            ("views/settings.gfx", 5, 2),
+            ("views/controllersettings.gfx", 5, 2),
+            ("views/settings.gfx", 2, 1),
+            ("views/popup.gfx", 2, 1),
+        ] {
+            assert_eq!(build_in(path, side, -20, 100.0).len(), draws, "{path}, sprite {side}");
+            assert_eq!(build_in(path, side, -20, 0.0).len(), 1, "{path}, sprite {side} at 16:9");
+        }
         assert_eq!(build(0, 0.0).len(), 1, "16:9: the shape alone");
         let wide = build(0, 100.0);
         assert_eq!(wide.len(), 2, "wider: the shape and its left end colour");

@@ -9,6 +9,7 @@ use ssx_config::port_options::{
     UiLevels, ViewDistance,
 };
 
+use super::chat_settings::{ChatSettings, Choice};
 use crate::game::loc::Localization;
 
 pub const MAX_FILE: u64 = ssx_config::settings_file::MAX_FILE;
@@ -111,6 +112,14 @@ pub struct PortSettings {
     pub button_icons: ButtonIcons,
     pub hud_layout: crate::game::hud::layout::HudLayout,
     pub achievement_notices: bool,
+    // PORT(choice): on by default: a room holds only players of the same event, every line can be reported, and the
+    // staff can mute; the console had no text chat here.
+    pub ridernet_chat: bool,
+    pub chat: ChatSettings,
+    // PORT(choice): on by default, as the online status friends see has no switch either; off, the service tells
+    // friends neither the event nor the ride's session. The console showed friends an Xbox Live status, whose privacy
+    // was the console's own setting.
+    pub show_my_event: bool,
     pub qol: Qol,
     #[cfg(feature = "net")]
     pub player_name: Option<String>,
@@ -158,6 +167,9 @@ impl Default for PortSettings {
             button_icons: ButtonIcons::Xbox360,
             hud_layout: Default::default(),
             achievement_notices: true,
+            ridernet_chat: true,
+            chat: ChatSettings::default(),
+            show_my_event: true,
             qol: Qol::default(),
             #[cfg(feature = "net")]
             player_name: None,
@@ -166,6 +178,19 @@ impl Default for PortSettings {
             window: None,
         }
     }
+}
+
+fn read_choice<C: Choice>(m: &Map<String, Json>, to: &mut C, bad: &mut impl FnMut(&str)) {
+    if let Some(x) = m.get(C::MEMBER) {
+        match x.as_str().and_then(C::from_name) {
+            Some(v) => *to = v,
+            None => bad(C::MEMBER),
+        }
+    }
+}
+
+fn write_choice<C: Choice>(m: &mut Map<String, Json>, value: C) {
+    m.insert(C::MEMBER.into(), Json::String(value.name().into()));
 }
 
 pub const SUBDIVIDE_MAX: u32 = 3;
@@ -282,6 +307,12 @@ impl PortSettings {
                 None => bad(ButtonIcons::MEMBER),
             }
         }
+        read_choice(m, &mut s.chat.typing, &mut bad);
+        read_choice(m, &mut s.chat.background, &mut bad);
+        read_choice(m, &mut s.chat.text_size, &mut bad);
+        read_choice(m, &mut s.chat.line_time, &mut bad);
+        read_choice(m, &mut s.chat.ride_lines, &mut bad);
+        read_choice(m, &mut s.chat.whispers, &mut bad);
         for (k, field) in [
             ("vsync", &mut s.vsync),
             ("bloom", &mut s.bloom),
@@ -293,6 +324,11 @@ impl PortSettings {
             ("sfx", &mut s.sfx),
             ("stereo", &mut s.stereo),
             ("achievement_notices", &mut s.achievement_notices),
+            ("ridernet_chat", &mut s.ridernet_chat),
+            ("chat_global", &mut s.chat.global),
+            ("chat_times", &mut s.chat.times),
+            ("chat_word_filter", &mut s.chat.word_filter),
+            ("show_my_event", &mut s.show_my_event),
         ] {
             if let Some(x) = m.get(k) {
                 match x.as_bool() {
@@ -348,6 +384,12 @@ impl PortSettings {
         if !self.hud_layout.is_default() {
             m.insert(crate::game::hud::layout::MEMBER.into(), self.hud_layout.to_json());
         }
+        write_choice(m, self.chat.typing);
+        write_choice(m, self.chat.background);
+        write_choice(m, self.chat.text_size);
+        write_choice(m, self.chat.line_time);
+        write_choice(m, self.chat.ride_lines);
+        write_choice(m, self.chat.whispers);
         m.insert(PerfOverlay::MEMBER.into(), Json::String(self.perf_overlay.name().into()));
         m.insert(FrameLimit::MEMBER.into(), self.frame_limit.to_json());
         if let Some(c) = self.frame_limit_custom {
@@ -370,6 +412,11 @@ impl PortSettings {
             ("sfx", self.sfx),
             ("stereo", self.stereo),
             ("achievement_notices", self.achievement_notices),
+            ("ridernet_chat", self.ridernet_chat),
+            ("chat_global", self.chat.global),
+            ("chat_times", self.chat.times),
+            ("chat_word_filter", self.chat.word_filter),
+            ("show_my_event", self.show_my_event),
         ] {
             m.insert(k.into(), Json::Bool(b));
         }
@@ -479,6 +526,27 @@ pub enum Item {
     ButtonIcons,
     AchievementNotices,
     #[cfg(feature = "net")]
+    RiderNetChat,
+    #[cfg(feature = "net")]
+    ChatTyping,
+    #[cfg(feature = "net")]
+    ChatWordFilter,
+    #[cfg(feature = "net")]
+    ChatBackground,
+    #[cfg(feature = "net")]
+    ChatTextSize,
+    #[cfg(feature = "net")]
+    ChatLineTime,
+    #[cfg(feature = "net")]
+    ChatTimes,
+    #[cfg(feature = "net")]
+    ChatGlobal,
+    #[cfg(feature = "net")]
+    ChatRideLines,
+    #[cfg(feature = "net")]
+    ChatWhispers,
+    ShowMyEvent,
+    #[cfg(feature = "net")]
     DownloadLimit,
     #[cfg(feature = "net")]
     ResourceCache,
@@ -498,6 +566,10 @@ pub enum Page {
     Camera,
     #[cfg(feature = "net")]
     Multiplayer,
+    #[cfg(feature = "net")]
+    Chat,
+    #[cfg(feature = "net")]
+    ChatChannels,
 }
 
 impl Page {
@@ -520,12 +592,29 @@ impl Page {
             Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
             Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume, Item::Stereo],
             Page::Movies => &[Item::RangeMovies],
-            Page::Menus => {
-                &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk, Item::ButtonIcons, Item::AchievementNotices]
-            }
+            Page::Menus => &[
+                Item::MenuFocus,
+                Item::GlobeMemory,
+                Item::GearByPerk,
+                Item::ButtonIcons,
+                Item::AchievementNotices,
+                Item::ShowMyEvent,
+            ],
             Page::Camera => &[Item::CameraCycle, Item::SmoothCloseCamera, Item::KeepCamera],
             #[cfg(feature = "net")]
             Page::Multiplayer => &[Item::DownloadLimit, Item::ResourceCache, Item::ServerScripts],
+            #[cfg(feature = "net")]
+            Page::Chat => &[
+                Item::RiderNetChat,
+                Item::ChatWordFilter,
+                Item::ChatTyping,
+                Item::ChatTextSize,
+                Item::ChatBackground,
+                Item::ChatLineTime,
+                Item::ChatTimes,
+            ],
+            #[cfg(feature = "net")]
+            Page::ChatChannels => &[Item::ChatGlobal, Item::ChatRideLines, Item::ChatWhispers],
         }
     }
 
@@ -538,17 +627,35 @@ impl Page {
             Page::Camera => "TXT_AVA_OPTIONS_CAMERA_NOTE",
             #[cfg(feature = "net")]
             Page::Multiplayer => "TXT_AVA_OPTIONS_NEXT_JOIN",
+            #[cfg(feature = "net")]
+            Page::Chat => "TXT_AVA_OPTIONS_CHAT_NOTE",
+            #[cfg(feature = "net")]
+            Page::ChatChannels => "TXT_AVA_OPTIONS_CHANNELS_NOTE",
             Page::Terrain | Page::Effects | Page::Sound => "TXT_AVA_OPTIONS_NEXT_START",
         }
     }
 }
 
 #[cfg(feature = "net")]
-const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::ServerScripts];
+const NET_ITEMS: [Item; 13] = [
+    Item::RiderNetChat,
+    Item::ChatWordFilter,
+    Item::ChatTyping,
+    Item::ChatTextSize,
+    Item::ChatBackground,
+    Item::ChatLineTime,
+    Item::ChatTimes,
+    Item::ChatGlobal,
+    Item::ChatRideLines,
+    Item::ChatWhispers,
+    Item::DownloadLimit,
+    Item::ResourceCache,
+    Item::ServerScripts,
+];
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 33] = [
+const ALL: [Item; 34] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
@@ -582,6 +689,7 @@ const ALL: [Item; 33] = [
     Item::GearByPerk,
     Item::ButtonIcons,
     Item::AchievementNotices,
+    Item::ShowMyEvent,
 ];
 
 // PORT(choice): the game's Options step the view distance through these stops (the launcher's slider through every
@@ -631,6 +739,27 @@ impl Item {
             Item::GearByPerk => "ava_opt_gear_by_perk",
             Item::ButtonIcons => "ava_opt_button_icons",
             Item::AchievementNotices => "ava_opt_achievement_notices",
+            Item::ShowMyEvent => "ava_opt_show_my_event",
+            #[cfg(feature = "net")]
+            Item::RiderNetChat => "ava_opt_ridernet_chat",
+            #[cfg(feature = "net")]
+            Item::ChatTyping => "ava_opt_chat_typing",
+            #[cfg(feature = "net")]
+            Item::ChatWordFilter => "ava_opt_chat_word_filter",
+            #[cfg(feature = "net")]
+            Item::ChatBackground => "ava_opt_chat_background",
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => "ava_opt_chat_text_size",
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => "ava_opt_chat_line_time",
+            #[cfg(feature = "net")]
+            Item::ChatTimes => "ava_opt_chat_times",
+            #[cfg(feature = "net")]
+            Item::ChatGlobal => "ava_opt_chat_global",
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => "ava_opt_chat_ride_lines",
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => "ava_opt_chat_whispers",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "ava_opt_download_limit",
             #[cfg(feature = "net")]
@@ -675,6 +804,27 @@ impl Item {
             Item::GearByPerk => "TXT_AVA_OPT_GEAR_BY_PERK",
             Item::ButtonIcons => "TXT_AVA_OPT_BUTTON_ICONS",
             Item::AchievementNotices => "TXT_AVA_OPT_ACHIEVEMENT_NOTICES",
+            Item::ShowMyEvent => "TXT_AVA_OPT_SHOW_MY_EVENT",
+            #[cfg(feature = "net")]
+            Item::RiderNetChat => "TXT_AVA_OPT_RIDERNET_CHAT",
+            #[cfg(feature = "net")]
+            Item::ChatTyping => "TXT_AVA_OPT_CHAT_TYPING",
+            #[cfg(feature = "net")]
+            Item::ChatWordFilter => "TXT_AVA_OPT_CHAT_WORD_FILTER",
+            #[cfg(feature = "net")]
+            Item::ChatBackground => "TXT_AVA_OPT_CHAT_BACKGROUND",
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => "TXT_AVA_OPT_CHAT_TEXT_SIZE",
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => "TXT_AVA_OPT_CHAT_LINE_TIME",
+            #[cfg(feature = "net")]
+            Item::ChatTimes => "TXT_AVA_OPT_CHAT_TIMES",
+            #[cfg(feature = "net")]
+            Item::ChatGlobal => "TXT_AVA_OPT_CHAT_GLOBAL",
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => "TXT_AVA_OPT_CHAT_RIDE",
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => "TXT_AVA_OPT_CHAT_WHISPERS",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "TXT_AVA_OPT_DOWNLOAD_LIMIT",
             #[cfg(feature = "net")]
@@ -714,6 +864,15 @@ impl Item {
             Item::GearByPerk => &mut s.qol.gear_by_perk,
             Item::AchievementNotices => &mut s.achievement_notices,
             #[cfg(feature = "net")]
+            Item::RiderNetChat => &mut s.ridernet_chat,
+            #[cfg(feature = "net")]
+            Item::ChatGlobal => &mut s.chat.global,
+            #[cfg(feature = "net")]
+            Item::ChatTimes => &mut s.chat.times,
+            #[cfg(feature = "net")]
+            Item::ChatWordFilter => &mut s.chat.word_filter,
+            Item::ShowMyEvent => &mut s.show_my_event,
+            #[cfg(feature = "net")]
             Item::ServerScripts => &mut s.resources.server_scripts,
             _ => return None,
         })
@@ -747,6 +906,18 @@ impl Item {
             Item::RangeMovies => s.range_movies = defaults.range_movies,
             Item::MenuFocus => s.menu_focus = defaults.menu_focus,
             Item::ButtonIcons => s.button_icons = defaults.button_icons,
+            #[cfg(feature = "net")]
+            Item::ChatTyping => s.chat.typing = defaults.chat.typing,
+            #[cfg(feature = "net")]
+            Item::ChatBackground => s.chat.background = defaults.chat.background,
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => s.chat.text_size = defaults.chat.text_size,
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => s.chat.line_time = defaults.chat.line_time,
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => s.chat.ride_lines = defaults.chat.ride_lines,
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => s.chat.whispers = defaults.chat.whispers,
             #[cfg(feature = "net")]
             Item::DownloadLimit => s.resources.download_limit_mib = defaults.resources.download_limit_mib,
             #[cfg(feature = "net")]
@@ -825,6 +996,18 @@ impl Item {
             Item::RangeMovies => loc.text(RANGE_MOVIES.iter().find(|x| x.0 == s.range_movies).map_or("", |x| x.1)),
             Item::MenuFocus => loc.text(MENU_FOCUS.iter().find(|x| x.0 == s.menu_focus).map_or("", |x| x.1)),
             Item::ButtonIcons => loc.text(BUTTON_ICONS.iter().find(|x| x.0 == s.button_icons).map_or("", |x| x.1)),
+            #[cfg(feature = "net")]
+            Item::ChatTyping => loc.text(s.chat.typing.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatBackground => loc.text(s.chat.background.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => loc.text(s.chat.text_size.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => loc.text(s.chat.line_time.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => loc.text(s.chat.ride_lines.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => loc.text(s.chat.whispers.text_key()),
             #[cfg(feature = "net")]
             Item::DownloadLimit => super::resource_settings::size_label(s.resources.download_limit_mib, loc),
             #[cfg(feature = "net")]
@@ -926,6 +1109,36 @@ impl Item {
             }
             Item::ButtonIcons => {
                 s.button_icons = wrap(&ButtonIcons::ALL, s.button_icons, next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatTyping => {
+                s.chat.typing = s.chat.typing.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatBackground => {
+                s.chat.background = s.chat.background.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => {
+                s.chat.text_size = s.chat.text_size.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => {
+                s.chat.line_time = s.chat.line_time.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => {
+                s.chat.ride_lines = s.chat.ride_lines.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => {
+                s.chat.whispers = s.chat.whispers.step(next);
                 true
             }
             Item::PerfOverlay => {
@@ -1286,12 +1499,55 @@ mod tests {
         assert_eq!(s.menu_focus, MenuFocus::FirstItem);
         #[cfg(feature = "net")]
         {
-            assert_eq!(&NET_ITEMS[..], Page::Multiplayer.items());
-            for i in Page::Multiplayer.items() {
+            assert_eq!(
+                NET_ITEMS.to_vec(),
+                [Page::Chat.items(), Page::ChatChannels.items(), Page::Multiplayer.items()].concat()
+            );
+            for i in NET_ITEMS.iter() {
                 assert_eq!(Item::of_dp(&format!("dp_{}", i.name())), Some(*i));
             }
             assert!(Item::DownloadLimit.step(&mut s, false) && s.resources.download_limit_mib == 1024);
             assert!(Item::ServerScripts.step(&mut s, true) && !s.resources.server_scripts);
+            assert!(PortSettings::from_json(&Json::Object(Map::new())).0.chat.word_filter, "the filter is on");
+            assert!(s.ridernet_chat && Item::RiderNetChat.step(&mut s, true) && !s.ridernet_chat);
+            assert_eq!(s.chat, ChatSettings::default());
+            let chat = [
+                Item::ChatWordFilter,
+                Item::ChatTyping,
+                Item::ChatBackground,
+                Item::ChatTextSize,
+                Item::ChatLineTime,
+                Item::ChatTimes,
+                Item::ChatGlobal,
+                Item::ChatRideLines,
+                Item::ChatWhispers,
+            ];
+            let mut loc = Localization::empty(crate::game::loc::Language::English);
+            for (k, t) in crate::game::port::builtin_strings().expect("the strings") {
+                loc.add_port_string(&k, &t).expect("once");
+            }
+            for i in chat {
+                let before = i.label(&s, &mut loc);
+                assert!(i.step(&mut s, true));
+                assert_ne!(i.label(&s, &mut loc), before);
+            }
+            let mut m = Map::new();
+            s.write_json(&mut m);
+            let (read, problems) = PortSettings::from_json(&Json::Object(m));
+            assert!(problems.is_empty() && read.chat == s.chat && !read.ridernet_chat, "{problems:?}");
+            for i in chat {
+                assert!(i.step(&mut s, false));
+            }
+            assert_eq!(s.chat, ChatSettings::default(), "a step back undoes one forth, round the ends");
+            for i in chat {
+                assert!(i.step(&mut s, false));
+                i.reset(&mut s, &PortSettings::default());
+            }
+            assert_eq!(s.chat, ChatSettings::default());
+            for bad in [serde_json::json!("pc"), serde_json::json!(1), serde_json::json!(null)] {
+                let (read, problems) = PortSettings::from_json(&serde_json::json!({ "chat_typing": bad }));
+                assert!(problems.len() == 1 && read.chat == ChatSettings::default(), "{problems:?}");
+            }
         }
     }
 
@@ -1452,6 +1708,10 @@ mod tests {
             Page::Camera,
             #[cfg(feature = "net")]
             Page::Multiplayer,
+            #[cfg(feature = "net")]
+            Page::Chat,
+            #[cfg(feature = "net")]
+            Page::ChatChannels,
         ];
         let wrapped = |text: &str, width: usize| {
             let (mut lines, mut line) = (1, 0);
@@ -1469,6 +1729,19 @@ mod tests {
             assert!(bottom < 647.0, "{page:?}: {lines} lines end at {bottom}");
             let shown = wrapped(&strings[page.note()], 64);
             assert!(shown <= 3, "{page:?}: {shown} lines of 64 characters, the description shows three");
+        }
+        #[cfg(feature = "net")]
+        for (language, page) in
+            crate::game::loc::Language::ALL.into_iter().flat_map(|l| [(l, Page::Chat), (l, Page::ChatChannels)])
+        {
+            let strings = crate::game::port::builtin_strings_in(language).expect("strings");
+            let note = strings.iter().find(|(k, _)| k == page.note()).map(|(_, t)| t.as_str()).expect("the note");
+            let wide = |c: &char| !c.is_ascii() && *c as u32 > 0x2FFF;
+            let lines = match note.chars().filter(wide).count() {
+                0 => wrapped(note, 64),
+                n => (note.chars().count() + n).div_ceil(50),
+            };
+            assert!(lines <= 3, "{language:?} {page:?}: {lines} lines");
         }
     }
 
@@ -1743,5 +2016,22 @@ mod tests {
         assert!(s.achievement_notices);
         let (bad, p) = PortSettings::from_json(&serde_json::json!({ "achievement_notices": "off" }));
         assert!(bad.achievement_notices && p.len() == 1 && p[0].contains("achievement_notices"), "{p:?}");
+    }
+
+    #[test]
+    fn showing_friends_the_event_is_on_by_default_and_kept() {
+        let mut s = PortSettings::default();
+        assert!(s.show_my_event);
+        assert!(Page::Menus.items().contains(&Item::ShowMyEvent) && ALL.contains(&Item::ShowMyEvent));
+        assert!(Item::ShowMyEvent.step(&mut s, true) && !s.show_my_event);
+        let mut m = Map::new();
+        s.write_json(&mut m);
+        assert_eq!(m["show_my_event"], Json::Bool(false));
+        let (back, problems) = PortSettings::from_json(&Json::Object(m));
+        assert!(problems.is_empty() && !back.show_my_event);
+        Item::ShowMyEvent.reset(&mut s, &PortSettings::default());
+        assert!(s.show_my_event);
+        let (bad, p) = PortSettings::from_json(&serde_json::json!({ "show_my_event": 1 }));
+        assert!(bad.show_my_event && p.len() == 1 && p[0].contains("show_my_event"), "{p:?}");
     }
 }

@@ -143,14 +143,18 @@ fn a_join_charges_nothing_and_posts_the_joined_wall_post() {
     m.select(entry(&record(11, 70, ScoreId::Views, 1000, 0, 5000)));
     w.online.answer::<JoinEvent>(&Empty {}, 0).expect("scripted");
     w.with(|p| m.join(p));
+    assert_eq!(m.entered_event(), None);
     assert_eq!(m.messages, [Message::Busy(true)]);
     m.messages.clear();
     w.frames(&mut m, 1);
     assert_eq!(m.messages[0], Message::Busy(false));
     assert!(m.messages.contains(&Message::JoinResult(0)));
+    assert_eq!((m.entered_event(), m.record.as_ref().map(|r| r.joined)), (EventId::new(11), Some(false)));
     assert!(m.messages.contains(&Message::TrackStat { name: super::super::run::stat::EVENT_DROP_COST, n: 0 }));
     assert_eq!(w.profile.credits(), 4500, "0x82429FC8 moves no credit");
     assert_eq!(m.joined_count, 1);
+    m.select(entry(&record(12, 70, ScoreId::Views, 1000, 0, 5000)));
+    assert_eq!(m.entered_event(), None, "another event");
     let posted = w.online.sent().iter().position(|s| s.path == path::<PostToWall>()).expect("the joined post");
     let post = w.online.sent_request::<PostToWall>(posted).expect("a post").expect("read");
     let OutgoingPost::LiveEventJoined(j) = post.post else { panic!("not the joined post") };
@@ -650,6 +654,24 @@ fn a_create_keeps_its_limits_and_its_fee_follows_the_node_message() {
     m.messages.clear();
     w.with(|p| m.create(p, &Definition { track: DropKey(83), ..def }, OWN_RUNNING));
     assert_eq!(m.messages, [Message::CreateResult(2)], "three own events");
+}
+
+#[test]
+fn a_refused_create_says_why() {
+    use ssx_ridernet_proto::error::{ErrorAnswer, LiveEventsError};
+    use ssx_ridernet_proto::online::OnlineError;
+    let refused = |e: LiveEventsError| OnlineError::Refused(ErrorAnswer::new(e, "a test"));
+    for (error, code) in [
+        (refused(LiveEventsError::CustomEventMax), 1),
+        (refused(LiveEventsError::PermissionDenied), 5),
+        (refused(LiveEventsError::InvalidEventId), 4),
+        (OnlineError::TimedOut, 4),
+    ] {
+        let mut w = World::new();
+        let mut m = LiveEvents::default();
+        w.with(|p| m.create_answer(p, Err(error)));
+        assert_eq!(m.messages, [Message::CreateResult(code)]);
+    }
 }
 
 #[test]

@@ -29,6 +29,8 @@ pub enum Category {
     Port(Page),
     #[cfg(feature = "net")]
     PlayerName,
+    #[cfg(feature = "net")]
+    Blocked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,13 +76,16 @@ const BASE_CATEGORIES: [(Category, &str); 11] = [
 pub const CATEGORIES: &[(Category, &str)] = &BASE_CATEGORIES;
 #[cfg(feature = "net")]
 pub const CATEGORIES: &[(Category, &str)] = &{
-    let mut all = [(Category::PlayerName, "TXT_AVA_OPTIONS_PLAYER_NAME"); BASE_CATEGORIES.len() + 2];
+    let mut all = [(Category::PlayerName, "TXT_AVA_OPTIONS_PLAYER_NAME"); BASE_CATEGORIES.len() + 5];
     let mut k = 0;
     while k < BASE_CATEGORIES.len() {
         all[k] = BASE_CATEGORIES[k];
         k += 1;
     }
     all[BASE_CATEGORIES.len() + 1] = (Category::Port(Page::Multiplayer), "TXT_AVA_OPTIONS_MULTIPLAYER");
+    all[BASE_CATEGORIES.len() + 2] = (Category::Port(Page::Chat), "TXT_AVA_OPTIONS_CHAT");
+    all[BASE_CATEGORIES.len() + 3] = (Category::Port(Page::ChatChannels), "TXT_AVA_OPTIONS_CHANNELS");
+    all[BASE_CATEGORIES.len() + 4] = (Category::Blocked, "TXT_AVA_OPTIONS_BLOCKED");
     all
 };
 
@@ -236,6 +241,8 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                     env.nav_events.push("go_to_ava_options_page".into());
                 }
                 #[cfg(feature = "net")]
+                Category::Blocked => super::session::chat::people::open_blocked(fe, env),
+                #[cfg(feature = "net")]
                 Category::PlayerName => {
                     let saving = fe.ava.profile.saving().map(str::to_owned);
                     let initial = saving.or_else(|| super::profile::stored_name(fe)).unwrap_or_default();
@@ -246,6 +253,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                         password: false,
                         initial,
                         page: keyboard::Page::Letters,
+                        line: false,
                     };
                     if let Err(e) = keyboard::request(fe, env, req) {
                         fe.note(format!("options: the keyboard: {e}"));

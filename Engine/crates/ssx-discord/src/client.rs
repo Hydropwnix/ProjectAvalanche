@@ -8,7 +8,7 @@ use tracing::{debug, info, warn};
 use crate::activity::Activity;
 use crate::frame::{self, Decoder, Frame, Opcode};
 use crate::limits::{RateWindow, Retry};
-use crate::payload::{self, Inbound};
+use crate::payload::{self, Inbound, UserId};
 use crate::transport::{self, Transport};
 
 #[derive(Clone, Debug)]
@@ -58,6 +58,7 @@ struct Wanted {
 
 struct Shared {
     wanted: Mutex<Wanted>,
+    joined: Mutex<Option<String>>,
     wake: Condvar,
 }
 
@@ -84,6 +85,7 @@ impl Client {
         }
         let shared = Arc::new(Shared {
             wanted: Mutex::new(Wanted { activity: None, serial: 0, changed: Instant::now(), stop: false }),
+            joined: Mutex::new(None),
             wake: Condvar::new(),
         });
         let (done, stopped) = mpsc::channel();
@@ -105,6 +107,10 @@ impl Client {
         w.changed = Instant::now();
         drop(w);
         self.shared.wake.notify_one();
+    }
+
+    pub fn joined(&self) -> Option<String> {
+        self.shared.joined.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 
     pub fn stop(self, wait: Duration) -> bool {
@@ -142,6 +148,7 @@ struct Worker {
     config: Config,
     retry: Retry,
     rate: RateWindow,
+    answers: RateWindow,
     conn: Option<Connection>,
     wanted: Option<(u64, Activity, Instant)>,
     absent_said: bool,
@@ -155,6 +162,7 @@ impl Worker {
         Worker {
             retry: Retry::new(config.timing.retry_first, config.timing.retry_max, now),
             rate: RateWindow::new(config.timing.updates, config.timing.window),
+            answers: RateWindow::new(config.timing.updates, config.timing.window),
             config,
             conn: None,
             wanted: None,
@@ -187,7 +195,9 @@ impl Worker {
                 w = shared.wake.wait_timeout(w, due - now).map_or_else(|p| p.into_inner().0, |r| r.0);
             }
             drop(w);
-            self.step(Instant::now());
+            if let Some(secret) = self.step(Instant::now()) {
+                *shared.joined.lock().unwrap_or_else(|p| p.into_inner()) = Some(secret);
+            }
         }
     }
 
@@ -206,18 +216,21 @@ impl Worker {
         at
     }
 
-    fn step(&mut self, now: Instant) {
+    fn step(&mut self, now: Instant) -> Option<String> {
         self.stepped = now;
         if self.conn.is_none() {
             if now >= self.retry.at() {
                 self.connect(now);
             }
-            return;
+            return None;
         }
-        let result = self.pump().and_then(|()| self.handshake_in_time(now)).and_then(|()| self.send_wanted(now));
+        let mut joined = None;
+        let result =
+            self.pump(&mut joined).and_then(|()| self.handshake_in_time(now)).and_then(|()| self.send_wanted(now));
         if let Err(why) = result {
             self.lost(now, &why);
         }
+        joined
     }
 
     fn connect(&mut self, now: Instant) {
@@ -267,7 +280,7 @@ impl Worker {
         info!("Discord Rich Presence: {why} ({endpoint}); looking again in {} s", delay.as_secs());
     }
 
-    fn pump(&mut self) -> Result<(), String> {
+    fn pump(&mut self, joined: &mut Option<String>) -> Result<(), String> {
         let Some(c) = self.conn.as_mut() else { return Ok(()) };
         for _ in 0..READS_PER_WAKE {
             let n = match c.transport.receive(&mut self.buf) {
@@ -280,8 +293,14 @@ impl Worker {
             };
             let frames = c.decoder.feed(&self.buf[..n]).map_err(|e| format!("Discord sent {e}"))?;
             for f in frames {
-                if handle(c, f, &mut self.retry)? {
-                    self.absent_said = false;
+                match handle(c, f, &mut self.retry)? {
+                    Heard::Ready => {
+                        self.absent_said = false;
+                        subscribe(c)?;
+                    }
+                    Heard::Join(secret) => *joined = Some(secret),
+                    Heard::Request(user) => answer(c, user, &mut self.answers)?,
+                    Heard::Nothing => {}
                 }
             }
         }
@@ -319,21 +338,58 @@ impl Worker {
     }
 }
 
-fn handle(c: &mut Connection, f: Frame, retry: &mut Retry) -> Result<bool, String> {
+enum Heard {
+    Ready,
+    Join(String),
+    Request(UserId),
+    Nothing,
+}
+
+fn subscribe(c: &mut Connection) -> Result<(), String> {
+    for event in payload::EVENTS {
+        c.nonce += 1;
+        let bytes = frame::encode(Opcode::Frame, &payload::subscribe(event, c.nonce))
+            .map_err(|e| format!("a subscription is not a frame ({e})"))?;
+        c.transport.send(&bytes).map_err(|e| format!("a subscription could not be sent ({e})"))?;
+    }
+    Ok(())
+}
+
+// PORT(choice): while the presence shows a party he is invited at once, else turned away; the player is not asked,
+// because the game shows only a party that everybody may join. At most as many answers as activities in Discord's
+// window, a request over that is left to Discord's own prompt. The console had no Discord.
+fn answer(c: &mut Connection, user: UserId, answers: &mut RateWindow) -> Result<(), String> {
+    let now = Instant::now();
+    if answers.next_allowed(now) > now {
+        return Ok(());
+    }
+    answers.record(now);
+    let open = c.shown.as_ref().is_some_and(|a| a.join.is_some());
+    c.nonce += 1;
+    let bytes = frame::encode(Opcode::Frame, &payload::answer_request(user, open, c.nonce))
+        .map_err(|e| format!("an answer is not a frame ({e})"))?;
+    c.transport.send(&bytes).map_err(|e| format!("an answer could not be sent ({e})"))?;
+    debug!("Discord Rich Presence: a request to join answered ({})", if open { "invited" } else { "turned away" });
+    Ok(())
+}
+
+fn handle(c: &mut Connection, f: Frame, retry: &mut Retry) -> Result<Heard, String> {
     match f.opcode {
         Opcode::Frame => match payload::inbound(&f.payload).map_err(|e| format!("Discord sent a payload {e}"))? {
             Inbound::Ready if !c.ready => {
                 c.ready = true;
                 retry.reset();
                 info!("Discord Rich Presence: connected ({})", c.endpoint.display());
-                return Ok(true);
+                return Ok(Heard::Ready);
             }
             Inbound::Reply { nonce, error: Some(e) } => warn!(
-                "Discord Rich Presence: Discord refused the activity (nonce {nonce}, code {}): {}",
+                "Discord Rich Presence: Discord refused a request (nonce {nonce}, code {}): {}",
                 e.code.map_or_else(|| "none".to_string(), |c| c.to_string()),
                 e.message
             ),
-            Inbound::Ready | Inbound::Reply { .. } | Inbound::Other => {}
+            Inbound::Join(secret) if c.ready => return Ok(Heard::Join(secret)),
+            Inbound::JoinRequest(user) if c.ready => return Ok(Heard::Request(user)),
+            Inbound::Join(_) | Inbound::JoinRequest(_) | Inbound::Ready | Inbound::Reply { .. } | Inbound::Other => {}
         },
         Opcode::Ping => {
             let pong = frame::encode(Opcode::Pong, &f.payload).map_err(|e| format!("a PONG is not a frame ({e})"))?;
@@ -347,5 +403,5 @@ fn handle(c: &mut Connection, f: Frame, retry: &mut Retry) -> Result<bool, Strin
         }
         Opcode::Handshake => return Err("Discord sent a handshake".into()),
     }
-    Ok(false)
+    Ok(Heard::Nothing)
 }

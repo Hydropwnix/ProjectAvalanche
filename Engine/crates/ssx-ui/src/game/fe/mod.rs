@@ -18,7 +18,7 @@ pub mod quit_back;
 pub mod raceresults;
 pub mod recommend;
 pub mod revived;
-mod ridernet;
+pub mod ridernet;
 pub mod savemgr;
 pub mod screen;
 pub mod screens;
@@ -284,6 +284,10 @@ pub struct FrontEnd {
     pub badge_awards: i32,
     pub achievements: crate::game::achievements::AchievementManager,
     pub achievement_notices: crate::game::achievements::notice::Notices,
+    pub friend_events: crate::game::friend_events::FriendsIn,
+    pub event_join: ridernet::event_join::Joining,
+    pub event_entry: ridernet::event_entry::front::EventEntry,
+    pub event_share: ridernet::event_share::Sharing,
     pub achievement_mirror: crate::game::achievements::mirror::Mirror,
     achievements_changed: bool,
     pub ride_stats: Option<crate::game::stats::StatsLink>,
@@ -568,6 +572,10 @@ impl FrontEnd {
             badge_awards: 0,
             achievements: Default::default(),
             achievement_notices: Default::default(),
+            friend_events: Default::default(),
+            event_join: Default::default(),
+            event_entry: Default::default(),
+            event_share: Default::default(),
             achievement_mirror: Default::default(),
             achievements_changed: false,
             ride_stats: None,
@@ -789,7 +797,7 @@ impl FrontEnd {
         pause::game_input(self, env, start);
     }
 
-    fn chat_holds_start(&self) -> bool {
+    pub(crate) fn chat_holds_start(&self) -> bool {
         #[cfg(feature = "net")]
         return ava::session::chat::held(self);
         #[cfg(not(feature = "net"))]
@@ -825,6 +833,10 @@ impl FrontEnd {
         ava::options::saved(self, env);
         if self.ava.hub.on {
             ava::ridernet::update(self, env);
+            ridernet::event_join::frame(self, env, dt as f32);
+            ridernet::event_share::frame(self, env, dt as f32);
+            ridernet::event_entry::front::frame(self, env, dt as f32);
+            ava::events::update(self, env, dt);
         }
         ava::maps::update(self, env);
         ava::mods::update(self, env);

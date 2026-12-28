@@ -2,6 +2,7 @@ mod disconnect;
 mod front;
 mod hostile;
 mod manager;
+mod offered;
 mod presentation;
 mod pushed;
 mod results_screen;
@@ -15,6 +16,10 @@ use ssx_ridernet_proto::liveevents::{BracketInfo, BracketPlayer};
 use super::brackets::{self, NONE, Row};
 use super::clock::{self, Style, Timing};
 use crate::game::loc::{Language, Localization};
+
+pub(crate) fn event_data(event: u32, track: u32, ends_at: u32) -> ssx_ridernet_proto::liveevents::EventData {
+    manager::record(event, track, ssx_ridernet_proto::liveevents::ScoreId::Time, 0, 500, ends_at)
+}
 
 fn player(name: &str, score: Option<u32>) -> BracketPlayer {
     let name = (!name.is_empty()).then(|| AccountName::try_from(name.to_owned()).expect("a name"));

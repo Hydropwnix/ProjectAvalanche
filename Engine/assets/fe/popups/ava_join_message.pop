@@ -1,0 +1,9 @@
+{
+	"title": "TXT_M_GLOBAL_EVENTS",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 0,
+	"buttons":	[
+					{"label": "TXT_OK", "event": "ava_join_message_ok"}
+				]
+}

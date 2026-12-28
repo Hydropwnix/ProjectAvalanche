@@ -182,8 +182,15 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
                         "end" => T::End,
                         "enter" => T::Enter,
                         "escape" => T::Escape,
+                        "tab" => T::Line(super::ava::keyboard::LineKey::Next),
+                        "backtab" => T::Line(super::ava::keyboard::LineKey::Previous),
+                        "pageup" => T::Line(super::ava::keyboard::LineKey::Older),
+                        "pagedown" => T::Line(super::ava::keyboard::LineKey::Newer),
+                        "up" => T::Line(super::ava::keyboard::LineKey::Up),
+                        "down" => T::Line(super::ava::keyboard::LineKey::Down),
                         k => anyhow::bail!(
-                            "script step key={k}: backspace, delete, left, right, home, end, enter, escape"
+                            "script step key={k}: backspace, delete, left, right, up, down, home, end, enter, escape, \
+                             tab, backtab, pageup, pagedown"
                         ),
                     })
                 }
@@ -525,7 +532,13 @@ impl Host {
                     self.note(format!("key {k:?} (script)"));
                     ui.text_input(k);
                 }
-                Step::Chat(quick) => self.note(format!("chat key (quick {quick}) outside a level: nothing (script)")),
+                Step::Chat(quick) => {
+                    let opened = ui.chat_open(quick);
+                    self.note(format!(
+                        "chat key (quick {quick}, script): {}",
+                        if opened { "opened" } else { "nothing" }
+                    ));
+                }
                 Step::PointerMove(x, y) => {
                     self.note(format!("pointer at ({x}, {y}) (script)"));
                     ui.pointer_move(x, y);

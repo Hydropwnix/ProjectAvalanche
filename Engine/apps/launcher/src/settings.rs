@@ -114,6 +114,10 @@ pub struct Settings {
     #[serde(deserialize_with = "discord_presence_in", serialize_with = "discord_presence_out")]
     pub discord_presence: DiscordPresence,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_links: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discord_starts: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub player_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -292,6 +296,9 @@ fn host_leniently<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::host:
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
+pub const GAME_LINKS: &str = ssx_install::links::MEMBER;
+const DISCORD_STARTS: &str = "discord_starts";
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -343,6 +350,8 @@ impl Default for Settings {
             // on, and the player can turn it off); the game without the launcher's flag shows none. The console had
             // no Discord.
             discord_presence: DiscordPresence::On,
+            game_links: None,
+            discord_starts: None,
             player_name: None,
             language: None,
             old_masters: false,
@@ -457,6 +466,13 @@ impl Settings {
         // the others): a switch the player may have turned off is not taken as on. The console had no Discord.
         if m.get(DiscordPresence::MEMBER).is_some_and(|v| v.as_str().and_then(DiscordPresence::from_name).is_none()) {
             s.discord_presence = DiscordPresence::Off;
+        }
+        // PORT(choice): likewise a links choice the launcher cannot read is an "off": the default (on) must not go over
+        // what may have been the player's no. The console had no links.
+        for (member, choice) in [(GAME_LINKS, &mut s.game_links), (DISCORD_STARTS, &mut s.discord_starts)] {
+            if m.get(member).is_some_and(|v| !v.is_boolean() && !v.is_null()) {
+                *choice = Some(false);
+            }
         }
         let unread;
         (s.anti_aliasing, unread) =
@@ -597,6 +613,23 @@ mod tests {
             assert_eq!((s.range_movies, s.vsync), (RangeMovies::EveryTime, false), "{bad}: the rest read");
             assert!(s.notes.len() == 1 && s.notes[0].contains("range_movies"), "{bad}: {:?}", s.notes);
         }
+    }
+
+    #[test]
+    fn the_links_choices_are_none_until_the_player_makes_them() {
+        let read = |text: &str| {
+            let s = Settings::from_object(&serde_json::from_str(text).unwrap());
+            (s.game_links, s.discord_starts, s.notes.len())
+        };
+        assert_eq!((Settings::default().game_links, Settings::default().discord_starts), (None, None));
+        assert_eq!(read(r#"{"vsync": false, "discord_presence": "Off"}"#), (None, None, 0), "a file of before");
+        assert_eq!(read(r#"{"game_links": false, "discord_starts": true}"#), (Some(false), Some(true), 0));
+        assert_eq!(read(r#"{"game_links": "no", "discord_starts": null}"#), (Some(false), None, 1));
+        let written = Settings::default().object().unwrap();
+        assert!(!written.contains_key(GAME_LINKS) && !written.contains_key(DISCORD_STARTS), "no choice is written");
+        let chosen = Settings { game_links: Some(true), discord_starts: Some(false), ..Settings::default() };
+        let written = chosen.object().unwrap();
+        assert_eq!((&written[GAME_LINKS], &written[DISCORD_STARTS]), (&Json::Bool(true), &Json::Bool(false)));
     }
 
     #[test]
@@ -1100,6 +1133,8 @@ mod tests {
             globe_memory: true,
             gear_by_perk: true,
             discord_presence: DiscordPresence::Off,
+            game_links: Some(false),
+            discord_starts: Some(false),
             player_name: Some("Elise".into()),
             language: Some("ger_de".into()),
             old_masters: false,

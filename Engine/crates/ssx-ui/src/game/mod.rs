@@ -7,6 +7,7 @@ pub mod drop_db;
 pub mod economy;
 pub mod fe;
 pub mod feed;
+pub mod friend_events;
 pub mod friends;
 pub mod gamerpic;
 pub mod geocache;
@@ -29,6 +30,10 @@ pub mod prompts;
 pub mod records;
 pub mod ride;
 pub mod ridernet;
+#[cfg(feature = "net")]
+pub mod ridernet_chat;
+#[cfg(feature = "net")]
+pub mod ridernet_social;
 pub mod scripted;
 pub mod session_board;
 pub mod signin;
@@ -40,6 +45,8 @@ pub mod tutorial;
 pub mod utility;
 pub mod value_names;
 pub mod values;
+#[cfg(feature = "net")]
+pub mod word_filter;
 
 mod calls;
 pub mod display_class;
@@ -136,12 +143,18 @@ pub struct GameUi {
     ridernet: ridernet::Held,
     pub geocache: geocache::GeoCache,
     pub live_events: liveevents::LiveEvents,
+    #[cfg(feature = "net")]
+    pub ridernet_chat: ridernet_chat::RoomChat,
+    #[cfg(feature = "net")]
+    pub ridernet_chat_clock: f64,
+    #[cfg(feature = "net")]
+    pub ridernet_social: ridernet_social::SocialChat,
 }
 
 impl GameUi {
     pub fn new(files: &dyn FileSource, language: Language) -> Result<Self> {
         let mut loc = Localization::load(files, language)?;
-        for (key, text) in port::builtin_strings()? {
+        for (key, text) in port::builtin_strings_in(loc.language)? {
             loc.add_port_string(&key, &text)?;
         }
         for (key, text) in ssx_assets::content::data::dev_peak::strings() {
@@ -205,6 +218,12 @@ impl GameUi {
             ridernet: ridernet::Held::default(),
             geocache: geocache::GeoCache::default(),
             live_events: liveevents::LiveEvents::default(),
+            #[cfg(feature = "net")]
+            ridernet_chat: ridernet_chat::RoomChat::default(),
+            #[cfg(feature = "net")]
+            ridernet_chat_clock: 0.0,
+            #[cfg(feature = "net")]
+            ridernet_social: ridernet_social::SocialChat::default(),
         }
     }
 
@@ -516,7 +535,7 @@ impl GameUi {
     pub fn reload_strings(&mut self, files: &dyn FileSource) -> Result<usize> {
         let mut loc = Localization::load(files, self.loc.language)?;
         loc.set_button_icons(self.loc.button_icons());
-        for (key, text) in port::builtin_strings()? {
+        for (key, text) in port::builtin_strings_in(loc.language)? {
             loc.add_port_string(&key, &text)?;
         }
         for (key, text) in ssx_assets::content::data::dev_peak::strings() {

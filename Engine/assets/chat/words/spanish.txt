@@ -1,0 +1,21 @@
+# The chat filter's words: Spanish. How a line is read: README.txt beside this file.
+hijo de puta: hijos de puta, hijo de putas, hijo de la gran puta, hijos de la gran puta, hijo de mil putas, hijueputa, hijueputas
+hija de puta: hijas de puta, hija de la gran puta
+hijoputa: hijoputas, hijosputa
+hijaputa: hijaputas
+puta: putas, putón, putita, putitas
+puto: putos
+cabrón: cabrones, cabrona, cabronas, cabronazo, cabronazos
+gilipollas
+chupapollas: comepollas
+soplapollas
+follar: follarte, follarme, follada, follado, follador, folladores
+pendejo: pendejos, pendeja, pendejas
+malparido: malparidos, malparida, malparidas
+mamahuevos: mamahuevo
+concha de tu madre: la concha de tu madre, conchatumadre, concha tu madre
+chinga tu madre: chinguen a su madre, chingas a tu madre, chinga a tu madre
+la puta que te parió
+maricón: maricones, maricona, mariconas, mariconazo, mariconazos
+marica: maricas
+bollera: bolleras

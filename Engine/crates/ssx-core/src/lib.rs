@@ -1,6 +1,7 @@
 mod app_dir;
 pub mod board_glow;
 pub mod build;
+pub mod chat;
 pub mod custom_boards;
 pub mod custom_suits;
 pub mod eastl;

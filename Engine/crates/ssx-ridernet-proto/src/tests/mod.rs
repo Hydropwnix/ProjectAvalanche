@@ -1,15 +1,19 @@
 mod activity;
 mod bigworld;
 mod errors;
+mod event_links;
 mod events;
 mod feed;
+mod friend_events;
 mod friends;
 mod geo;
 mod hostile;
 mod misc;
 mod online;
+mod public;
 mod samples;
 mod sizes;
+mod social;
 mod users;
 
 use std::fmt::Debug;

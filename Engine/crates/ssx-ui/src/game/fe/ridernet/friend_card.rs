@@ -352,7 +352,7 @@ fn message_closed(fe: &mut FrontEnd, env: &mut FeEnv) {
     }
 }
 
-fn described(outcome: &Outcome, name: &str, loc: &mut Localization) -> String {
+pub(crate) fn described(outcome: &Outcome, name: &str, loc: &mut Localization) -> String {
     let key = match (&outcome.action, &outcome.end) {
         (Action::Request(_), Ok(r)) if !r.added.is_empty() => "TXT_AVA_FRIENDS_NOW_FRIENDS",
         (Action::Request(_), Ok(_)) => "TXT_AVA_FRIENDS_REQUEST_SENT",

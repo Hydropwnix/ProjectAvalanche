@@ -3,13 +3,14 @@ use ssx_core::text::shown;
 use ssx_net::client::{ChatBody, ChatFrom};
 use ssx_net::{ChatInbox, ChatSend, ClientRoster, ServerSaid};
 use ssx_net_proto::{ChatRefusal, ClientChat};
-use ssx_ui::game::fe::ava::session::{Body, ChatIn, ChatOut, Sender, SessionPlayer};
+use ssx_ui::game::fe::ava::session::{Body, ChatIn, ChatOut, Sender, SessionPlayer, chat};
 
 use super::session::NetSession;
+use ssx_bevy_shell::shell::game_mode::ridernet_chat::ChatKeys;
 use ssx_bevy_shell::shell::live::{LiveLevel, LiveSession};
 use ssx_bevy_ui::GameUiRes;
 
-// PORT(choice): 32 lines a frame (the layer shows 6 and keeps 32), a bound on what a server can make a frame do; the
+// PORT(choice): 32 lines a frame (the layer shows 8 and keeps 100), a bound on what a server can make a frame do; the
 // original has no chat.
 const LINES_PER_FRAME: usize = 32;
 
@@ -37,9 +38,9 @@ pub fn sync(
             ride.hold_for_chat(held);
         }
     }
-    let on_hud = ui.fe.as_ref().is_some_and(|fe| fe.screen == ssx_ui::game::fe::screens::id::HUD);
-    let level_shown = session.connected() && live.level == LiveLevel::Up && !live.ending() && on_hud;
-    ui.session_level(level_shown);
+    let level_shown = session.connected() && live.level == LiveLevel::Up && !live.ending();
+    let place = ui.fe.as_ref().and_then(chat::place).filter(|_| level_shown);
+    ui.session_level(place);
     if !session.connected() {
         return;
     }
@@ -154,26 +155,19 @@ pub fn sync(
 
 pub fn keys(
     live: Res<LiveSession>,
-    keys: Res<ButtonInput<KeyCode>>,
-    pads: Query<&Gamepad>,
+    rounds: Option<Res<super::round::Rounds>>,
+    mut chat: ChatKeys,
     capture: Option<Res<ssx_bevy_shell::shell::game_mode::MenuCapture>>,
     mut ui: ResMut<GameUiRes>,
 ) {
-    if live.level != LiveLevel::Up || live.ending() || ui.text_focused() || ui.chat_held() {
+    if live.level != LiveLevel::Up || live.ending() {
         return;
     }
-    if capture.is_some_and(|c| c.held()) {
+    let Some(quick) = chat.pressed(&mut ui, rounds.is_some_and(|r| r.spectator)) else { return };
+    let placed = ui.fe.as_ref().is_some_and(|fe| chat::place(fe).is_some());
+    if !placed || ui.text_focused() || ui.chat_held() || capture.is_some_and(|c| c.held()) {
         return;
     }
-    let paused = ui.fe.as_ref().is_some_and(|fe| fe.screen != ssx_ui::game::fe::screens::id::HUD);
-    if paused {
-        return;
-    }
-    if keys.just_pressed(KeyCode::KeyT) {
-        let opened = ui.chat_open(false);
-        info!("network: T: the chat's keyboard {}", if opened { "opens" } else { "is not opened" });
-    } else if pads.iter().any(|p| p.just_pressed(GamepadButton::LeftThumb)) {
-        let opened = ui.chat_open(true);
-        info!("network: the left stick's click: the quick chat {}", if opened { "opens" } else { "is not opened" });
-    }
+    let opened = ui.chat_open(quick);
+    info!("network: the chat's key (quick {quick}): {}", if opened { "opened" } else { "not opened" });
 }

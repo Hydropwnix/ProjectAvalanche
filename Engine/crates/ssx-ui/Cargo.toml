@@ -24,11 +24,13 @@ quick-xml.workspace = true
 ssx-net-join = { workspace = true, optional = true }
 ssx-net-proto = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
+aho-corasick = { workspace = true, optional = true }
+unicode-normalization = { workspace = true, optional = true }
 ssx-ridernet-proto.workspace = true
 chrono.workspace = true
 
 [features]
-net = ["dep:ssx-net-join", "dep:ssx-net-proto", "dep:zeroize"]
+net = ["dep:ssx-net-join", "dep:ssx-net-proto", "dep:zeroize", "dep:aho-corasick", "dep:unicode-normalization"]
 testkit = []
 
 [dev-dependencies]

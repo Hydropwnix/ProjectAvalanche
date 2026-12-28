@@ -19,7 +19,7 @@ pub struct Table {
     pub drops: Vec<Row>,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Row {
     pub key: u32,
     pub slug: String,
@@ -64,7 +64,29 @@ pub fn slug(name: Option<&str>, key: u32, taken: &BTreeSet<String>) -> String {
 pub fn build(big_root: &Path) -> Result<Table> {
     let career = CareerDb::load_disc(big_root)?;
     let path = ssx_rules::data_roots::find(big_root, LOC_FILE).with_context(|| format!("{LOC_FILE} not found"))?;
-    let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let drops = rows(&career, &path)?;
+    check(&drops)?;
+    Ok(Table { version: VERSION, drops })
+}
+
+pub fn build_mounted(big_root: &Path) -> Result<Table> {
+    let disc: BTreeSet<u32> = CareerDb::load_disc(big_root)?.events.iter().map(|e| e.key).collect();
+    let career = CareerDb::load(big_root)?;
+    let path = ssx_rules::data_roots::loc_database(big_root, LOC_FILE)
+        .with_context(|| format!("{LOC_FILE} not found in the mounted chain"))?;
+    let drops = rows(&career, &path)?;
+    let (on_disc, added): (Vec<&Row>, Vec<&Row>) = drops.iter().partition(|d| disc.contains(&d.key));
+    check(&on_disc.into_iter().cloned().collect::<Vec<_>>())?;
+    if let Some(d) =
+        added.iter().find(|d| d.drop_type != -1 && (d.name.is_none() || d.peak.is_none() || d.region.is_none()))
+    {
+        bail!("a package's drop {:08x} has no name, peak or region", d.key);
+    }
+    Ok(Table { version: VERSION, drops })
+}
+
+fn rows(career: &CareerDb, path: &Path) -> Result<Vec<Row>> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let strings = LocStrings::parse(&bytes).with_context(|| format!("parsing {}", path.display()))?;
     let text = |key: &str| strings.get(key).map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
 
@@ -90,8 +112,7 @@ pub fn build(big_root: &Path) -> Result<Table> {
             event: e.event_type,
         });
     }
-    check(&drops)?;
-    Ok(Table { version: VERSION, drops })
+    Ok(drops)
 }
 
 pub fn check(drops: &[Row]) -> Result<()> {

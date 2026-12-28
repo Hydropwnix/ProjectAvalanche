@@ -200,12 +200,18 @@ pub struct WinCondition {
     pub sort: SortOrder,
 }
 
+// PORT(choice): a fourth size, Public (3): every signed-in player sees and may join the event, a friend of its creator
+// or not. It is the port's own feature (the user's decision of 2026-12-28); a client reads it only when it names the
+// extension public_events, any other is sent the event as Everyone (2). The console had three sizes, the widest "All
+// Connected Friends" (its create screen writes 0, 1 and 2 alone, 0x82607500-0x82607508), and no custom event open to
+// players no friendship links to its creator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Network {
     Friends = 0,
     FriendsOfFriends = 1,
     Everyone = 2,
+    Public = 3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

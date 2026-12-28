@@ -248,7 +248,9 @@ pub fn answers(
         match *m {
             Message::JoinResult(code) => fe.live_posts.push(Post::JoinResult(code)),
             Message::CreateResult(code) => fe.live_posts.push(Post::CreateResult(code)),
-            Message::EntryFilled { track, .. } => fe.live_posts.push(Post::EntryFilled(track)),
+            Message::EntryFilled { track, .. } | Message::PublicRows { track } => {
+                fe.live_posts.push(Post::EntryFilled(track))
+            }
             Message::EntryChanged { drop, .. } => fe.live_posts.push(Post::EntryChanged(drop)),
             Message::SelectedGlobeNode { event } => {
                 let drop = live.cache.entries.iter().rev().find(|e| e.event == event).map_or(0, |e| e.drop.key());
@@ -337,6 +339,9 @@ pub fn create_result_text(code: i32) -> &'static str {
         1 => "TXT_GLOBAL_EVENT_CREATE_FAILURE_MAX_EVENTS_ON_SERVER",
         2 => "TXT_GLOBAL_EVENT_CREATE_FAILURE_MAX_EVENTS_CREATED",
         3 => "TXT_GLOBAL_EVENT_CREATE_FAILURE_MAX_EVENTS_CREATED_ON_DROP",
+        // PORT(choice): the port's own code for its own refusal (`LiveEvents::create_answer`), with the port's text in
+        // the same popup; the console's codes end at 4.
+        5 => "TXT_AVA_PUBLIC_EVENTS_OFF",
         _ => "TXT_GLOBAL_EVENT_CREATE_FAILURE_GENERIC",
     }
 }

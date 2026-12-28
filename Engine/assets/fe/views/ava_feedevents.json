@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "view": "ava_feedevents",
+  "layer": "dynamicleaderboard",
+  "stage": [1280, 720],
+  "frame_rate": 30,
+  "imports": [
+    {"name": "Panel", "url": "components/Panel.swf", "symbol": "components.Panel"},
+    {"name": "Callouts", "url": "components/ButtonCalloutBar.swf", "symbol": "components.ButtonCalloutBar"}
+  ],
+  "symbols": [
+    {"name": "AvaFeedEvents", "export": true, "children": [
+      {"instance": "mcPanel", "symbol": "Panel", "x": 876, "y": 484},
+      {"instance": "txtTitle", "x": 886, "y": 488, "text": {"font": "DIN Engschrift Std", "size": 24,
+        "color": "#b8f3ff", "width": 274, "height": 34}},
+      {"instance": "txtDrop", "x": 886, "y": 522, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 274, "height": 28}},
+      {"instance": "txtTime", "x": 886, "y": 548, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 274, "height": 28}},
+      {"instance": "txtFee", "x": 886, "y": 574, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 274, "height": 28}},
+      {"instance": "mcCallouts", "symbol": "Callouts", "x": 889, "y": 602}
+    ]}
+  ],
+  "view_symbol": {"symbol": "AvaFeedEvents"},
+  "logic": {
+    "base": "activity_feed_view",
+    "input_priority": "high",
+    "sd": {"right": ["mcPanel", "txtTitle", "txtDrop", "txtTime", "txtFee", "mcCallouts"]},
+    "data": ["ava_feed_events"],
+    "texts": [
+      {"target": "txtTitle", "data": "ava_feed_events", "field": "title"},
+      {"target": "txtDrop", "data": "ava_feed_events", "field": "drop"},
+      {"target": "txtTime", "data": "ava_feed_events", "field": "time"},
+      {"target": "txtFee", "data": "ava_feed_events", "field": "fee"}
+    ],
+    "visibles": [{"target": "mcPanel", "data": "ava_feed_events", "field": "bShown"}],
+    "panels": [{"target": "mcPanel", "width": 294, "height": 150, "dimmer": 60}],
+    "callouts": {"target": "mcCallouts", "buttons": [
+      {"icon": "CALLOUT_L1", "label": "TXT_AVA_EVENTS_OPEN", "shown": {"data": "ava_feed_events", "field": "bEvents"}},
+      {"icon": "CALLOUT_R1", "label": "TXT_AVA_EVENTS_JOIN", "shown": {"data": "ava_feed_events", "field": "bJoin"}}
+    ]},
+    "inputs": [
+      {"key": "RIGHT_BUMPER", "action": "A_AvaFeedEventsJoin"},
+      {"key": "LEFT_BUMPER", "action": "A_AvaFeedEventsList"}
+    ]
+  }
+}

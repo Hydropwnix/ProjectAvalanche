@@ -3707,6 +3707,14 @@
    ]
   },
   {
+   "name": "tinyvec",
+   "version": "1.13.3",
+   "license": "Zlib OR Apache-2.0 OR MIT",
+   "authors": [
+    "Lokathor <zefria@gmail.com>"
+   ]
+  },
+  {
    "name": "to_method",
    "version": "1.1.0",
    "license": "CC0-1.0",
@@ -3868,6 +3876,15 @@
    "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
    "authors": [
     "David Tolnay <dtolnay@gmail.com>"
+   ]
+  },
+  {
+   "name": "unicode-normalization",
+   "version": "0.1.26",
+   "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+   "authors": [
+    "kwantam <kwantam@gmail.com>",
+    "Manish Goregaokar <manishsmail@gmail.com>"
    ]
   },
   {
@@ -4631,6 +4648,14 @@
    ]
   },
   {
+   "name": "cuss",
+   "version": "2.2.0",
+   "license": "MIT",
+   "authors": [
+    "Titus Wormer"
+   ]
+  },
+  {
    "name": "DejaVu Sans",
    "version": "2.37",
    "license": "Bitstream-Vera",
@@ -4671,6 +4696,14 @@
    "license": "OFL-1.1",
    "authors": [
     "Copyright 2024 The Geist Project Authors"
+   ]
+  },
+  {
+   "name": "List of Dirty, Naughty, Obscene, and Otherwise Bad Words",
+   "version": "5faf2ba (2020-07-13)",
+   "license": "CC-BY-4.0",
+   "authors": [
+    "Shutterstock and contributors"
    ]
   },
   {
@@ -6154,10 +6187,6 @@
   {
    "package": "tinytemplate 1.2.1",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
-  },
-  {
-   "package": "tinyvec 1.13.3",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
    "package": "tls_codec 0.4.2",

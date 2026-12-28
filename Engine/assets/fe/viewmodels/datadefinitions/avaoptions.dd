@@ -180,6 +180,61 @@
 					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
 					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
 				] },
+			{ "viewname": "ava_opt_ridernet_chat", "type": "object", "dpname": "dp_ava_opt_ridernet_chat", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_word_filter", "type": "object", "dpname": "dp_ava_opt_chat_word_filter", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_typing", "type": "object", "dpname": "dp_ava_opt_chat_typing", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_text_size", "type": "object", "dpname": "dp_ava_opt_chat_text_size", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_background", "type": "object", "dpname": "dp_ava_opt_chat_background", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_line_time", "type": "object", "dpname": "dp_ava_opt_chat_line_time", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_times", "type": "object", "dpname": "dp_ava_opt_chat_times", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_global", "type": "object", "dpname": "dp_ava_opt_chat_global", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_ride_lines", "type": "object", "dpname": "dp_ava_opt_chat_ride_lines", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_chat_whispers", "type": "object", "dpname": "dp_ava_opt_chat_whispers", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
+			{ "viewname": "ava_opt_show_my_event", "type": "object", "dpname": "dp_ava_opt_show_my_event", "actions":
+				[
+					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },
+					{ "viewname": "next", "actionname": "A_ToggleNextItem" }
+				] },
 			{ "viewname": "ava_opt_download_limit", "type": "object", "dpname": "dp_ava_opt_download_limit", "actions":
 				[
 					{ "viewname": "prev", "actionname": "A_TogglePreviousItem" },

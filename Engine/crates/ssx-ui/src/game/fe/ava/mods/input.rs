@@ -430,6 +430,7 @@ fn ask(fe: &mut FrontEnd, env: &mut FeEnv, a: Ask) {
         password: false,
         initial: a.initial.chars().take(a.max_len).collect(),
         page: a.page,
+        line: false,
     };
     match keyboard::request_titled(fe, env, req, title, note) {
         Ok(()) => fe.ava.mods.entry = Some(a.entry),

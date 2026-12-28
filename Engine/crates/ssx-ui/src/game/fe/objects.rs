@@ -67,6 +67,9 @@ impl FrontEnd {
             ava::credits::DP => Some(ava::credits::build(self, cx, loc)),
             ava::hud_layout::DP => ava::hud_layout::build(self, cx),
             d if d.starts_with("dp_ava_maps") && self.ava.maps.active => ava::maps::build(self, cx, loc, d),
+            d if d.starts_with("dp_ava_events") && self.ava.events.active => ava::events::build(self, cx, loc, d),
+            ridernet::event_join::DP => ridernet::event_join::build(self, cx),
+            ridernet::event_share::DP => Some(ridernet::event_share::build(self, cx)),
             d if d.starts_with("dp_ava_modmenu") && self.ava.mods.active => ava::mods::build(self, cx, loc, d),
             d if d.starts_with("dp_ava_opt") => ava::options::build(self, cx, loc, d),
             #[cfg(feature = "net")]

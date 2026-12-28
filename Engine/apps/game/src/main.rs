@@ -11,6 +11,7 @@ use ssx_bevy_shell::{RenderArgs, game_mode};
 use ssx_config::port_options::{
     DiscordPresence, FrameLimit, MenuFocus, PerfOverlay, RangeMovies, ResolutionScale, UiAntiAliasing,
 };
+use ssx_ridernet_proto::event_links::{self, LinkCode};
 
 /// The game: the front end from the Project Avalanche intro to a drop and back in one window, the profile loaded and
 /// saved. The data come from --big-root (or the default search). Keys: Enter START,
@@ -288,7 +289,8 @@ struct Cli {
     name: Option<String>,
 
     /// An `avalanche://connect/host:port` link (the launcher passes one the system handed it): the server browser opens
-    /// with the server and asks before anything is sent to it.
+    /// with the server and asks before anything is sent to it; or an `avalanche://event/<code>` link: the game goes to
+    /// that Global Event's screen.
     #[arg(long, value_name = "URL", conflicts_with_all = ["classic_front_end", "connect", "launch", "launch_map"])]
     link: Option<String>,
 
@@ -454,6 +456,10 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         (Some(scene), Some(part)) => Some(ssx_bevy_shell::benchmark::SceneRun::new(&scene, part)?),
         _ => None,
     };
+    let link = match &cli.link {
+        Some(l) => read_link(l).with_context(|| format!("--link {l:?}"))?,
+        None => Link::default(),
+    };
     Ok(game_mode::GameArgs {
         benchmark,
         record,
@@ -506,10 +512,8 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
         dlc_root: cli.dlc_root,
         tuner: cli.tuner,
         tu_root: cli.tu_root,
-        link: match &cli.link {
-            Some(l) => Some(ssx_ui_link(l).with_context(|| format!("--link {l:?}"))?),
-            None => None,
-        },
+        event_link: link.event,
+        link: link.server,
         fake_servers: match cli.fake_servers {
             Some(n) => Some(n),
             None => match std::env::var("SSX_FAKE_SERVERS") {
@@ -551,9 +555,21 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
     })
 }
 
-/// A link read strictly (`avalanche://connect/host:port`, nothing else).
-fn ssx_ui_link(link: &str) -> Result<ssx_bevy_shell::browser::ServerAddress> {
-    ssx_bevy_shell::browser::parse_link(link).map_err(anyhow::Error::msg)
+/// What `--link` names: a server or a live event.
+#[derive(Debug, Default, PartialEq)]
+struct Link {
+    server: Option<ssx_bevy_shell::browser::ServerAddress>,
+    event: Option<LinkCode>,
+}
+
+/// A link read strictly (`avalanche://connect/host:port` or `avalanche://event/<code>`, nothing else).
+fn read_link(link: &str) -> Result<Link> {
+    if link.starts_with(event_links::SCHEME) {
+        let event = LinkCode::of_link(link).context("the link's event code is not a whole one")?;
+        return Ok(Link { event: Some(event), ..Link::default() });
+    }
+    let server = ssx_bevy_shell::browser::parse_link(link).map_err(anyhow::Error::msg)?;
+    Ok(Link { server: Some(server), ..Link::default() })
 }
 
 #[cfg(test)]
@@ -561,7 +577,22 @@ mod tests {
     use clap::error::ErrorKind;
     use clap::{CommandFactory, Parser};
 
-    use super::Cli;
+    use super::{Cli, LinkCode, read_link};
+
+    /// `--link` is one of the two links whole, or the game does not start.
+    #[test]
+    fn a_link_names_a_server_or_an_event() {
+        let event = read_link("avalanche://event/0123456789abcdef").expect("an event");
+        assert_eq!((event.event, event.server), (LinkCode::read("0123456789abcdef"), None));
+        let server = read_link("avalanche://connect/127.0.0.1:27450").expect("a server");
+        assert!(server.event.is_none() && server.server.is_some());
+        for bad in ["", "event/0123456789abcdef", "avalanche://event/", "avalanche://event/0123456789abcdeF"] {
+            assert!(read_link(bad).is_err(), "{bad}");
+        }
+        for bad in ["avalanche://event/0123456789abcdef/", "avalanche://mod/x", "https://projavalanche.com/event/0"] {
+            assert!(read_link(bad).is_err(), "{bad}");
+        }
+    }
 
     /// `--help` / `-h` are clap's usage with exit code 0, a word that is no option is refused with its name and exit
     /// code 2; `main` parses before anything else, so neither opens a window or touches a folder.

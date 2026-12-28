@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "view": "ava_shareevent",
+  "layer": "hud_boostnotification",
+  "stage": [1280, 720],
+  "frame_rate": 30,
+  "imports": [
+    {"name": "Callouts", "url": "components/ButtonCalloutBar.swf", "symbol": "components.ButtonCalloutBar"}
+  ],
+  "symbols": [
+    {"name": "AvaShareEvent", "export": true, "children": [
+      {"instance": "mcCallouts", "symbol": "Callouts", "x": 96, "y": 594}
+    ]}
+  ],
+  "view_symbol": {"symbol": "AvaShareEvent"},
+  "logic": {
+    "input_priority": "high",
+    "sd": {"left": ["mcCallouts"]},
+    "data": ["ava_share_event"],
+    "callouts": {"target": "mcCallouts", "style": "STYLE_HUD", "buttons": [
+      {"icon": "CALLOUT_L1", "label": "TXT_AVA_SHARE_EVENT"},
+      {"icon": "CALLOUT_L2", "label": "TXT_AVA_CARD_POST", "shown": {"data": "ava_share_event", "field": "bPost"}}
+    ]},
+    "inputs": [
+      {"key": "LEFT_BUMPER", "action": "A_AvaShareEvent"},
+      {"key": "LEFT_TRIGGER", "action": "A_AvaPostEvent"}
+    ]
+  }
+}

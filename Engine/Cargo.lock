@@ -677,6 +677,7 @@ dependencies = [
  "ssx-bevy-shell",
  "ssx-config",
  "ssx-core",
+ "ssx-ridernet-proto",
  "ssx-winres",
 ]
 
@@ -714,6 +715,7 @@ dependencies = [
  "ssx-modtool",
  "ssx-net-lan",
  "ssx-ridernet-auth",
+ "ssx-ridernet-proto",
  "ssx-update",
  "ssx-winres",
  "tar",
@@ -9570,6 +9572,7 @@ dependencies = [
  "blake3",
  "serde",
  "serde_json",
+ "ssx-core",
  "zeroize",
 ]
 
@@ -9628,6 +9631,7 @@ dependencies = [
 name = "ssx-ui"
 version = "0.5.0-dev"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "chrono",
  "png",
@@ -9646,6 +9650,7 @@ dependencies = [
  "ssx-net-proto",
  "ssx-physics",
  "ssx-ridernet-proto",
+ "unicode-normalization",
  "zeroize",
 ]
 
@@ -10545,6 +10550,15 @@ name = "unicode-ident"
 version = "1.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-segmentation"

@@ -76,6 +76,7 @@ pub struct Heat {
     pub heat: u32,
     pub countdown: u32,
     pub finish_at: u32,
+    pub ended: Option<u32>,
     pub shown_left: u32,
     pub xp_awards: Vec<i32>,
     sends: Vec<Pending<RequestPlayerHeatState>>,
@@ -91,6 +92,7 @@ impl Default for Heat {
             heat: u32::MAX,
             countdown: u32::MAX,
             finish_at: u32::MAX,
+            ended: None,
             shown_left: u32::MAX,
             xp_awards: Vec::new(),
             sends: Vec::new(),
@@ -260,6 +262,7 @@ impl LiveEvents {
                 return;
             }
             HeatState::Results => {
+                self.heat.ended = Some(u.heat);
                 self.heat_results(p, u);
                 p.values.set_bool(ui::IS_HEAD_TO_HEAD_HEAT_FINISHED, true);
                 return;

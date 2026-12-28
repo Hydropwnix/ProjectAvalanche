@@ -1,15 +1,5 @@
 use crate::DecodeError;
-use crate::name::drawable;
-
-// PORT(choice): 100 characters, two wrapped lines of the chat layer's 16-px text; leads (recalled, not re-read: this
-// round had no network beyond loopback): MTA:SA's chat input and FiveM's chat resource cap a line at a few hundred
-// characters; tuning: the chat layer's row measured at the widest glyphs (W, M, Œ) and what players type; the original
-// has no chat.
-pub const MAX_CHAT_CHARS: usize = 100;
-
-pub const MAX_CHAT_BYTES: usize = MAX_CHAT_CHARS * 3;
-
-pub const QUICK_LINES: u8 = 8;
+pub use ssx_core::chat::{MAX_CHAT_BYTES, MAX_CHAT_CHARS, QUICK_LINES};
 
 pub const MAX_CLIENT_CHAT_SIZE: usize = 3 + MAX_CHAT_BYTES;
 pub const MAX_SERVER_CHAT_SIZE: usize = 3 + 3 + MUTE_END + MAX_CHAT_BYTES;
@@ -17,26 +7,7 @@ pub const MAX_SERVER_CHAT_SIZE: usize = 3 + 3 + MUTE_END + MAX_CHAT_BYTES;
 const MUTE_END: usize = 8;
 
 pub fn chat_text(text: &str) -> Result<&str, DecodeError> {
-    if text.len() > MAX_CHAT_BYTES {
-        return Err(DecodeError::Text {
-            kind: "chat",
-            detail: format!("{} bytes, at most {MAX_CHAT_BYTES}", text.len()),
-        });
-    }
-    if let Some(c) = text.chars().find(|&c| !drawable(c)) {
-        return Err(DecodeError::Text { kind: "chat", detail: format!("{c:?} is not a character the fonts draw") });
-    }
-    let chars = text.chars().count();
-    if chars > MAX_CHAT_CHARS {
-        return Err(DecodeError::Text {
-            kind: "chat",
-            detail: format!("{chars} characters, at most {MAX_CHAT_CHARS}"),
-        });
-    }
-    if text.chars().all(|c| c == ' ') {
-        return Err(DecodeError::Text { kind: "chat", detail: "an empty line".into() });
-    }
-    Ok(text)
+    ssx_core::chat::chat_text(text).map_err(|why| DecodeError::Text { kind: "chat", detail: why.to_string() })
 }
 
 fn text_of(bytes: &[u8]) -> Result<String, DecodeError> {

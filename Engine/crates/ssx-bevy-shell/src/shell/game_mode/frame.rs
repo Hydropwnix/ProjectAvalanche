@@ -20,6 +20,7 @@ pub(super) struct TextKeys<'w, 's> {
     // (Alt+Enter's Enter is the window's, not the field's: round display1)
     alt_enter: Res<'w, super::display::AltEnter>,
     ime: MessageReader<'w, 's, bevy::window::Ime>,
+    wheel: MessageReader<'w, 's, bevy::input::mouse::MouseWheel>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     clipboard: Option<ResMut<'w, bevy::clipboard::Clipboard>>,
 }
@@ -62,7 +63,9 @@ pub(super) fn shell_input(
         let ctrl = [KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]
             .iter()
             .any(|k| keys.pressed(*k));
-        text_input(&mut text, &mut ui, ctrl);
+        let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        text_input(&mut text, &mut ui, ctrl, shift);
+        wheel(&mut text.wheel, &mut ui);
         if ctrl
             && keys.just_pressed(KeyCode::KeyV)
             && let Some(clipboard) = text.clipboard.as_deref_mut()
@@ -72,6 +75,7 @@ pub(super) fn shell_input(
     } else {
         text.typed.clear();
         text.ime.clear();
+        text.wheel.clear();
     }
     if !s.started {
         return;
@@ -152,7 +156,7 @@ const MAX_PASTE: usize = ssx_ui::game::fe::ava::keyboard::MAX_LEN;
 
 /// The keyboard's presses (repeats included) as text ([`key_text`]); the input method's committed text. With Ctrl held a
 /// key types nothing (Ctrl+V pastes).
-fn text_input(text: &mut TextKeys, ui: &mut GameUiRes, ctrl: bool) {
+fn text_input(text: &mut TextKeys, ui: &mut GameUiRes, ctrl: bool, shift: bool) {
     use bevy::input::ButtonState;
     use ssx_ui::game::fe::ava::keyboard::TextInput as T;
     for e in text.alt_enter.typed(text.typed.read_with_id()) {
@@ -160,7 +164,7 @@ fn text_input(text: &mut TextKeys, ui: &mut GameUiRes, ctrl: bool) {
             continue;
         }
         if e.state == ButtonState::Pressed {
-            for i in key_text(e.key_code, e.text.as_deref()) {
+            for i in key_text(e.key_code, e.text.as_deref(), shift) {
                 ui.text_input(i);
             }
         }
@@ -172,12 +176,28 @@ fn text_input(text: &mut TextKeys, ui: &mut GameUiRes, ctrl: bool) {
     }
 }
 
+/// The mouse's wheel over an entry whose requester has more lines (the chat's older ones): a line a notch.
+fn wheel(wheel: &mut MessageReader<bevy::input::mouse::MouseWheel>, ui: &mut GameUiRes) {
+    use ssx_ui::game::fe::ava::keyboard::{LineKey as L, TextInput as T};
+    for e in wheel.read() {
+        if e.y != 0.0 {
+            ui.text_input(T::Line(if e.y > 0.0 { L::Older } else { L::Newer }));
+        }
+    }
+}
+
 /// A key press as text input: the editing keys by their key, any other key by the characters it types (control
 /// characters dropped).
-// PORT(choice): Enter confirms and Escape cancels a text field, Backspace / Delete / the arrows / Home / End edit it;
+// PORT(choice): Enter confirms and Escape cancels a text field, Backspace / Delete / Left / Right / Home / End edit it,
+// Tab (with Shift: back), Page Up / Page Down and Up / Down are the requester's (the chat's channels, its older lines
+// and the line picked);
 // the game has no text entry and no keyboard text.
-pub(super) fn key_text(key: KeyCode, text: Option<&str>) -> Vec<ssx_ui::game::fe::ava::keyboard::TextInput> {
-    use ssx_ui::game::fe::ava::keyboard::TextInput as T;
+pub(super) fn key_text(
+    key: KeyCode,
+    text: Option<&str>,
+    shift: bool,
+) -> Vec<ssx_ui::game::fe::ava::keyboard::TextInput> {
+    use ssx_ui::game::fe::ava::keyboard::{LineKey as L, TextInput as T};
     let edit = match key {
         KeyCode::Backspace => T::Backspace,
         KeyCode::Delete => T::Delete,
@@ -187,6 +207,11 @@ pub(super) fn key_text(key: KeyCode, text: Option<&str>) -> Vec<ssx_ui::game::fe
         KeyCode::End => T::End,
         KeyCode::Enter | KeyCode::NumpadEnter => T::Enter,
         KeyCode::Escape => T::Escape,
+        KeyCode::Tab => T::Line(if shift { L::Previous } else { L::Next }),
+        KeyCode::PageUp => T::Line(L::Older),
+        KeyCode::PageDown => T::Line(L::Newer),
+        KeyCode::ArrowUp => T::Line(L::Up),
+        KeyCode::ArrowDown => T::Line(L::Down),
         _ => return text.unwrap_or("").chars().filter(|c| !c.is_control()).map(T::Char).collect(),
     };
     vec![edit]
@@ -971,17 +996,18 @@ fn report_popup(sc: &mut ssx_bevy_ui::UiSceneState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ssx_ui::game::fe::ava::keyboard::TextInput as T;
+    use ssx_ui::game::fe::ava::keyboard::{LineKey as L, TextInput as T};
 
     #[test]
     fn keys_become_text() {
-        assert_eq!(key_text(KeyCode::KeyA, Some("a")), [T::Char('a')]);
-        assert_eq!(key_text(KeyCode::KeyA, Some("A")), [T::Char('A')]);
-        assert_eq!(key_text(KeyCode::Backspace, Some("\u{8}")), [T::Backspace]);
-        assert_eq!(key_text(KeyCode::Enter, Some("\r")), [T::Enter]);
-        assert_eq!(key_text(KeyCode::Tab, Some("\t")), []);
-        assert_eq!(key_text(KeyCode::ShiftLeft, None), []);
-        assert_eq!(key_text(KeyCode::Digit2, Some("\u{e9}")), [T::Char('\u{e9}')]);
+        assert_eq!(key_text(KeyCode::KeyA, Some("a"), false), [T::Char('a')]);
+        assert_eq!(key_text(KeyCode::KeyA, Some("A"), false), [T::Char('A')]);
+        assert_eq!(key_text(KeyCode::Backspace, Some("\u{8}"), false), [T::Backspace]);
+        assert_eq!(key_text(KeyCode::Enter, Some("\r"), false), [T::Enter]);
+        assert_eq!(key_text(KeyCode::Tab, Some("\t"), false), [T::Line(L::Next)]);
+        assert_eq!(key_text(KeyCode::ArrowUp, None, false), [T::Line(L::Up)]);
+        assert_eq!(key_text(KeyCode::ShiftLeft, None, false), []);
+        assert_eq!(key_text(KeyCode::Digit2, Some("\u{e9}"), false), [T::Char('\u{e9}')]);
     }
 
     /// A frame of 0.8 s (a software renderer's): 0.1 s of the front end's clock, all 0.8 s of the movies' — they had

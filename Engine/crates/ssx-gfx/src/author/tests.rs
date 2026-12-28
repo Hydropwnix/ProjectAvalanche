@@ -828,7 +828,12 @@ fn callouts_a_field_shows_are_checked() {
     let good = r#"[{"icon": "CALLOUT_BACK", "label": "TXT_B"},
         {"icon": "CALLOUT_R3", "label": "TXT_S", "shown": {"data": "ava_test", "field": "bSearch"}}]"#;
     let c = Layout::parse("t.json", &callouts(good)).unwrap().logic.callouts.unwrap();
-    assert_eq!(c.buttons.len(), 2);
+    assert_eq!((c.buttons.len(), c.style), (2, "STYLE_NORMAL"));
+    let styled = |s: &str| {
+        callouts(good).replacen(r#""mcBar", "buttons""#, &format!(r#""mcBar", "style": "{s}", "buttons""#), 1)
+    };
+    assert_eq!(Layout::parse("t.json", &styled("STYLE_HUD")).unwrap().logic.callouts.unwrap().style, "STYLE_HUD");
+    err(&styled("STYLE_FOLDED"));
     assert_eq!(c.shown, [None, Some(("ava_test".to_string(), "bSearch".to_string()))]);
     for bad in [
         r#"[{"icon": "CALLOUT_R3", "label": "TXT_S", "shown": {"data": "ava_nothing", "field": "b"}}]"#,
@@ -838,4 +843,88 @@ fn callouts_a_field_shows_are_checked() {
     ] {
         err(&callouts(bad));
     }
+}
+
+const FEED: &str = r##"{
+  "format": 1, "view": "ava_feed_test", "layer": "popup", "stage": [1280, 720], "frame_rate": 30,
+  "imports": [],
+  "symbols": [
+    {"name": "AvaFeedRow", "children": [
+      {"instance": "mcStrip", "rect": {"width": 10, "height": 10, "color": "#061722c4"}},
+      {"instance": "mcBar", "rect": {"width": 2, "height": 10, "color": "#ffffff"}},
+      {"instance": "txtLine", "text": {"font": "DIN Engschrift Std", "size": 20, "color": "#ffffff", "width": 300,
+        "height": 90, "multiline": true, "wrap": true, "html": true,
+        "shadow": {"color": "#0c343a", "blur": 4, "strength": 2, "passes": 2}}}
+    ]},
+    {"name": "AvaFeedPanel", "children": [
+      {"instance": "mcTop", "rect": {"width": 90, "height": 14, "color": "#061722", "cut": 14}},
+      {"instance": "mcCut", "rect": {"width": 14, "height": 14, "color": "#8af2f9", "slant": 1.5}},
+      {"instance": "mcFill", "rect": {"width": 90, "height": 20, "color": "#061722"}},
+      {"instance": "mcFoot", "rect": {"width": 90, "height": 1, "color": "#8af2f9"}}
+    ]},
+    {"name": "AvaFeedTest", "export": true, "children": [
+      {"instance": "mcPanel", "symbol": "AvaFeedPanel", "x": 90, "y": 190},
+      {"instance": "mcLine0", "symbol": "AvaFeedRow", "x": 90, "y": 190},
+      {"instance": "mcLine1", "symbol": "AvaFeedRow", "x": 90, "y": 230}
+    ]}
+  ],
+  "view_symbol": {"symbol": "AvaFeedTest"},
+  "logic": {
+    "data": ["ava_f"],
+    "sides": [{"target": "mcPanel", "data": "ava_f", "field": "bRight", "right": 800}],
+    "feeds": [{
+      "data": "ava_f", "items": "lines", "rows": ["mcLine0", "mcLine1"], "text": "txtLine", "strip": "mcStrip",
+      "bars": ["mcBar"], "entry": "mcStrip", "bottom": 400, "gap": 3, "hang": 11,
+      "panel": {"target": "mcPanel", "shown": "bPanel", "grow": ["mcFill"], "foot": ["mcFoot"],
+        "fill": ["mcTop", "mcFill"], "margin": 8}
+    }]
+  }
+}"##;
+
+#[test]
+fn feeds_sides_and_text_shadows_read_and_are_checked() {
+    let l = Layout::parse("f.json", FEED).unwrap();
+    let f = &l.logic.feeds[0];
+    assert_eq!((f.data.as_str(), f.items.as_str(), f.text.as_str()), ("ava_f", "lines", "txtLine"));
+    assert_eq!(
+        (f.rows.join(" "), f.strip.as_str(), f.bars.join(" ")),
+        ("mcLine0 mcLine1".into(), "mcStrip", "mcBar".into())
+    );
+    assert_eq!((f.bottom, f.gap, f.hang), (400.0, 3.0, 11.0));
+    let p = &f.panel;
+    assert_eq!((p.target.as_str(), p.shown.as_str(), p.margin), ("mcPanel", "bPanel", 8.0));
+    assert_eq!(
+        (p.grow.join(" "), p.foot.join(" "), p.fill.join(" ")),
+        ("mcFill".into(), "mcFoot".into(), "mcTop mcFill".into())
+    );
+    let s = &l.logic.sides[0];
+    assert_eq!((s.target.as_str(), s.field.as_str(), s.left, s.right), ("mcPanel", "bRight", 90.0, 800.0));
+    let bad = |from: &str, to: &str, want: &str| {
+        assert!(FEED.contains(from), "{from}");
+        let e = match Layout::parse("f.json", &FEED.replacen(from, to, 1)) {
+            Ok(_) => panic!("{to}: expected an error"),
+            Err(e) => e,
+        };
+        assert!(e.message.contains(want), "{to}: {e}");
+    };
+    bad(r#""data": "ava_f", "items""#, r#""data": "ava_x", "items""#, "not in the logic's `data`");
+    bad(r#"["mcLine0", "mcLine1"]"#, "[]", "none");
+    bad(r#"["mcLine0", "mcLine1"]"#, r#"["mcLine0", "mcPanel"]"#, "one symbol");
+    bad(r#"["mcLine0", "mcLine1"]"#, r#"["mcLine0", "mcLine9"]"#, "mcLine9");
+    bad(r#""text": "txtLine""#, r#""text": "mcStrip""#, "HTML field");
+    bad(r#""html": true"#, r#""html": false"#, "HTML field");
+    bad(r#""strip": "mcStrip""#, r#""strip": "txtLine""#, "a rectangle");
+    bad(r#""entry": "mcStrip""#, r#""entry": "txtLine""#, "a rectangle");
+    bad(r#""bars": ["mcBar"]"#, r#""bars": ["mcFill"]"#, "a rectangle");
+    bad(r#""grow": ["mcFill"]"#, r#""grow": ["mcBar"]"#, "a rectangle");
+    bad(r#""bottom": 400"#, r#""bottom": -1"#, "outside");
+    bad(r#""gap": 3"#, r#""gap": 300"#, "outside");
+    bad(r#""margin": 8"#, r#""margin": 8, "left": 1"#, "left");
+    bad(r#""blur": 4"#, r#""blur": 400"#, "outside");
+    bad(r#""passes": 2"#, r#""passes": 0"#, "outside");
+    bad(r#""strength": 2, "#, "", "strength");
+    bad(r#""cut": 14"#, r#""cut": 15"#, "outside");
+    bad(r#""cut": 14"#, r#""cut": 14, "slant": 2"#, "not with `cut`");
+    bad(r#""field": "bRight""#, r#""field": """#, "field");
+    bad(r#""data": "ava_f", "field""#, r#""data": "ava_x", "field""#, "not in the logic's `data`");
 }

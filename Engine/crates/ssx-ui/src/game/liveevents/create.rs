@@ -145,7 +145,14 @@ impl LiveEvents {
         let answer = match end {
             Ok(answer) => answer,
             Err(e) => {
-                let code = if status(&e) == 0x000E_0800 { 1 } else { 4 };
+                // PORT(choice): PERMISSION_DENIED (0x1E0800), which the port's service answers a create alone when its
+                // operator has switched the public events off, is the port's own code 5 with a text that says so; the
+                // console showed every status but 0xE0800 as code 4's general failure.
+                let code = match status(&e) {
+                    0x000E_0800 => 1,
+                    0x001E_0800 => 5,
+                    _ => 4,
+                };
                 self.messages.push(Message::CreateResult(code));
                 return;
             }

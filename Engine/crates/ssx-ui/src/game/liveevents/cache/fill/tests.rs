@@ -188,6 +188,31 @@ fn the_created_event_returns_its_generated_drop() {
 }
 
 #[test]
+fn an_own_event_is_as_open_as_its_creator_chose() {
+    for (network, open) in [(Network::Friends, false), (Network::Everyone, false), (Network::Public, true)] {
+        let (mut cache, mut c) = (EventCache::default(), class());
+        let (mut online, mut messages, notifications) = (Scripted::new(), Vec::new(), Notifications::default());
+        let mut f = Frame {
+            online: &mut online,
+            now: 1_000,
+            dt: 0.0,
+            clock_ms: 0,
+            messages: &mut messages,
+            notifications: &notifications,
+            drops: &mut c,
+            executable: Default::default(),
+        };
+        cache.insert_created(&mut f, &data(13, 0x50, ScoreId::Time, network), true);
+        let own = &cache.entries[0];
+        assert_eq!((own.public, own.official(), own.open_to_all()), (true, false, open), "{network:?}");
+    }
+    let mut e = public(1);
+    assert!(e.official() && e.open_to_all());
+    e.public = false;
+    assert!(!e.official() && !e.open_to_all());
+}
+
+#[test]
 fn the_entry_of_a_generated_drop() {
     let (mut cache, mut c) = (EventCache::default(), class());
     let mut e = public(15);

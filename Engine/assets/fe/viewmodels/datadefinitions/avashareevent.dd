@@ -1,0 +1,11 @@
+{
+	"actions":
+		[
+			{ "viewname": "A_AvaShareEvent", "actionname": "A_AvaShareEvent" },
+			{ "viewname": "A_AvaPostEvent", "actionname": "A_AvaPostEvent" }
+		],
+	"data":
+		[
+			{ "viewname": "ava_share_event", "type": "object", "dpname": "dp_ava_share_event" }
+		]
+}

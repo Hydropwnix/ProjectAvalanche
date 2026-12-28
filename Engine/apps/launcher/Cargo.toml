@@ -25,6 +25,7 @@ ssx-modtool.workspace = true
 ssx-content.workspace = true
 ssx-formats.workspace = true
 ssx-modindex.workspace = true
+ssx-ridernet-proto.workspace = true
 image = { workspace = true, features = ["webp"] }
 base64.workspace = true
 pulldown-cmark = { version = "0.13.5", default-features = false }

@@ -1,0 +1,21 @@
+# The chat filter's words: French. How a line is read: README.txt beside this file.
+enculé: enculés, enculée, enculées
+enculer: encule, encules, enculent, enculez, enculeur, enculeurs
+connard: connards, connarde, connardes, conard, conards
+connasse: connasses, conasse, conasses
+salope: salopes
+pute: putes
+fils de pute: fille de pute, fils de putain, fille de putain, fils de putes, filles de putes
+la putain de ta mère: putain de ta mère, putain de ta race
+nique ta mère: nique tes morts, nique sa mère, nique vos mères, niquer ta mère, niquer sa mère
+nique ta race: nique sa race, niquer ta race
+enfoiré: enfoirés, enfoirée, enfoirées
+pouffiasse: pouffiasses, poufiasse, poufiasses
+sac à foutre: sacs à foutre
+sac à merde: sacs à merde
+trou du cul: trous du cul
+pédé: pédés
+gouine: gouines
+nègre: nègres, négresse, négresses
+bougnoul: bougnouls, bougnoule, bougnoules
+gnoul: gnouls, gnoule, gnoules

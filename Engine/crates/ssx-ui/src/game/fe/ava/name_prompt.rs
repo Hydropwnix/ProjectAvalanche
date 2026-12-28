@@ -169,6 +169,7 @@ fn run(fe: &mut FrontEnd, env: &mut FeEnv, ready: bool) {
                 password: false,
                 initial,
                 page: keyboard::Page::Letters,
+                line: false,
             };
             match keyboard::request_with_note(fe, env, req, NOTE) {
                 Ok(()) => fe.note("name prompt: asked"),

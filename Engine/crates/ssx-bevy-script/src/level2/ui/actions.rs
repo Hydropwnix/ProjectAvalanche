@@ -311,7 +311,8 @@ impl Actions {
             let scheme = if c { "TXT_AVA_MODS_SCHEME_CLASSIC" } else { "TXT_AVA_MODS_SCHEME_STANDARD" };
             also.push(ui.loc.format(scheme, &[&role]));
         }
-        let quick_chat = button == Input::Pad(GamepadButton::LeftThumb);
+        let stick = button == Input::Pad(GamepadButton::LeftThumb);
+        let quick_chat = stick || (!classic && button == Input::Pad(GamepadButton::DPadLeft));
         if quick_chat {
             also.push(ui.loc.text("TXT_AVA_MODS_CONTROLS_QUICK_CHAT"));
         }

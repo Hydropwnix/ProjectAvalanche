@@ -188,7 +188,7 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     }
     if let Some(c) = &logic.callouts {
         let bar = path_from(cx, &this, &c.target);
-        let style = constant(cx, "components.ButtonWithLabel", "STYLE_NORMAL");
+        let style = constant(cx, "components.ButtonWithLabel", c.style);
         for ((icon, _), _) in c.buttons.iter().zip(&c.shown).filter(|(_, s)| s.is_none()) {
             let icon = constant(cx, "components.ButtonCallout", icon);
             call_method(cx, &bar, "AddButton", &[icon, Value::str(""), style.clone()])?;
@@ -330,6 +330,7 @@ pub fn view_publish(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     }
     super::scroll::publish_window(cx, &this, &class.logic, &name, &value)?;
     publish_callouts(cx, &this, &class.logic, &name, &value)?;
+    super::feed::publish(cx, &this, &class.logic, &name, &value)?;
     for d in class.logic.drop_panels.iter().filter(|d| *d.data == *name) {
         let panel = path_from(cx, &this, &d.target);
         if panel.is_nullish() {
@@ -420,7 +421,7 @@ fn publish_callouts(cx: &mut Ctx, this: &Value, logic: &Logic, name: &str, value
     if bar.is_nullish() {
         return Ok(Value::Undefined);
     }
-    let style = constant(cx, "components.ButtonWithLabel", "STYLE_NORMAL");
+    let style = constant(cx, "components.ButtonWithLabel", c.style);
     let labels = cx.get_member(this, CALLOUT_LABELS)?;
     let mut place = 0usize;
     for ((icon, label), when) in c.buttons.iter().zip(&c.shown) {

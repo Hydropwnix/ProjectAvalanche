@@ -50,6 +50,8 @@ pub enum ChatOut {
 #[derive(Default)]
 pub struct Session {
     pub active: bool,
+    pub ridernet: bool,
+    pub heat: bool,
     pub server: String,
     pub max_players: Option<u16>,
     pub players: Vec<SessionPlayer>,
@@ -59,7 +61,6 @@ pub struct Session {
     pub list: players::Players,
     pub rounds: Option<ssx_net_proto::Mode>,
     pub banner: String,
-    pub banner_shown: String,
     pub results_exit: Option<(results::ResultsExit, f64)>,
     pub results_quit: Option<f64>,
     pub launch_notice: Option<String>,
@@ -68,6 +69,37 @@ pub struct Session {
 impl Session {
     pub fn begin(&mut self, server: &str, max_players: Option<u16>) {
         *self = Session { active: true, server: server.to_string(), max_players, ..Session::default() };
+        self.chat.channels.offer(&[chat::channels::Channel::Server]);
+    }
+
+    pub fn own_channel(&self) -> Option<chat::channels::Channel> {
+        use chat::channels::Channel;
+        match (self.active, self.ridernet, self.heat) {
+            (true, ..) => Some(Channel::Server),
+            (false, true, true) => Some(Channel::Heat),
+            (false, true, false) => Some(Channel::Event),
+            (false, false, _) => None,
+        }
+    }
+
+    pub fn chats(&self) -> bool {
+        self.active || self.ridernet
+    }
+
+    pub fn waits(&self) -> bool {
+        self.chat.waiting || !self.banner.is_empty()
+    }
+
+    // PORT(choice): in a ride under way a pad has the quick chat's lines alone, the on-screen keyboard would cover the
+    // ride and take both hands. The console had no text chat.
+    pub fn pad_types(&self) -> bool {
+        self.waits() || self.chat.beside || self.chat.menu
+    }
+
+    pub fn leave_room(&mut self) {
+        self.muted.clear();
+        self.chat.lines.clear();
+        self.chat.dirty = true;
     }
 
     pub fn end(&mut self) {
