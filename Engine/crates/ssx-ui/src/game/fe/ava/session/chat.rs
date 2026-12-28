@@ -20,7 +20,7 @@ use self::rows::{LineId, Row, View};
 use super::{Body, ChatIn, ChatOut, Sender};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
-use crate::game::fe::ava::chat_settings::ChatSettings;
+use crate::game::fe::ava::chat_settings::{ChatSettings, RideLines};
 use crate::game::fe::ava::keyboard::{self, LineKey, Outcome, Requester, TextRequest};
 use crate::game::fe::ava::social::{Out, Partner};
 use crate::game::fe::screens::id;
@@ -44,15 +44,14 @@ pub const QUICK_CLOSE: &str = "ava_quickchat_close";
 // of the first), and the layers of the views a level or an event's screen has (the HUD's, the event timer's) are
 // taken: on `LAYER_HUD` the chat's rows were published and never drawn in a level. The original has no chat.
 pub const LAYER: &str = "LAYER_LOGINBANNER";
+pub const VIEW: &str = "ava_chat";
 
-// PORT(choice): 8 and 4 rows of the newest lines, a line of a ride at most two rows long, at the left of the
+// PORT(choice): 8 rows of the newest lines, over the ride as beside the pause and the results, at the left of the
 // 1280 x 720 stage from x 96, the HUD's own left edge (hud.gfx: `mcTimePanel` at (96, 54), `mcInGameNotification` at
 // (96, 61)), 363 px wide, and down to y 500: under the time panel, whose third line ends at y 148, over the trick combo,
 // whose number's glow begins at y 527, and left of the rider and of the notices in the middle; beside the pause and the
 // results, whose rows and panels end at x 830 and 748, at the right. The console had no text chat.
 pub const ROWS: usize = 8;
-pub const IDLE_ROWS: usize = 4;
-const RIDE_LINES: u8 = 2;
 // PORT(choice): the menus' chat is a drawer at the right, x 830 to 1193 of the 1280 x 720 stage and up to y 60 (inside
 // the TV-safe area, clear of the menus' own column at the left), with about 18 rows; closed it is one line at its foot,
 // over the prompts' bar. On RiderNet's home and friends page the port's box of the Global Events stands in that corner
@@ -71,6 +70,8 @@ const HINT_SECONDS: f64 = 5.0;
 const NAME_CHARS: usize = 16;
 const HEIGHT: f64 = 292.0;
 const HEIGHT_UNDER_BANNER: f64 = 216.0;
+const WIDTH: f64 = 363.0;
+const PANEL_MARGIN: f64 = 6.0;
 // PORT(choice): the last 40, the last 10 in the warning colour. The console had no text chat.
 const COUNTED: usize = 40;
 const WARNED: usize = 10;
@@ -142,6 +143,8 @@ pub const STICK_HELD_SECONDS: f32 = 0.4;
 struct Shown {
     rows: Vec<Row>,
     open: bool,
+    panel: bool,
+    fade: u8,
     foot: Foot,
     beside: bool,
     menu: bool,
@@ -245,8 +248,8 @@ impl Chat {
         self.beside && !self.narrow
     }
 
-    pub fn is_open(&self) -> bool {
-        self.active && self.shown.open
+    pub fn reads_cards(&self) -> bool {
+        self.active && (self.shown.open || self.shown.panel)
     }
 
     fn keep_room(&mut self, line: Line) {
@@ -402,7 +405,7 @@ fn refusal(fe: &FrontEnd, loc: &mut Localization) -> Option<String> {
 }
 
 pub fn chats(fe: &FrontEnd) -> bool {
-    fe.ava.session.chats() || fe.ava.social.on
+    fe.ava.session.chats() || fe.ava.social.on || fe.ava.hud.open
 }
 
 pub fn over_hud(fe: &mut FrontEnd, now: f64) {
@@ -520,7 +523,7 @@ fn max_chars(fe: &FrontEnd) -> usize {
 }
 
 fn asks(fe: &FrontEnd) -> bool {
-    fe.ava.session.chat.menu && !fe.popups.stack.is_empty()
+    fe.ava.hud.open || fe.ava.session.chat.menu && !fe.popups.stack.is_empty()
 }
 
 pub fn open_text(fe: &mut FrontEnd, env: &mut FeEnv, line: bool) -> bool {
@@ -680,38 +683,60 @@ fn line_key(fe: &mut FrontEnd, key: LineKey) {
 }
 
 fn show(fe: &FrontEnd, env: &mut FeEnv) -> Shown {
-    let (s, settings) = (&fe.ava.session, fe.ava.options.kept.chat);
+    let (s, settings, placing) = (&fe.ava.session, fe.ava.options.kept.chat, fe.ava.hud.open);
     let (chat, social) = (&s.chat, &fe.ava.social);
     let writes = s.quick.active || chat.asked;
     let k = &fe.ava.keyboard;
-    let foot = if chat.asked && k.active && k.line {
-        let left = k.max_len.saturating_sub(k.text.len());
-        let channel = chat.channels.current().map(|o| o.channel);
-        Foot::Entry { channel, text: k.field(), left, empty: k.text.is_empty() }
-    } else if !writes && chat.menu && fe.time >= chat.hint_until {
-        Foot::Pill(social.unread.total())
-    } else if !writes && (chat.stands() || fe.time < chat.hint_until && !chat.beside) {
-        Foot::Hint(chat.pad_key())
-    } else {
-        Foot::Nothing
-    };
     let open = writes || chat.stands();
     let how = rows::How { times: settings.times, filter: settings.word_filter };
+    // PORT(choice): over the ride the chat is the pause's: the same panel, rows and lines (those of the channel open
+    // there, unless "While You Ride" names others), and stays as long after the newest line as "Lines Stay" says; the
+    // HUD layout screen shows it whatever its age. The console had no text chat.
+    let mut fade = 100;
     let rows = if (chat.beside || chat.menu) && !open {
         Vec::new()
     } else if open {
         let ((view, lines), count) = (open_lines(fe), if chat.menu { MENU_ROWS } else { ROWS });
         rows::visible(&lines, view, (count, f64::INFINITY), chat.back, fe.time, how)
     } else {
-        let view = View::Ride(settings.ride_lines);
+        let view = match settings.ride_lines {
+            RideLines::Same => View::Open(chat.channels.current().map(|o| o.channel)),
+            let_in => View::Ride(let_in),
+        };
         let lines = rows::of_view(rows::read(fe), view);
-        rows::visible(&lines, view, (IDLE_ROWS, settings.line_time.seconds()), 0, fe.time, how)
+        let stay = if placing { f64::INFINITY } else { settings.line_time.seconds() };
+        fade = lines.last().map_or(0, |(l, _)| rows::fade(fe.time - l.at, stay));
+        let mut rows = match fade {
+            0 => Vec::new(),
+            _ => rows::visible(&lines, view, (ROWS, f64::INFINITY), 0, fe.time, how),
+        };
+        if placing && rows.is_empty() {
+            (rows, fade) = (examples(env.loc), 100);
+        }
+        for r in &mut rows {
+            r.alpha = fade;
+        }
+        rows
+    };
+    let panel = open || !rows.is_empty();
+    let foot = if chat.asked && k.active && k.line {
+        let left = k.max_len.saturating_sub(k.text.len());
+        let channel = chat.channels.current().map(|o| o.channel);
+        Foot::Entry { channel, text: k.field(), left, empty: k.text.is_empty() }
+    } else if !writes && chat.menu && fe.time >= chat.hint_until {
+        Foot::Pill(social.unread.total())
+    } else if !writes && (chat.stands() || !chat.beside && (panel || fe.time < chat.hint_until)) {
+        Foot::Hint(chat.pad_key())
+    } else {
+        Foot::Nothing
     };
     let tabs = chat.channels.tabs().into_iter().filter(|_| writes);
     Shown {
-        cards: if open { cards::whole(fe, env, &rows) } else { BTreeMap::new() },
+        cards: if panel { cards::whole(fe, env, &rows) } else { BTreeMap::new() },
         rows,
         open,
+        panel,
+        fade,
         foot,
         beside: chat.beside,
         menu: chat.menu,
@@ -728,10 +753,38 @@ fn show(fe: &FrontEnd, env: &mut FeEnv) -> Shown {
 // for the chat. The console had no text chat.
 pub fn place(fe: &FrontEnd) -> Option<bool> {
     match fe.screen {
+        id::PAUSE if fe.ava.hud.open => Some(false),
         id::HUD => Some(false),
         id::PAUSE | id::RESULTS | id::LIVE_EVENT_RESULTS | id::EXPLORE_RESULTS => Some(true),
         _ => None,
     }
+}
+
+pub fn over_ride(fe: &FrontEnd) -> bool {
+    let chat = &fe.ava.session.chat;
+    chat.active && !chat.beside && !chat.menu
+}
+
+/// The room the chat has over a ride, in its box's own pixels: what the HUD layout screen moves and sizes.
+pub fn ride_box() -> crate::geom::RectF {
+    let (top, bottom) = (BOTTOM - HEIGHT - PANEL_MARGIN, BOTTOM + PANEL_MARGIN);
+    crate::geom::RectF::new(0.0, top as f32, WIDTH as f32, bottom as f32)
+}
+
+fn examples(loc: &mut Localization) -> Vec<Row> {
+    let who = [("Elise", By::Player([1; 8])), ("Griff", By::Player([2; 8])), ("Kaori", By::Player([3; 8]))];
+    let said = QUICK_KEYS.iter().zip(who.into_iter().cycle()).take(ROWS - 2);
+    said.map(|(key, (name, by))| Row {
+        id: None,
+        name: name.into(),
+        text: loc.text(key),
+        channel: Some(Channel::Event),
+        by,
+        alpha: 100,
+        time: String::new(),
+        card: None,
+    })
+    .collect()
 }
 
 // PORT(choice): other players' names the disc's silver blue (`hud.gfx`, #addee0), the player's own name the pale yellow
@@ -780,7 +833,6 @@ struct Item {
     head: String,
     body: String,
     tail: String,
-    lines: u8,
     alpha: u8,
     strip: u8,
     bar: &'static str,
@@ -793,7 +845,7 @@ fn counted(n: u32) -> String {
 }
 
 fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
-    let strip = if shown.open { 0 } else { shown.settings.background.percent() };
+    let strip = if shown.panel { 0 } else { shown.settings.background.percent() };
     let whole = |head: String, body: String| Item { head, body, alpha: 100, strip, ..Item::default() };
     let mut out = Vec::new();
     if !shown.tabs.is_empty() {
@@ -810,7 +862,7 @@ fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
     }
     for r in &shown.rows {
         let mut item = whole(String::new(), r.text.clone());
-        (item.alpha, item.lines) = (r.alpha, if shown.open { 0 } else { RIDE_LINES });
+        item.alpha = r.alpha;
         if r.by == By::Notice {
             item.head = format!("<font color=\"{NOTICE}\">");
             (item.tail, item.bar) = ("</font>".into(), "mcNotice");
@@ -868,6 +920,7 @@ fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
             });
             let mut item = whole(format!("<font color=\"{NOTICE}\">"), text);
             (item.tail, item.foot) = ("</font>".into(), true);
+            item.alpha = if shown.panel { shown.fade } else { 100 };
             out.push(item);
         }
     }
@@ -989,7 +1042,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                 for (key, text) in [("head", &*i.head), ("body", &*i.body), ("tail", &*i.tail), ("bar", i.bar)] {
                     let _ = cx.set_member(&row, key, Value::str(text));
                 }
-                for (key, n) in [("lines", i.lines), ("alpha", i.alpha), ("strip", i.strip)] {
+                for (key, n) in [("alpha", i.alpha), ("strip", i.strip)] {
                     let _ = cx.set_member(&row, key, Value::Number(f64::from(n)));
                 }
                 let _ = cx.set_member(&row, "foot", Value::Bool(i.foot));
@@ -997,12 +1050,13 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                 rows.push(row);
             }
             let panel =
-                shown.open && (shown.menu || !shown.rows.is_empty() || matches!(shown.foot, Foot::Entry { .. }));
+                shown.panel && (shown.menu || !shown.rows.is_empty() || matches!(shown.foot, Foot::Entry { .. }));
             let rows = Value::Object(cx.new_array(rows));
             let _ = cx.set_member(&o, "lines", rows);
             let _ = cx.set_member(&o, "bPanel", Value::Bool(panel));
             let _ = cx.set_member(&o, "bBeside", Value::Bool(shown.beside || shown.menu));
-            let alpha = shown.settings.background.percent().saturating_add(8).min(100);
+            let alpha = u16::from(shown.settings.background.percent().saturating_add(8).min(100));
+            let alpha = alpha * u16::from(shown.fade) / 100;
             let _ = cx.set_member(&o, "panelAlpha", Value::Number(f64::from(alpha)));
             let banner = &shown.banner;
             let bottom = match (shown.menu, shown.over_events) {

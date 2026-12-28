@@ -87,7 +87,8 @@ impl GameUi {
         let Some(fe) = self.fe.as_mut() else { return };
         let (ours, social) = (!fe.ava.session.active, fe.ava.social.on);
         let there = social || open.is_some() && self.live_events.in_event_level;
-        let beside = chat::place(fe).filter(|_| ours && there);
+        // (the HUD layout screen shows the chat of a ride that has none too, with an example of its lines)
+        let beside = chat::place(fe).filter(|_| ours && (there || fe.ava.hud.open));
         let menus = ours && social && beside.is_none() && menus;
         let up = beside.is_some() || menus;
         if let Some(beside) = beside {

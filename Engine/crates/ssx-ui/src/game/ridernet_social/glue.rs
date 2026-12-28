@@ -257,7 +257,7 @@ impl GameUi {
     fn ridernet_social_out(&mut self) {
         let Some(fe) = self.fe.as_mut() else { return };
         let out = std::mem::take(&mut fe.ava.social.out);
-        let due = if fe.ava.session.chat.is_open() { fe.ava.social.cards_due(fe.time) } else { Vec::new() };
+        let due = if fe.ava.session.chat.reads_cards() { fe.ava.social.cards_due(fe.time) } else { Vec::new() };
         let ridernet = self.ridernet.get();
         let mut told = Vec::new();
         for out in out {

@@ -1,7 +1,6 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use super::*;
-use crate::game::fe::ava::chat_settings::RideLines;
 
 fn line(name: &str, text: &str, from: Option<u8>, at: f64) -> Line {
     let channel = (!name.is_empty()).then_some(Channel::Server);
@@ -170,6 +169,23 @@ fn a_line_fades_in_its_last_half_second() {
 }
 
 #[test]
+fn over_the_ride_the_chat_has_the_pause_s_panel_and_fades_as_one() {
+    let mut loc = Localization::empty(crate::game::loc::Language::English);
+    assert_eq!([rows::fade(0.0, 10.0), rows::fade(9.75, 10.0), rows::fade(10.0, 10.0)], [100, 50, 0]);
+    assert_eq!(rows::fade(1e9, f64::INFINITY), 100);
+    let said = examples(&mut loc);
+    let foot = Foot::Hint(PadKey::DpadLeft);
+    let shown =
+        |open, fade| Shown { rows: said.clone(), open, panel: true, fade, foot: foot.clone(), ..Shown::default() };
+    assert_eq!(items(&mut loc, &shown(false, 100)), items(&mut loc, &shown(true, 100)));
+    let last = items(&mut loc, &shown(false, 50)).pop().expect("the hint");
+    assert_eq!((last.alpha, last.strip), (50, 0));
+    let bare = Shown { foot: foot.clone(), ..Shown::default() };
+    let hint = items(&mut loc, &bare).pop().expect("the hint");
+    assert!(hint.alpha == 100 && hint.strip > 0, "the hint alone keeps its strip");
+}
+
+#[test]
 fn a_row_is_one_run_and_its_text_no_markup() {
     let mut loc = Localization::empty(crate::game::loc::Language::English);
     let row = |by, name: &str| Row {
@@ -183,7 +199,7 @@ fn a_row_is_one_run_and_its_text_no_markup() {
     let made = items(&mut loc, &shown);
     let [other, own, notice] = made.as_slice() else { panic!("{made:?}") };
     assert!(other.head.ends_with("&lt;b&gt;P:</font> ") && other.head.contains(OTHER), "{other:?}");
-    assert_eq!((other.body.as_str(), other.alpha, other.lines, other.strip), ("a & <b>", 70, RIDE_LINES, 80));
+    assert_eq!((other.body.as_str(), other.alpha, other.strip), ("a & <b>", 70, 80));
     assert!(own.head.contains("Seventeen letter\u{2026}:") && own.head.contains(OWN), "{own:?}");
     assert_eq!((notice.bar, notice.head.contains('[')), ("mcNotice", false));
     for i in &made {
@@ -192,9 +208,9 @@ fn a_row_is_one_run_and_its_text_no_markup() {
     }
     let foot = |left| Foot::Entry { channel: Some(Channel::Event), text: "hi_".into(), left, empty: false };
     for (left, counted) in [(41, None), (40, Some(NOTICE)), (10, Some(WARNING))] {
-        let shown = Shown { open: true, foot: foot(left), ..shown.clone() };
+        let shown = Shown { open: true, panel: true, foot: foot(left), ..shown.clone() };
         let made = items(&mut loc, &shown);
-        assert!(made.iter().all(|i| i.strip == 0 && i.lines == 0));
+        assert!(made.iter().all(|i| i.strip == 0));
         let entry = made.last().expect("the entry");
         assert_eq!((entry.foot, entry.entry, entry.bar, entry.body.as_str()), (true, true, "mcRide", "hi_"));
         assert_eq!(counted.is_some_and(|c| entry.tail.contains(c)), counted.is_some(), "{entry:?}");
@@ -317,7 +333,7 @@ fn a_view_has_its_channels_lines() {
     let busy: Vec<Line> = (0..9).map(|k| at(Some(Channel::Global), f64::from(k) * 3.0)).collect();
     let mut kept: Vec<rows::Kept<'_>> = busy.iter().map(|l| (l, None)).collect();
     kept.insert(0, (&lines[5], None));
-    let shown = rows::visible(&kept, view, (IDLE_ROWS, 1e9), 0, 30.0, rows::How::default());
+    let shown = rows::visible(&kept, view, (4, 1e9), 0, 30.0, rows::How::default());
     assert_eq!(shown.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["5", "21", "24"]);
 }
 
@@ -353,7 +369,7 @@ fn the_drawer_has_a_pill_and_tabs() {
     assert!(!pill(&mut loc, 0).contains(WARNING));
     assert!(pill(&mut loc, 7).contains(">7<") && pill(&mut loc, 1000).contains("99+"));
     let tabs = vec![(Channel::Global, true, 0), (Channel::Friends, false, 3), (Channel::Whisper, false, 0)];
-    let open = Shown { menu: true, open: true, tabs, partner: "<b>x".into(), ..Shown::default() };
+    let open = Shown { menu: true, open: true, panel: true, tabs, partner: "<b>x".into(), ..Shown::default() };
     let head = items(&mut loc, &open).remove(0).head;
     assert!(head.contains(Channel::Global.colour()) && head.contains(">3</font>"), "{head}");
     assert!(!head.contains("<b>"), "{head}");

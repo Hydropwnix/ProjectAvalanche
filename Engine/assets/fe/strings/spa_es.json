@@ -96,6 +96,7 @@
   "TXT_AVA_OPT_CHAT_TIMES": "Mostrar la hora",
   "TXT_AVA_OPT_CHAT_GLOBAL": "Chat global",
   "TXT_AVA_OPT_CHAT_RIDE": "Durante la carrera",
+  "TXT_AVA_OPT_CHAT_RIDE_SAME": "Igual que en pausa",
   "TXT_AVA_OPT_CHAT_RIDE_OFF": "Solo riders",
   "TXT_AVA_OPT_CHAT_RIDE_FRIENDS": "Y amigos",
   "TXT_AVA_OPT_CHAT_RIDE_ALL": "Todo",

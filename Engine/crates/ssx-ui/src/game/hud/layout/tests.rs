@@ -136,7 +136,7 @@ fn a_long_name_is_shown_shortened() {
 #[test]
 fn every_part_binds_a_name_the_hud_binds() {
     let names = super::super::HudProvider::default().binding_names();
-    for e in ELEMENTS {
+    for e in ELEMENTS.iter().filter(|e| e.id != CHAT) {
         assert!(names.contains(&e.binding), "{}", e.binding);
     }
 }

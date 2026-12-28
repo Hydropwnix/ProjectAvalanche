@@ -96,6 +96,7 @@
   "TXT_AVA_OPT_CHAT_TIMES": "Uhrzeit zeigen",
   "TXT_AVA_OPT_CHAT_GLOBAL": "Globaler Chat",
   "TXT_AVA_OPT_CHAT_RIDE": "Während der Fahrt",
+  "TXT_AVA_OPT_CHAT_RIDE_SAME": "Wie in der Pause",
   "TXT_AVA_OPT_CHAT_RIDE_OFF": "Nur Mitfahrer",
   "TXT_AVA_OPT_CHAT_RIDE_FRIENDS": "Und Freunde",
   "TXT_AVA_OPT_CHAT_RIDE_ALL": "Alles",

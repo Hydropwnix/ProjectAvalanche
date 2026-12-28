@@ -33,6 +33,7 @@ impl Lent {
                 UiValue::Float(_) => UiValue::Float(0.0),
                 UiValue::Str(_) => UiValue::Str(String::new()),
                 UiValue::List(_) => UiValue::List(Vec::new()),
+                UiValue::BracketRows(_) => UiValue::BracketRows(Vec::new()),
                 other => other,
             });
             values.set(id, old);
@@ -44,7 +45,7 @@ impl Lent {
 
 impl HudProvider {
     // PORT(choice): while the HUD layout screen is up the parts that show only now and then (the finish message, the
-    // cutscene prompt, the grab's name and the trick combo, a hint, the gear meters, the race leaderboard) hold an
+    // cutscene prompt, the grab's name and the trick combo, a hint, the gear meters, both leaderboards) hold an
     // example of what they show, so each has something to place; the values they lent are given back when it closes
     // where nothing wrote them since. The console's HUD has no layout screen.
     pub fn examples(
@@ -60,10 +61,12 @@ impl HudProvider {
         self.hint.example(cx, env, records, on);
         self.meters.example(cx, env, on);
         self.dynlb.example(cx, env, on);
+        self.le_leaderboard.example(env, on);
     }
 
     pub fn lent_values<'a>(&'a self, values: &'a UiValues) -> impl Iterator<Item = (u16, Option<&'a UiValue>)> + 'a {
-        self.trick_lent.held(values).chain(self.meters.example_lent().held(values))
+        let board = self.le_leaderboard.example_lent();
+        self.trick_lent.held(values).chain(self.meters.example_lent().held(values)).chain(board.held(values))
     }
 
     fn trick_example(&mut self, env: &mut HudEnv, on: bool) {

@@ -1,3 +1,4 @@
+use super::examples::Lent;
 use super::text::TextObject;
 use super::{Component, HudEnv};
 use crate::avm1::Ctx;
@@ -8,6 +9,7 @@ use crate::game::liveevents::heat::{count_302, rows_302};
 use crate::game::liveevents::ui;
 use crate::game::loc::Localization;
 use crate::game::value_names::ui_key;
+use crate::game::values::UiValue;
 
 pub const IS_ACTIVE: u16 = ui_key("HUD_LeaderboardIsActive");
 pub const SHOW: u16 = ui_key("LIVEEVENT_ShowLeaderboard");
@@ -249,6 +251,7 @@ pub struct LeLeaderboard {
     rows: [Option<RowObject>; 6],
     order: Vec<usize>,
     tu302: bool,
+    lent: Lent,
 }
 
 impl Default for LeLeaderboard {
@@ -274,6 +277,7 @@ impl Default for LeLeaderboard {
             rows: [None, None, None, None, None, None],
             order: Vec::new(),
             tu302: false,
+            lent: Lent::default(),
         }
     }
 }
@@ -281,6 +285,60 @@ impl Default for LeLeaderboard {
 impl LeLeaderboard {
     pub fn set_title_update_302(&mut self, on: bool) {
         self.tu302 = on;
+    }
+
+    // PORT(choice): on the HUD layout screen, a ride whose live event's board is not up (any ride but a Global Event's)
+    // shows one of five brackets, the player in the second, opened by the values the event's manager sets and given
+    // back when the screen closes; an event's own board stays, open to its full rows. The console's HUD has no layout
+    // screen.
+    pub fn example(&mut self, env: &mut HudEnv, on: bool) {
+        const BRACKET_ROWS: [(&str, u32); 5] =
+            [("Mac", 1_250_000), ("", 1_100_000), ("Griff", 950_000), ("Kaori", 800_000), ("Zoe", 650_000)];
+        if !on {
+            self.lent.give_back(env.values);
+            return;
+        }
+        let v = &mut *env.values;
+        if self.lent.is_empty() {
+            let up = v.bool(IS_ACTIVE) && v.bool(SHOW) && count_302(v, BRACKETS) > 0;
+            if !self.bound || v.bool(ui::IS_HEAD_TO_HEAD_EVENT) {
+                return;
+            }
+            if up {
+                self.lent.set(v, USE_COMPACT, UiValue::Bool(false));
+                return;
+            }
+        } else if v.bool(IS_ACTIVE) && v.bool(SHOW) {
+            return;
+        }
+        let own = v.str(GAMERTAG).to_string();
+        let rows = (0..).zip(BRACKET_ROWS).map(|(bracket, (name, score))| Row {
+            name: if name.is_empty() { own.clone() } else { name.into() },
+            score,
+            pot: 0,
+            bracket,
+            account: None,
+        });
+        let rows = rows.collect();
+        for (id, value) in [
+            (IS_ACTIVE, UiValue::Bool(true)),
+            (SHOW, UiValue::Bool(true)),
+            (USE_COMPACT, UiValue::Bool(false)),
+            (SCORE_ID, UiValue::Int(1)),
+            (BRACKETS, UiValue::BracketRows(rows)),
+        ] {
+            self.lent.set(v, id, value);
+        }
+    }
+
+    /// Whether the board stands open and still, as the layout screen measures it.
+    pub fn settled(&self) -> bool {
+        let still = !self.intro && !self.outro && !self.labels && self.state == self.state_sent;
+        !self.active || (still && self.expanded_once && self.state == 2)
+    }
+
+    pub fn example_lent(&self) -> &Lent {
+        &self.lent
     }
 
     fn row_count(&self, values: &crate::game::values::UiValues) -> usize {
@@ -646,7 +704,8 @@ impl Component for LeLeaderboard {
     }
 
     fn view_gone(&mut self) {
-        *self = LeLeaderboard { tu302: self.tu302, ..LeLeaderboard::default() };
+        let lent = std::mem::take(&mut self.lent);
+        *self = LeLeaderboard { tu302: self.tu302, lent, ..LeLeaderboard::default() };
     }
 }
 
@@ -655,7 +714,7 @@ mod tests {
     use super::*;
     use crate::game::hud::{HudPosts, with_hud};
     use crate::game::loc::Language;
-    use crate::game::values::{UiValue, UiValues};
+    use crate::game::values::UiValues;
 
     const DT: f64 = 1.0 / 30.0;
 
@@ -744,6 +803,30 @@ mod tests {
         fn update_projected_bracket(&mut self, values: &mut UiValues) {
             values.set_int(PROJECTED_INDEX, self.0);
         }
+    }
+
+    #[test]
+    fn the_layout_screens_example_is_lent_and_given_back() {
+        with_hud(&PLACES, |cx, env| {
+            let mut b = bound(cx, env);
+            env.values.set_str(GAMERTAG, "Me");
+            b.example(env, true);
+            assert!(env.values.bool(IS_ACTIVE) && env.values.bool(SHOW));
+            let rows = env.values.bracket_rows(BRACKETS);
+            assert_eq!((rows.len(), rows[1].name.as_str()), (5, "Me"));
+            b.example(env, false);
+            assert!(!env.values.bool(IS_ACTIVE) && env.values.bracket_rows(BRACKETS).is_empty());
+            let own = vec![row("Ann", 5, 0)];
+            env.values.set(BRACKETS, UiValue::BracketRows(own.clone()));
+            env.values.set_bool(IS_ACTIVE, true);
+            env.values.set_bool(SHOW, true);
+            env.values.set_bool(USE_COMPACT, true);
+            b.example(env, true);
+            assert_eq!(env.values.bracket_rows(BRACKETS), own, "the event's own board stays");
+            assert!(!env.values.bool(USE_COMPACT), "open to its full rows");
+            b.example(env, false);
+            assert!(env.values.bool(USE_COMPACT) && env.values.bool(IS_ACTIVE));
+        });
     }
 
     #[test]

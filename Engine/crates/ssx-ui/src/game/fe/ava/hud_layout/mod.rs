@@ -75,6 +75,7 @@ pub struct HudEditor {
     pub device: Device,
     repeat: input::Repeats,
     mouse: Option<input::Drag>,
+    chat: Option<crate::display::InstanceId>,
 }
 
 impl HudEditor {

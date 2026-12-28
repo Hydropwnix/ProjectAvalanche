@@ -2,8 +2,24 @@ use super::{HudEditor, Part, load_once};
 use crate::avm1::Ctx;
 use crate::display::hit::{Drawn, drawn_bounds_with};
 use crate::display::{HudPlaced, InstanceId};
+#[cfg(feature = "net")]
+use crate::game::fe::ava::session::chat;
 use crate::game::hud::layout::{self, ELEMENTS, Rest, SideMoves};
 use crate::geom::{Mat2d, RectF};
+
+/// A build without the network has no chat to place.
+#[cfg(not(feature = "net"))]
+mod chat {
+    pub const VIEW: &str = "ava_chat";
+
+    pub fn over_ride(_: &crate::game::fe::FrontEnd) -> bool {
+        false
+    }
+
+    pub fn ride_box() -> crate::geom::RectF {
+        crate::geom::RectF::EMPTY
+    }
+}
 
 const STILL_FRAMES: u32 = 10;
 const SETTLE_MAX_FRAMES: u32 = 90;
@@ -100,6 +116,7 @@ impl crate::game::GameUi {
         let Some(fe) = self.fe.as_mut() else { return };
         load_once(fe);
         let editing = fe.ava.hud.open;
+        let over_ride = chat::over_ride(fe);
         if !editing && fe.ava.hud.saved.is_default() {
             if !cx.player.hud_placements.is_empty() {
                 cx.player.hud_placements.clear();
@@ -121,11 +138,23 @@ impl crate::game::GameUi {
             if !editing && p.is_default() {
                 continue;
             }
-            let Some(id) = self.hud.bound_instance(cx, e.binding) else { continue };
+            let is_chat = e.id == layout::CHAT;
+            let id = if is_chat {
+                h.chat = if over_ride { chat_box(cx, h.chat) } else { None };
+                h.chat
+            } else {
+                self.hud.bound_instance(cx, e.binding)
+            };
+            let Some(id) = id else { continue };
             let world = cx.player.world_matrix(id);
-            let moves = side_moves(cx, id, sd);
+            let moves = if is_chat { SideMoves::default() } else { side_moves(cx, id, sd) };
             let wide = crate::render::wide_shift(cx.lib, cx.player, id);
-            let measured = if editing {
+            let measured = if is_chat {
+                Rest::new(chat::ride_box())
+            } else if editing {
+                if e.id == layout::EVENT_BOARD && !self.hud.le_leaderboard.settled() {
+                    h.frozen[k] = Frozen::default();
+                }
                 let rules = Drawn { as_example: true, light: LIT.contains(&e.id) };
                 let b = drawn_bounds_with(cx.player, cx.lib, id, rules);
                 let now = (!b.is_empty()).then(|| RectF::new(b.x0 / 20.0, b.y0 / 20.0, b.x1 / 20.0, b.y1 / 20.0));
@@ -153,7 +182,7 @@ impl crate::game::GameUi {
             };
             let placed = HudPlaced { offset, alpha: p.alpha(), scale, pivot, example: editing };
             cx.player.hud_placements.insert(id, placed);
-            if let (Some(rest), Some((stage, drawn))) = (measured, drawn) {
+            if let (true, Some(rest), Some((stage, drawn))) = (editing, measured, drawn) {
                 parts.push(Part { element: k, rest, moves, stage, visible: vis, drawn });
             }
         }
@@ -180,15 +209,36 @@ impl crate::game::GameUi {
     }
 }
 
+// The clip the chat's view (`ava_chat.json`) has its lines and panel in: the one found before while it is still there.
+fn chat_box(cx: &Ctx, known: Option<InstanceId>) -> Option<InstanceId> {
+    const BOX: &str = "mcBox";
+    let named = |id: InstanceId, name: &str| cx.player.get(id).is_some_and(|i| i.name == name);
+    if let Some(id) = known.filter(|&id| named(id, BOX)) {
+        return Some(id);
+    }
+    let mut level = find_named(cx, &[chat::VIEW]);
+    for _ in 0..3 {
+        level = level.iter().flat_map(|&id| cx.player.children(id)).map(|(_, c)| c).collect();
+        if let Some(&id) = level.iter().find(|&&id| named(id, BOX)) {
+            return Some(id);
+        }
+    }
+    None
+}
+
 const VIEWS: [&str; 2] = ["ava_hudlayout", "ava_hudlayout_pause"];
 
 fn find_views(cx: &Ctx) -> Vec<InstanceId> {
+    find_named(cx, &VIEWS)
+}
+
+fn find_named(cx: &Ctx, names: &[&str]) -> Vec<InstanceId> {
     let mut level: Vec<InstanceId> = cx.player.levels.values().copied().collect();
     for _ in 0..6 {
         let found: Vec<InstanceId> = level
             .iter()
             .copied()
-            .filter(|&id| cx.player.get(id).is_some_and(|i| VIEWS.contains(&i.name.as_str())))
+            .filter(|&id| cx.player.get(id).is_some_and(|i| names.contains(&i.name.as_str())))
             .collect();
         if !found.is_empty() || level.is_empty() {
             return found;

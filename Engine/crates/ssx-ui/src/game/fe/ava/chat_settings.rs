@@ -135,11 +135,12 @@ impl Choice for LineTime {
     ];
 }
 
-// PORT(choice): none by default: over a ride the player reads the riders beside them; the open chat has every channel.
-// Overwatch and Rocket League keep a match's chat to the match too. The console had no text chat.
+// PORT(choice): the pause's lines by default, so a chat goes on where the player left it when they ride on; the riders'
+// alone, the friends' with them or every channel's as the player sets it. The console had no text chat.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RideLines {
     #[default]
+    Same,
     Off,
     Friends,
     All,
@@ -148,6 +149,7 @@ pub enum RideLines {
 impl Choice for RideLines {
     const MEMBER: &'static str = "chat_ride_lines";
     const ALL: &'static [(Self, &'static str, &'static str)] = &[
+        (Self::Same, "SameAsPause", "TXT_AVA_OPT_CHAT_RIDE_SAME"),
         (Self::Off, "Off", "TXT_AVA_OPT_CHAT_RIDE_OFF"),
         (Self::Friends, "Friends", "TXT_AVA_OPT_CHAT_RIDE_FRIENDS"),
         (Self::All, "All", "TXT_AVA_OPT_CHAT_RIDE_ALL"),

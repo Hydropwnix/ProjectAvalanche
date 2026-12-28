@@ -6,7 +6,7 @@ use crate::game::fe::FrontEnd;
 use crate::game::fe::ava::chat_settings::RideLines;
 use crate::game::fe::ava::social::Info;
 
-// PORT(choice): one in 3 s and half of the four rows at most, so that a busy room neither runs over the ride nor
+// PORT(choice): one in 3 s and 2 of the eight rows at most, so that a busy room neither runs over the ride nor
 // pushes the riders' own lines away. The console had no text chat.
 const GLOBAL_EVERY_S: f64 = 3.0;
 const GLOBAL_ROWS: usize = 2;
@@ -68,7 +68,7 @@ pub fn of_view<'a>(lines: Vec<Kept<'a>>, view: View) -> Vec<Kept<'a>> {
     let keep = |(l, _): &Kept<'_>| match view {
         View::Open(channel) => belongs(l.channel, channel),
         View::Ride(let_in) => match l.channel {
-            Some(Channel::Friends) => let_in != RideLines::Off,
+            Some(Channel::Friends) => matches!(let_in, RideLines::Friends | RideLines::All),
             Some(Channel::Global) => {
                 let shown = let_in == RideLines::All && l.at - said >= GLOBAL_EVERY_S;
                 said = if shown { l.at } else { said };
@@ -80,6 +80,10 @@ pub fn of_view<'a>(lines: Vec<Kept<'a>>, view: View) -> Vec<Kept<'a>> {
     lines.into_iter().filter(keep).collect()
 }
 
+pub fn fade(age: f64, seconds: f64) -> u8 {
+    ((seconds - age) / FADE_SECONDS * 10.0).ceil().clamp(0.0, 10.0) as u8 * 10
+}
+
 pub fn visible(
     lines: &[Kept<'_>],
     view: View,
@@ -88,7 +92,7 @@ pub fn visible(
     now: f64,
     how: How,
 ) -> Vec<Row> {
-    let alpha = |l: &Line| ((seconds - (now - l.at)) / FADE_SECONDS * 10.0).ceil().clamp(0.0, 10.0) as u8 * 10;
+    let alpha = |l: &Line| fade(now - l.at, seconds);
     let mut global = 0;
     let mut rows: Vec<Row> = lines
         .iter()

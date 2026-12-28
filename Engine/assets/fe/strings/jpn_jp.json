@@ -96,6 +96,7 @@
   "TXT_AVA_OPT_CHAT_TIMES": "時刻を表示",
   "TXT_AVA_OPT_CHAT_GLOBAL": "グローバルチャット",
   "TXT_AVA_OPT_CHAT_RIDE": "滑走中の表示",
+  "TXT_AVA_OPT_CHAT_RIDE_SAME": "ポーズ中と同じ",
   "TXT_AVA_OPT_CHAT_RIDE_OFF": "ライダーのみ",
   "TXT_AVA_OPT_CHAT_RIDE_FRIENDS": "フレンドも",
   "TXT_AVA_OPT_CHAT_RIDE_ALL": "すべて",
