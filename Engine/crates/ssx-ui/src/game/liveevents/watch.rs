@@ -4,11 +4,16 @@
 // another, and it is renewed while the level lasts; the BigWorld session it then joins is a watcher's (the service
 // offers it the event's riders and takes no stream from it).
 
-use ssx_ridernet_proto::liveevents::{BracketPlayer, EventId, EventRequest};
+use ssx_ridernet_proto::EntityId;
+use ssx_ridernet_proto::liveevents::{BracketPlayer, EventId};
 use ssx_ridernet_proto::online::{self, OnlineError, Pending, Status};
-use ssx_ridernet_proto::spectate::{RENEW_SECS, StopWatching, WatchEvent, Watching};
+use ssx_ridernet_proto::spectate::{RENEW_SECS, RiderPlace, StopWatching, WatchEvent, WatchRequest, Watching};
 
 use super::{LiveEvents, Message, Parts};
+
+// PORT(choice): 2 s between two asks for another rider's place, as the service takes them (`WATCH_RATE`): a spectator
+// that steps through the riders asks for the one it stays with.
+const ANOTHER_RIDER_MS: u64 = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
@@ -30,8 +35,19 @@ pub struct Watch {
     /// The watched rider's BigWorld record and where the watcher looks from (the ride's, each frame).
     pub rider: Option<u32>,
     pub reference: Option<[f32; 3]>,
+    /// The watched rider's account (the ride's, each frame), the one last asked for, and the answer to it.
+    pub account: Option<EntityId>,
+    asked: Option<EntityId>,
+    place: Option<RiderPlace>,
     request: Option<(Pending<WatchEvent>, Stage)>,
     sent_ms: u64,
+}
+
+impl Watch {
+    /// The place and the best result of the account's rider in the event; none without a completed run (or not told).
+    pub fn result_of(&self, account: EntityId) -> Option<(u32, u32)> {
+        self.place.filter(|p| p.account == account).map(|p| (p.place, p.score))
+    }
 }
 
 impl LiveEvents {
@@ -43,7 +59,9 @@ impl LiveEvents {
     }
 
     fn watch_send(&mut self, p: &mut Parts<'_>, event: EventId, stage: Stage) {
-        match online::send::<WatchEvent>(p.online, &EventRequest { event }) {
+        let rider = self.watch.account;
+        self.watch.asked = rider;
+        match online::send::<WatchEvent>(p.online, &WatchRequest { event, rider }) {
             Ok(pending) => self.watch.request = Some((pending, stage)),
             Err(e) => self.notes.push(format!("liveevents: watch ({stage:?}) not sent: {e}")),
         }
@@ -67,7 +85,9 @@ impl LiveEvents {
             self.watch.request = None;
             self.watch_answer(p, stage, end);
         }
-        let due = self.clock_ms.saturating_sub(self.watch.sent_ms) >= u64::from(RENEW_SECS) * 1000;
+        let since = self.clock_ms.saturating_sub(self.watch.sent_ms);
+        let another = self.watch.account.is_some() && self.watch.account != self.watch.asked;
+        let due = since >= u64::from(RENEW_SECS) * 1000 || another && since >= ANOTHER_RIDER_MS;
         if self.watch.on && !self.watch.ended && self.watch.request.is_none() && due && self.in_event_level {
             if let Some(event) = self.event() {
                 self.watch_send(p, event, Stage::Renew);
@@ -77,6 +97,9 @@ impl LiveEvents {
 
     fn watch_answer(&mut self, p: &mut Parts<'_>, stage: Stage, end: Result<Watching, OnlineError>) {
         let w = &mut self.watch;
+        if let Ok(state) = &end {
+            w.place = state.rider;
+        }
         match (stage, end) {
             (Stage::Join, end) => {
                 self.messages.push(Message::Busy(false));

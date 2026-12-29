@@ -6,7 +6,9 @@
 use bevy::prelude::*;
 use ssx_physics::session::bots::GHOST_TYPE_LIVE_EVENT;
 use ssx_physics::session::bots::spawner::Holder;
+use ssx_ridernet_proto::EntityId;
 use ssx_ridernet_proto::locker::ContentId;
+use ssx_ui::game::fe::ava::session::viewing::{Measure, Viewing, Who as Watched};
 use ssx_ui::game::liveevents::bigworld::records::FLAG_STREAMED;
 
 use super::LevelGame;
@@ -68,7 +70,7 @@ pub(super) fn frame(
         if spectator.on(Source::LiveEvent) {
             info!("level: the Global Event's watching is over: the camera is the rider's again");
             spectator.set(Source::LiveEvent, false);
-            ui.spectate_lines(Some(""), "", "");
+            ui.spectate_lines(Some(""), Viewing::default(), "");
             commands.insert_resource(SpectateTarget::default());
             ride.stream_with_camera = false;
             *state = Watching::default();
@@ -201,17 +203,33 @@ pub(super) fn frame(
         _ => None,
     };
     let hint = crate::shell::game_mode::spectator::lines(&mut ui, spectator.view);
-    let loc = &mut ui.0.loc;
-    let banner = match (ended, &who, name) {
-        (true, ..) => loc.text("TXT_AVA_SPECTATE_ENDED"),
-        (false, Some(Who::Ghost(k, _)), Some(n)) => {
-            let ghost = loc.format("TXT_AVA_SPECTATE_GHOST", &[&n, &(k + 1).to_string()]);
-            loc.format("TXT_AVA_SPECTATE_WATCHING", &[&ghost])
-        }
-        (false, Some(Who::Rider(_)), Some(n)) => loc.format("TXT_AVA_SPECTATE_WATCHING", &[&n]),
-        (false, ..) => loc.text("TXT_AVA_SPECTATE_NONE"),
+    let viewing = viewing(&mut ui.0, who.as_ref().filter(|_| !ended), name, ended);
+    ui.spectate_lines(Some(""), viewing, &hint);
+}
+
+/// The card of the rider or the ghost watched; the service's answer has the place and the best result of either.
+fn viewing(ui: &mut ssx_ui::game::GameUi, who: Option<&Who>, name: Option<String>, ended: bool) -> Viewing {
+    let live = &mut ui.live_events;
+    let record = match who {
+        Some(Who::Rider(key)) => live.bigworld.owner.record(*key),
+        _ => None,
     };
-    ui.spectate_lines(Some(""), &banner, &hint);
+    let (word, level) = record.map_or((None, None), |r| (Some(r.word), r.level));
+    let account = record.and_then(|r| EntityId::new(r.user));
+    live.watch.account = account;
+    let (Some(who), Some(name)) = (who, name) else {
+        let key = if ended { "TXT_AVA_SPECTATE_ENDED" } else { "TXT_AVA_SPECTATE_NONE" };
+        return Viewing::message(ui.loc.text(key));
+    };
+    let standing = match who {
+        Who::Rider(_) => account.and_then(|a| live.watch.result_of(a)),
+        Who::Ghost(k, _) => live.watch.top.get(*k).and_then(|t| Some((u32::try_from(k + 1).ok()?, t.score?))),
+    };
+    let measure = live.record.as_ref().map_or(Measure::Time, |r| Measure::of_score(r.score));
+    let riders = ui.fe.as_ref().map(|fe| &fe.career.riders);
+    let character = riders.and_then(|l| l.iter().find(|r| Some(r.key) == word)).map(|r| r.display_name.clone());
+    let watched = Watched { name, character, level, ghost: matches!(who, Who::Ghost(..)) };
+    Viewing::of(&mut ui.loc, &watched, measure, standing.map(|s| s.0), standing.map(|s| s.1))
 }
 
 impl LevelGame {

@@ -47,6 +47,8 @@ fn the_bigd_block_is_0x824b57a0s() {
     assert!(bytes[0x15..0x22].iter().all(|c| *c == 0), "after the NUL, +0x20 and +0x21: 0");
     assert_eq!(&bytes[0x22..0x26], &[0x00, 0x1A, 0x01, 0x03]);
     assert_eq!(&bytes[0x26..0x28], &[0, 0]);
+    let told = b.with_level(8);
+    assert_eq!((b.level(), told.level(), told.passes(), told.flags()), (None, Some(8), true, 3));
     assert!(b.passes());
     assert_eq!((b.word(), b.user(), b.name(), b.flags()), (0x0102_0304, 0x1122_3344_5566_7788, &b"rider"[..], 3));
     assert_eq!(Bigd::new(0, 0, b"seventeen_bytes_x", 0).name(), b"seventeen_bytes_");

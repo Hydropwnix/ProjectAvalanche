@@ -373,6 +373,406 @@
       ]
     },
     {
+      "name": "AvaCardDots",
+      "children": [
+        {
+          "instance": "mcDot0",
+          "x": 4,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot1",
+          "x": 12,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot2",
+          "x": 20,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot3",
+          "x": 28,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot4",
+          "x": 36,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot5",
+          "x": 44,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot6",
+          "x": 52,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot7",
+          "x": 60,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaCardTile",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 64,
+            "height": 64,
+            "color": "#19323b",
+            "cut": 14
+          }
+        },
+        {
+          "instance": "mcDots2",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 20
+        },
+        {
+          "instance": "mcDots3",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 28
+        },
+        {
+          "instance": "mcDots4",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 36
+        },
+        {
+          "instance": "mcDots5",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 44
+        },
+        {
+          "instance": "mcDots6",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 52
+        },
+        {
+          "instance": "mcDots7",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 60
+        },
+        {
+          "instance": "mcDotA0",
+          "x": 4,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA1",
+          "x": 12,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA2",
+          "x": 20,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA3",
+          "x": 28,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA4",
+          "x": 36,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA5",
+          "x": 44,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB0",
+          "x": 4,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB1",
+          "x": 12,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB2",
+          "x": 20,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB3",
+          "x": 28,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB4",
+          "x": 36,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB5",
+          "x": 44,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB6",
+          "x": 52,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcPlate",
+          "x": 14,
+          "y": 16,
+          "rect": {
+            "width": 36,
+            "height": 32,
+            "color": "#162c35"
+          }
+        },
+        {
+          "instance": "txtInitials",
+          "x": 4,
+          "y": 14,
+          "text": {
+            "font": "DIN Mittelschrift Std",
+            "size": 28,
+            "color": "#9ae3f7",
+            "align": "center",
+            "width": 56,
+            "height": 38
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaCard",
+      "children": [
+        {
+          "instance": "mcFill",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 340,
+            "height": 116,
+            "color": "#061722e0",
+            "cut": 14
+          }
+        },
+        {
+          "instance": "txtName",
+          "x": 12,
+          "y": 8,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 28,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 238,
+            "height": 37.5
+          }
+        },
+        {
+          "instance": "txtRider",
+          "x": 12,
+          "y": 44,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c0cad2",
+            "align": "left",
+            "width": 238,
+            "height": 28
+          }
+        },
+        {
+          "instance": "mcTile",
+          "symbol": "AvaCardTile",
+          "x": 262,
+          "y": 10
+        },
+        {
+          "instance": "mcRule",
+          "x": 14,
+          "y": 82,
+          "rect": {
+            "width": 312,
+            "height": 1,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "txtPlaceLabel",
+          "x": 12,
+          "y": 87,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#8fb0bd",
+            "align": "left",
+            "width": 54,
+            "height": 26
+          }
+        },
+        {
+          "instance": "txtPlace",
+          "x": 64,
+          "y": 85,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 70,
+            "height": 28
+          }
+        },
+        {
+          "instance": "txtResultLabel",
+          "x": 138,
+          "y": 87,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#8fb0bd",
+            "align": "left",
+            "width": 76,
+            "height": 26
+          }
+        },
+        {
+          "instance": "txtResult",
+          "x": 208,
+          "y": 85,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#ffffff",
+            "align": "right",
+            "width": 120,
+            "height": 28
+          }
+        }
+      ]
+    },
+    {
       "name": "AvaChat",
       "export": true,
       "children": [
@@ -416,30 +816,47 @@
           }
         },
         {
-          "instance": "txtWatching",
-          "x": 32,
-          "y": 676,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "align": "left",
-            "width": 300,
-            "height": 24
-          }
-        },
-        {
           "instance": "txtHint",
-          "x": 336,
+          "x": 32,
           "y": 676,
           "text": {
             "font": "DIN Engschrift Std",
             "size": 18,
             "color": "#b8f3ff",
             "align": "right",
-            "width": 912,
+            "width": 1216,
             "height": 24
           }
+        },
+        {
+          "instance": "mcViewing",
+          "x": 20,
+          "y": 516,
+          "rect": {
+            "width": 340,
+            "height": 28,
+            "color": "#061722b0"
+          }
+        },
+        {
+          "instance": "txtViewing",
+          "x": 30,
+          "y": 517,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#b8f3ff",
+            "align": "left",
+            "width": 324,
+            "height": 28
+          }
+        },
+        {
+          "instance": "mcCard",
+          "symbol": "AvaCard",
+          "x": 20,
+          "y": 546,
+          "visible": false
         }
       ]
     }
@@ -458,14 +875,50 @@
         "field": "banner"
       },
       {
-        "target": "txtWatching",
-        "data": "ava_chat",
-        "field": "watching"
-      },
-      {
         "target": "txtHint",
         "data": "ava_chat",
         "field": "hint"
+      },
+      {
+        "target": "txtViewing",
+        "data": "ava_chat",
+        "field": "viewing"
+      },
+      {
+        "target": "mcCard.txtName",
+        "data": "ava_chat",
+        "field": "cardName",
+        "fit": "shrink"
+      },
+      {
+        "target": "mcCard.mcTile.txtInitials",
+        "data": "ava_chat",
+        "field": "cardInitials"
+      },
+      {
+        "target": "mcCard.txtRider",
+        "data": "ava_chat",
+        "field": "cardRider"
+      },
+      {
+        "target": "mcCard.txtPlaceLabel",
+        "data": "ava_chat",
+        "field": "cardPlaceLabel"
+      },
+      {
+        "target": "mcCard.txtPlace",
+        "data": "ava_chat",
+        "field": "cardPlace"
+      },
+      {
+        "target": "mcCard.txtResultLabel",
+        "data": "ava_chat",
+        "field": "cardResultLabel"
+      },
+      {
+        "target": "mcCard.txtResult",
+        "data": "ava_chat",
+        "field": "cardResult"
       }
     ],
     "visibles": [
@@ -478,6 +931,16 @@
         "target": "mcHint",
         "data": "ava_chat",
         "field": "bHint"
+      },
+      {
+        "target": "mcViewing",
+        "data": "ava_chat",
+        "field": "bViewing"
+      },
+      {
+        "target": "mcCard",
+        "data": "ava_chat",
+        "field": "bCard"
       }
     ],
     "feeds": [

@@ -85,6 +85,8 @@ pub struct Record {
     pub sender: u32,
     pub user: u64,
     pub word: u32,
+    /// The rider's level, from 1, when its game told it.
+    pub level: Option<u8>,
     pub name: Vec<u8>,
     pub name_flags: u8,
     pub flags: u64,
@@ -207,6 +209,7 @@ impl Owner {
                     sender,
                     user: bigd.user(),
                     word: bigd.word(),
+                    level: bigd.level(),
                     name: Vec::new(),
                     name_flags: 0,
                     flags: FLAG_STREAMED,

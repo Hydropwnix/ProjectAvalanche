@@ -98,6 +98,17 @@ impl Bigd {
         Self(b)
     }
 
+    // PORT(choice): the rider's level, for a spectator's card, in the first of the two bytes the console left as they
+    // were on its stack and nothing reads: a game or a service that does not know it reads the block as before.
+    pub const fn with_level(mut self, level: u8) -> Self {
+        self.0[0x26] = level;
+        self
+    }
+
+    pub fn level(&self) -> Option<u8> {
+        Some(self.0[0x26]).filter(|l| *l != 0)
+    }
+
     pub const fn from_bytes(bytes: [u8; Self::BYTES]) -> Self {
         Self(bytes)
     }

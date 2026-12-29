@@ -1,4 +1,5 @@
 use crate::game::fe::ava::session::chat::channels::Channel;
+use crate::game::fe::ava::session::viewing::Viewing;
 use crate::game::fe::ava::session::{ChatIn, ChatOut, SessionPlayer, chat};
 
 impl crate::game::GameUi {
@@ -89,10 +90,10 @@ impl crate::game::GameUi {
         }
     }
 
-    // PORT(choice): a spectator's line at the picture's foot: who is watched at its left, then the controls with the
-    // camera in use beside the camera's key (also outside a server's session: a Global Event's watcher has no
+    // PORT(choice): a spectator's lines: the watched rider's card at the picture's bottom left, and the bar at its foot
+    // with the controls and the camera in use beside the camera's key (also outside a server's session: a Global Event's watcher has no
     // session); `banner`, when given, replaces the session's banner. The retail game has no spectator.
-    pub fn spectate_lines(&mut self, banner: Option<&str>, watching: &str, hint: &str) {
+    pub fn spectate_lines(&mut self, banner: Option<&str>, viewing: Viewing, hint: &str) {
         let Some(fe) = self.fe.as_mut() else { return };
         let s = &mut fe.ava.session;
         if let Some(text) = banner
@@ -100,8 +101,8 @@ impl crate::game::GameUi {
         {
             s.banner = text.to_string();
         }
-        if s.watching != watching {
-            s.watching = watching.to_string();
+        if s.viewing != viewing {
+            s.viewing = viewing;
         }
         if s.hint != hint {
             s.hint = hint.to_string();

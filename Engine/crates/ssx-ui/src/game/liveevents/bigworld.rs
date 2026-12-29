@@ -618,6 +618,8 @@ pub struct BigWorld {
     last_round: Vec<(ssx_ridernet_proto::EntityId, u32)>,
     pub local: Option<Local>,
     pub gear: u8,
+    /// The own rider's level, from 1 (0: not known).
+    pub level: u8,
     pub enable: Option<bool>,
     pub taken: Vec<records::Taken>,
     pub removed: Vec<u32>,
@@ -840,7 +842,8 @@ impl super::LiveEvents {
             return;
         };
         let word = p.values.int(crate::game::fe::setup::CHARACTER_KEY).cast_unsigned();
-        let bigd = Bigd::new(word, me.id.get(), me.name.as_str().as_bytes(), self.bigworld.gear);
+        let bigd = Bigd::new(word, me.id.get(), me.name.as_str().as_bytes(), self.bigworld.gear)
+            .with_level(self.bigworld.level);
         let head_to_head = !self.watch.on && self.h2h_record(r);
         self.bigworld.create(r.event, bigd, head_to_head, self.paused, p.notifications);
     }

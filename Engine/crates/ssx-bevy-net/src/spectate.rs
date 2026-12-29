@@ -3,6 +3,7 @@ use ssx_net::lightyear::prelude::LocalTimeline;
 use ssx_net::{ClientRoster, ServerClock, ViewClock};
 use ssx_net_proto::{InstanceState, Mode, RiderId, StandingRow, StandingState};
 use ssx_physics::session::bots::live::{LiveMode, LiveView};
+use ssx_ui::game::fe::ava::session::viewing::{Measure, Viewing, Who};
 use ssx_ui::game::session_board::{Entrant, SessionHud, SessionKind, SessionRacer};
 use ssx_ui::game::values::id;
 
@@ -296,7 +297,7 @@ pub fn release(
 ) {
     if spectator.on(Source::Session) && (live.is_none() || !rounds.spectator || rounds.mode.is_none()) {
         spectator.set(Source::Session, false);
-        ui.spectate_lines(None, "", "");
+        ui.spectate_lines(None, Viewing::default(), "");
     }
 }
 
@@ -329,6 +330,42 @@ pub fn keys(
     rounds.watching = Some(next);
 }
 
+/// The watched rider's card: its place among the round's riders now, and its result once its run is completed.
+fn viewing(
+    ui: &mut GameUiRes,
+    rounds: &Rounds,
+    roster: &ClientRoster,
+    ride: Option<&Ride>,
+    id: u16,
+    name: String,
+) -> Viewing {
+    let key = roster.players.get(&RiderId(id)).and_then(|p| p.appearance).map(|a| a.character);
+    let riders = ui.fe.as_ref().map(|fe| &fe.career.riders);
+    let character = riders.and_then(|l| l.iter().find(|r| Some(r.key) == key)).map(|r| r.display_name.clone());
+    // TODO(guess): a session's protocol does not carry a rider's level, so the card has the rider's name alone; settle:
+    // the level beside `Appearance`'s character in a later protocol version.
+    let who = Who { name, character, level: None, ghost: false };
+    let rows = this_rounds(roster, rounds).unwrap_or_default();
+    let row = rows.iter().find(|r| r.rider == id);
+    let event = ride.and_then(|r| r.session.event.setup.event_type);
+    let measure = match (rounds.mode, event) {
+        (Some(Mode::Trick), _) => Measure::Score,
+        (Some(Mode::Survive), _) => Measure::Distance,
+        (Some(Mode::Race), _) | (_, None) => Measure::Time,
+        (_, Some(e)) => Measure::of(e),
+    };
+    let place = (rounds.mode.zip(ride))
+        .filter(|_| row.is_some_and(|r| matches!(r.state, StandingState::Racing | StandingState::Finished)))
+        .and_then(|(m, r)| board_order(m, &rows, None, r, roster, None).iter().position(|&r| r == id))
+        .and_then(|p| u32::try_from(p + 1).ok());
+    let result = row.filter(|r| r.state == StandingState::Finished).map(|r| match measure {
+        Measure::Time => r.clock_ms,
+        Measure::Score => r.points,
+        Measure::Distance => r.descent_mm,
+    });
+    Viewing::of(&mut ui.0.loc, &who, measure, place, result)
+}
+
 pub fn banner(
     rounds: Res<Rounds>,
     live: Res<LiveSession>,
@@ -340,7 +377,7 @@ pub fn banner(
 ) {
     let Some(state) = rounds.state.filter(|_| rounds.mode.is_some() && live.level == LiveLevel::Up) else {
         ui.session_banner("");
-        ui.spectate_lines(None, "", "");
+        ui.spectate_lines(None, Viewing::default(), "");
         return;
     };
     let hint = if rounds.spectator {
@@ -357,10 +394,11 @@ pub fn banner(
     let own = roster.own.map(|(r, _)| r.0);
     let invalid = this_rounds(&roster, &rounds)
         .and_then(|rows| rows.iter().find(|r| Some(r.rider) == own).and_then(|r| r.invalid));
-    let watching = match rounds.watching.and_then(name) {
-        _ if !rounds.spectator => String::new(),
-        Some(n) => ui.0.loc.format("TXT_AVA_SPECTATE_WATCHING", &[&n]),
-        None => ui.0.loc.text("TXT_AVA_SPECTATE_NONE"),
+    let watched = rounds.watching.and_then(|id| Some((id, name(id)?)));
+    let viewing = match watched {
+        _ if !rounds.spectator => Viewing::default(),
+        Some((id, name)) => viewing(&mut ui, &rounds, &roster, ride.as_deref(), id, name),
+        None => Viewing::message(ui.0.loc.text("TXT_AVA_SPECTATE_NONE")),
     };
     let text = match state {
         _ if rounds.spectator => String::new(),
@@ -385,7 +423,7 @@ pub fn banner(
         _ => String::new(),
     };
     ui.session_banner(&text);
-    ui.spectate_lines(None, &watching, &hint);
+    ui.spectate_lines(None, viewing, &hint);
     if rounds.spectator
         && let Some(mode) = rounds.mode
         && let Some(rows) = this_rounds(&roster, &rounds)

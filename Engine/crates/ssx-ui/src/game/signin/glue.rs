@@ -754,6 +754,9 @@ pub fn online_update(
     let mut log = Vec::new();
     live.bigworld_enabled = ridernet.client_config().and_then(|c| c.bigworld_enabled).unwrap_or(false);
     live.bigworld.gear = fe.launch.as_ref().map_or(0, |l| crate::game::liveevents::bigworld::gear_bits(&l.setup));
+    let rider = values.int(crate::game::fe::setup::CHARACTER_KEY).cast_unsigned();
+    let (level, _) = crate::game::fe::inventory::Inventory::rider_level(&fe.career, &fe.profile, rider);
+    live.bigworld.level = u8::try_from(level + 1).unwrap_or(0);
     let told = std::mem::take(&mut fe.friends.told);
     live.bigworld.frame(ridernet, &fe.friends, &told, dt);
     log.append(&mut live.bigworld.notes);

@@ -152,7 +152,7 @@ struct Shown {
     cards: BTreeMap<EventId, cards::Card>,
     settings: ChatSettings,
     banner: String,
-    watching: String,
+    viewing: super::viewing::Viewing,
     hint: String,
 }
 
@@ -723,7 +723,7 @@ fn show(fe: &FrontEnd, env: &mut FeEnv) -> Shown {
         picked: chat.picked,
         settings,
         banner: s.banner.clone(),
-        watching: s.watching.clone(),
+        viewing: s.viewing.clone(),
         hint: s.hint.clone(),
     }
 }
@@ -1023,7 +1023,24 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             let _ = cx.set_member(&o, "height", Value::Number(height));
             let _ = cx.set_member(&o, "banner", Value::str(banner));
             let _ = cx.set_member(&o, "bBanner", Value::Bool(!banner.is_empty()));
-            let _ = cx.set_member(&o, "watching", Value::str(&shown.watching));
+            let viewing = &shown.viewing;
+            let card = viewing.card.clone().unwrap_or_default();
+            let kind = if card.kind.is_empty() { String::new() } else { loc.text(card.kind) };
+            let place = loc.text("TXT_AVA_SPECTATE_PLACE");
+            for (key, text) in [
+                ("viewing", &viewing.title),
+                ("cardName", &card.name),
+                ("cardInitials", &card.initials),
+                ("cardRider", &card.rider),
+                ("cardPlaceLabel", &place),
+                ("cardPlace", &card.place),
+                ("cardResultLabel", &kind),
+                ("cardResult", &card.result),
+            ] {
+                let _ = cx.set_member(&o, key, Value::str(text));
+            }
+            let _ = cx.set_member(&o, "bViewing", Value::Bool(!viewing.title.is_empty()));
+            let _ = cx.set_member(&o, "bCard", Value::Bool(viewing.card.is_some()));
             let _ = cx.set_member(&o, "hint", Value::str(&shown.hint));
             let _ = cx.set_member(&o, "bHint", Value::Bool(!shown.hint.is_empty()));
             Some(o)

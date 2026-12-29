@@ -2,6 +2,7 @@ pub mod chat;
 pub mod pause;
 pub mod players;
 pub mod results;
+pub mod viewing;
 
 use std::collections::BTreeSet;
 
@@ -61,8 +62,8 @@ pub struct Session {
     pub list: players::Players,
     pub rounds: Option<ssx_net_proto::Mode>,
     pub banner: String,
-    /// A spectator's line at the foot of the picture: who is watched, at its left, and the controls.
-    pub watching: String,
+    /// A spectator's: the watched rider's card, and the controls in the bar at the foot of the picture.
+    pub viewing: viewing::Viewing,
     pub hint: String,
     pub results_exit: Option<(results::ResultsExit, f64)>,
     pub results_quit: Option<f64>,
