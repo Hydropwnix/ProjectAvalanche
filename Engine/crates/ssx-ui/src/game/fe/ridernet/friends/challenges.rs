@@ -25,6 +25,7 @@ const USER_RESERVED_DROP_COST: u16 = ui_key("USER_reserved_drop_cost");
 
 fn board_drops(fe: &FrontEnd, values: &UiValues) -> Vec<BoardDrop> {
     let mut events: Vec<_> = fe.career.events.iter().filter(|e| e.drop_type == DropType::Explore).collect();
+    events.retain(|e| ssx_assets::content::data::dev_peak::known_online(e.key));
     events.sort_unstable_by_key(|e| e.key);
     events
         .into_iter()

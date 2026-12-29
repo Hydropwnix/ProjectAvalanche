@@ -78,7 +78,9 @@ impl ResultsRequest {
         let link = ui.ridernet().link();
         let live = live_bit(link);
         if self.ruled {
-            info!("level: a rule switch was on during this run: its result is not sent to RiderNet");
+            info!(
+                "level: a rule switch was on during this run, or its drop is a mod's: its result is not sent to RiderNet"
+            );
         }
         let ui_1d7 = ui.values.bool(ssx_ui::game::values::id::RESULT_GOAL_IS_COMPLETE);
         let challenge =

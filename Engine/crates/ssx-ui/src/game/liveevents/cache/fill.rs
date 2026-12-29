@@ -81,6 +81,8 @@ fn bulk_build(g: &mut Gen<'_>, class: &mut dyn UiDrops) {
         .order()
         .into_iter()
         .filter(|&k| class.record(k).is_some_and(|r| r.drop_type == DropType::Explore))
+        // (a port mod: no global events on the test peak)
+        .filter(|&k| ssx_assets::content::data::dev_peak::known_online(k))
         .collect();
     for key in keys {
         let source = class.lookup(key);

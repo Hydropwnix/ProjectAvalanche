@@ -41,7 +41,7 @@ impl GeoCache {
     }
 
     pub(super) fn send_group(&mut self, p: &mut Parts<'_>, group: GeoCacheGroup) -> bool {
-        if !p.connected {
+        if !p.connected || !ssx_assets::content::data::dev_peak::known_online(group.track_key) {
             return false;
         }
         self.place.joining = true;

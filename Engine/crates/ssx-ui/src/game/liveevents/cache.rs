@@ -235,7 +235,8 @@ impl EventCache {
     }
 
     pub fn want(&mut self, drops: impl IntoIterator<Item = DropKey>) {
-        self.tracks.extend(drops.into_iter().map(|d| d.0));
+        let known = ssx_assets::content::data::dev_peak::known_online;
+        self.tracks.extend(drops.into_iter().map(|d| d.0).filter(|&d| known(d)));
     }
 
     pub fn renew_after_level(&mut self) {

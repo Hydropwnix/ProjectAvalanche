@@ -167,7 +167,8 @@ pub fn child_focus(fe: &mut FrontEnd, level: u32, node: u32) -> u32 {
         }
         1 => {
             if open.is_empty() {
-                return scene.and_then(|s| s.nodes.peaks_of(node).map(|p| p.key).min()).unwrap_or(0);
+                let peaks = scene.into_iter().flat_map(|s| s.nodes.peaks_of(node).map(|p| p.key));
+                return peaks.filter(|&p| mode != 3 || node_shown(fe, p)).min().unwrap_or(0);
             }
             let current = scene.map_or(0, |s| s.scene_peak);
             let mut peak = 0;

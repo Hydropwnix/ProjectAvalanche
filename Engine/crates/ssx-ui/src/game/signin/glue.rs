@@ -930,6 +930,7 @@ fn with_signin<R>(
         .events
         .iter()
         .filter(|e| e.drop_type == ssx_assets::career::DropType::Explore && e.drop != 0)
+        .filter(|e| ssx_assets::content::data::dev_peak::known_online(e.key))
         .map(|e| DropKey(e.key))
         .collect();
     explore_drops.sort();

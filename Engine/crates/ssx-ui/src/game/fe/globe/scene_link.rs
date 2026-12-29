@@ -142,6 +142,10 @@ pub(super) const FIRST_DROP: u32 = 0xE389_832F;
 impl super::scene::GlobeFlow for Flow<'_> {
     fn shown(&self, key: u32) -> bool {
         let fe = self.0;
+        // (a port mod: the test peak and its drops are in single player alone)
+        if fe.game_mode == 3 {
+            return !ssx_assets::content::data::dev_peak::is_test_peak(key);
+        }
         if fe.game_mode != 1 {
             return true;
         }
@@ -638,6 +642,22 @@ mod tests {
         assert!(new(&profile, RANGE) && new(&profile, PEAK));
         for mode in [0, 2, 3] {
             assert!(!node_is_new(&db, &profile, mode, RANGE) && !node_is_new(&db, &profile, mode, LOCKED));
+        }
+    }
+
+    #[test]
+    fn the_test_peak_is_not_on_the_globe_of_global_events() {
+        use super::super::scene::GlobeFlow;
+        use ssx_assets::content::data::dev_peak;
+        let mut fe = crate::game::fe::FrontEnd::without_data(career());
+        let race = ssx_formats::attrib::fnv1(b"dev_test_rail_race");
+        for (mode, shown) in [(0, true), (3, false)] {
+            fe.game_mode = mode;
+            let flow = super::Flow(&fe);
+            for key in [dev_peak::PEAK, dev_peak::DROPS[0].0, race] {
+                assert_eq!((flow.shown(key), flow.focusable(key)), (shown, shown), "{key:#x} in mode {mode}");
+            }
+            assert!(flow.shown(PEAK), "the game's own peaks in mode {mode}");
         }
     }
 

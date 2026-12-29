@@ -105,6 +105,8 @@ pub fn level_frame(
         ride.state.gear_kept_now = Some(sw.gear_kept());
         ride.session.apply_live_rewind_switches(&sw);
         l.results_request.ruled |= sw != ssx_assets::career::switches::RuleSwitches::OFF;
+        // (the test peak's drops are not RiderNet's: no result, record or ghost of one is sent)
+        l.results_request.ruled |= !ssx_assets::content::data::dev_peak::known_online(l.launch.drop);
     }
     sync_named_flags(l, &mut ride, ui);
     if !l.live && l.launch.map.is_none() {

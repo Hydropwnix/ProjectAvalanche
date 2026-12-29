@@ -93,7 +93,9 @@ pub fn explore_peaks(fe: &FrontEnd, values: &UiValues) -> Vec<Vec<PeakDrop>> {
             let drops = nodes
                 .drops_of(peak.key)
                 .filter_map(|d| fe.career.event(d.key))
-                .filter(|e| e.drop_type == DropType::Explore)
+                .filter(|e| {
+                    e.drop_type == DropType::Explore && ssx_assets::content::data::dev_peak::known_online(e.key)
+                })
                 .map(|e| PeakDrop {
                     key: e.key,
                     cost: e.cost as u32,

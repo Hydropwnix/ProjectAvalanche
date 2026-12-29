@@ -178,6 +178,17 @@ pub fn path_points(entries: &[(String, f32, f32)]) -> Vec<(f32, f32)> {
     markers.chain(tail).collect()
 }
 
+/// Whether RiderNet knows a drop (by its event's key or its `ge_drop`): the test peak's drops are this game's alone, and
+/// the service refuses a request that names one, whole (the public events' search among them: no events, no riders).
+pub fn known_online(key: u32) -> bool {
+    !is_dev_drop(key) && DROPS.iter().all(|&(drop, ..)| drop != key)
+}
+
+/// Whether a globe node is the test peak or one of its drops.
+pub fn is_test_peak(key: u32) -> bool {
+    key == PEAK || !known_online(key)
+}
+
 pub fn is_dev_drop(key: u32) -> bool {
     DROPS.iter().any(|(_, name, _)| fnv1(name.as_bytes()) == key) || is_race(key)
 }

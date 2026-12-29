@@ -73,7 +73,7 @@ impl GeoCache {
         };
         self.in_drop = true;
         self.last_drop = None;
-        if p.connected {
+        if p.connected && ssx_assets::content::data::dev_peak::known_online(track_key) {
             self.refresh_disc_keys();
             self.disc_keys.extend(disc.iter().map(|r| r.key));
             let friends = std::mem::take(&mut self.friends);
