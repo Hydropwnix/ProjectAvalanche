@@ -107,3 +107,25 @@ fn the_chat_record_and_warnings_are_kept_the_rest_may_be_left_out() {
     drop(running);
     let _ = std::fs::remove_dir_all(path.parent().and_then(Path::parent).expect("the test's folder"));
 }
+
+#[test]
+fn a_line_with_an_older_time_gives_no_time_twice() {
+    struct Site(u8);
+    impl tracing::callsite::Callsite for Site {
+        fn set_interest(&self, _: Interest) {}
+        fn metadata(&self) -> &Metadata<'_> {
+            unreachable!("call site {}: known by its address alone", self.0)
+        }
+    }
+    static SITE: Site = Site(0);
+    let limit = RateLimit::new(false);
+    let t0 = Instant::now();
+    let later = t0 + std::time::Duration::from_secs(5);
+    for _ in 0..LINE_BURST as u32 {
+        assert!(limit.passes(Identifier(&SITE), later));
+    }
+    for now in [later, t0, later, t0, later] {
+        assert!(!limit.passes(Identifier(&SITE), now), "{:?}", now - t0);
+    }
+    assert!(limit.passes(Identifier(&SITE), later + std::time::Duration::from_secs(1)));
+}

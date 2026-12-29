@@ -8,10 +8,15 @@ use crate::game::fe::FrontEnd;
 // or the service's. The console had no Discord.
 const BASE: &str = "https://projavalanche.com/discord/invite/";
 
-const PEAKS: [(u32, &str); 28] = [
+// PORT(choice): an invite to an event on a DLC mountain shows that mountain too, as the disc's do: Mount Eddie's peak
+// 0x20F6F5FC in the range 0xF7A4D172, Mount Fuji 0xA8D938D3 in Japan 0x1FB5DE13, the keys of the packages' own records.
+// Both have a drop screen like the disc's, with a mountain model, a camera and lighting of their own. A game without
+// the package has no such drop. The console had no Discord.
+const PEAKS: [(u32, &str); 30] = [
     (0x04A8_1A84, "new-zealand-aoraki"),
     (0x04A8_1A85, "new-zealand-mount-tasman"),
     (0x04A8_1A87, "new-zealand-mount-wakefield"),
+    (0x20F6_F5FC, "mount-eddie-eddie-s-peak"),
     (0x8945_6F54, "africa-kilimanjaro"),
     (0x8945_6F55, "africa-mawenzi"),
     (0x8945_6F57, "africa-meru"),
@@ -27,6 +32,7 @@ const PEAKS: [(u32, &str); 28] = [
     (0xA71B_BA8C, "alaska-silverthrone"),
     (0xA71B_BA8E, "alaska-foraker"),
     (0xA71B_BA8F, "alaska-denali"),
+    (0xA8D9_38D3, "japan-mount-fuji"),
     (0xAE88_0B75, "patagonia-cerro-pollone"),
     (0xAE88_0B76, "patagonia-fitz-roy"),
     (0xAE88_0B77, "patagonia-cerro-torre"),
@@ -39,9 +45,10 @@ const PEAKS: [(u32, &str); 28] = [
     (0xCA56_8EDE, "himalayas-lhotse"),
 ];
 
-const RANGES: [(u32, &str); 9] = [
+const RANGES: [(u32, &str); 11] = [
     (0x0C50_6F77, "new-zealand"),
     (0x113F_EF1C, "himalayas"),
+    (0x1FB5_DE13, "japan"),
     (0xA348_49CE, "alaska"),
     (0xB133_82C5, "patagonia"),
     (0xBAD9_F705, "alps"),
@@ -49,6 +56,7 @@ const RANGES: [(u32, &str); 9] = [
     (0xE96B_E6DD, "antarctica"),
     (0xF51B_8616, "siberia"),
     (0xF78F_F173, "rockies"),
+    (0xF7A4_D172, "mount-eddie"),
 ];
 
 pub fn plate(peak: u32, range: u32) -> Option<&'static str> {
@@ -84,6 +92,8 @@ mod tests {
         assert_eq!(plate(0xA71B_BA8F, 0xA348_49CE), Some("alaska-denali"));
         assert_eq!(plate(1, 0xA348_49CE), Some("alaska"));
         assert_eq!(plate(1, 2), None);
+        assert_eq!(plate(0x20F6_F5FC, 0xF7A4_D172), Some("mount-eddie-eddie-s-peak"));
+        assert_eq!(plate(0xA8D9_38D3, 0x1FB5_DE13), Some("japan-mount-fuji"));
         assert_eq!(address("alaska-denali"), "https://projavalanche.com/discord/invite/alaska-denali.png");
     }
 }

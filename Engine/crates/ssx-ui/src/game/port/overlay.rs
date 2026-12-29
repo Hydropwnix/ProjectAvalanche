@@ -97,13 +97,14 @@ mod tests {
                     {"name": "HUDLoaded", "states": [{"name": "HUD", "transitions": [
                         {"event": "go_to_quit_stage", "targets": ["QuitStaging"]}
                     ]}, {"name": "PauseMenu"}, {"name": "InGameSettingsMenu"}]},
-                    {"name": "HUDUnloaded", "states": [{"name": "QuitStaging"}]}
+                    {"name": "HUDUnloaded", "states": [{"name": "QuitStaging"}, {"name": "ExploreResults"}]}
                 ]}
             ]},
             toggled("finishmessage", "finishmessage", "hud_finishmessage"),
             toggled("nisprompt", "nisprompt", "hud_nisprompt"),
             toggled("hintpanel", "hint", "hint"),
-            toggled("hudmeters", "hudmeters", "hud_hudmeters")
+            toggled("hudmeters", "hudmeters", "hud_hudmeters"),
+            toggled("eventtimer", "eventtimer", "eventtimer")
         ]})
     }
 
@@ -196,23 +197,62 @@ mod tests {
         run(&mut nav, "nisprompt_enable");
         let opened = run(&mut nav, OPEN_PAUSE);
         assert!(nav.is_active("AvaHudLayoutPause") && !nav.is_active("InGameSettingsMenu"));
-        for view in ["avahudlayoutpause", "hud_hudmeters", "hud_finishmessage", "hint"] {
+        for view in ["avahudlayoutpause", "hud_hudmeters", "hud_finishmessage", "hint", "eventtimer"] {
             assert!(opened.contains(&format!("loadView({view})")), "{view}: {opened:?}");
         }
         assert!(!opened.iter().any(|a| a.contains("hud_nisprompt")), "{opened:?}");
         assert!(
             nav.is_active("finishmessage_example") && nav.is_active("hint_example") && nav.is_active("nisprompt_on")
         );
+        assert!(nav.is_active("eventtimer_example"));
         let finish = run(&mut nav, "finishmessage_enable");
         assert_eq!(finish, ["unloadView(hud_finishmessage)", "loadView(hud_finishmessage)"]);
         let closed = run(&mut nav, CLOSE_PAUSE);
         assert!(nav.is_active("InGameSettingsMenu"));
         assert!(
             closed.contains(&"unloadView(hint)".to_string())
+                && closed.contains(&"unloadView(eventtimer)".to_string())
                 && closed.contains(&"unloadView(hud_hudmeters)".to_string())
         );
         assert!(!closed.iter().any(|a| a.contains("nisprompt") || a.contains("finishmessage")), "{closed:?}");
         assert!(nav.is_active("finishmessage_on") && nav.is_active("nisprompt_on") && nav.is_active("hint_off"));
+        assert!(nav.is_active("eventtimer_off"));
+        run(&mut nav, "eventtimer_enable");
+        let through = [run(&mut nav, OPEN_PAUSE), run(&mut nav, CLOSE_PAUSE)].concat();
+        assert!(!through.iter().any(|a| a.contains("eventtimer")), "{through:?}");
+        assert!(nav.is_active("eventtimer_on"));
+    }
+
+    #[cfg(feature = "net")]
+    #[test]
+    fn the_hud_layout_screen_shows_the_chat_or_its_example() {
+        use crate::game::fe::ava::hud_layout::{CLOSE_PAUSE, EXAMPLES_ON, OPEN_PAUSE};
+        use crate::game::fe::ava::session::chat::{DISABLE, ENABLE};
+        let (files, root) = (super::super::files::PortFiles, super::super::ROOT);
+        let mut chart = disc_shape("InGameSettingsMenu");
+        for name in ["overlay", "overlay_net"] {
+            let text = super::super::read_text(&files, &format!("{root}nav/{name}.json")).unwrap();
+            chart = Overlay::parse(&text).unwrap().apply(&chart).unwrap();
+        }
+        let mut nav = crate::game::nav::Nav::from_json(&chart).unwrap();
+        settle(&mut nav);
+        let mut now = |event: &str| {
+            nav.raise(event);
+            settle(&mut nav);
+            ["avachat_on", "avachat_off", "avachat_example"]
+                .into_iter()
+                .filter(|s| nav.is_active(s))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(now(OPEN_PAUSE), ["avachat_example"]);
+        assert_eq!(now(CLOSE_PAUSE), ["avachat_off"]);
+        assert_eq!(now(OPEN_PAUSE), ["avachat_example"]);
+        assert_eq!(now(ENABLE), ["avachat_on"]);
+        assert_eq!(now(DISABLE), ["avachat_off"]);
+        assert_eq!(now(EXAMPLES_ON), ["avachat_example"]);
+        assert_eq!(now(ENABLE), ["avachat_on"]);
+        assert_eq!(now(CLOSE_PAUSE), ["avachat_on"], "the layer's own to end");
+        assert_eq!(now(DISABLE), ["avachat_off"]);
     }
 
     #[test]

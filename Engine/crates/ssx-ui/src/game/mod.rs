@@ -5,6 +5,7 @@ pub mod challenges;
 pub mod clip;
 pub mod drop_db;
 pub mod economy;
+pub mod event_riders;
 pub mod fe;
 pub mod feed;
 pub mod friend_events;
@@ -141,8 +142,11 @@ pub struct GameUi {
     ridernet: ridernet::Held,
     pub geocache: geocache::GeoCache,
     pub live_events: liveevents::LiveEvents,
+    pub event_riders_line: event_riders::line::Line,
     #[cfg(feature = "net")]
     pub ridernet_chat: ridernet_chat::RoomChat,
+    #[cfg(feature = "net")]
+    chat_prompt: port::chat_prompt::Placed,
     #[cfg(feature = "net")]
     pub ridernet_chat_clock: f64,
     #[cfg(feature = "net")]
@@ -212,8 +216,11 @@ impl GameUi {
             ridernet: ridernet::Held::default(),
             geocache: geocache::GeoCache::default(),
             live_events: liveevents::LiveEvents::default(),
+            event_riders_line: event_riders::line::Line::default(),
             #[cfg(feature = "net")]
             ridernet_chat: ridernet_chat::RoomChat::default(),
+            #[cfg(feature = "net")]
+            chat_prompt: Default::default(),
             #[cfg(feature = "net")]
             ridernet_chat_clock: 0.0,
             #[cfg(feature = "net")]

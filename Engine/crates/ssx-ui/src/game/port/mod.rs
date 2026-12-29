@@ -1,3 +1,5 @@
+#[cfg(feature = "net")]
+pub mod chat_prompt;
 pub mod feed;
 pub mod files;
 pub mod flow;
@@ -67,7 +69,8 @@ pub const FILES: &[(&str, &str)] = port_files![
     // The console had no list of events, only the globe.
     "views/ava_events.json",
     // PORT(choice): the events strip over RiderNet's home and friends page (`activityfeedhome`, `activityfeedfriends`,
-    // whose movies stay the disc's) is a 294 × 150 panel at (876, 484): its right edge is the manual's (1170), it
+    // whose movies stay the disc's) is a 294 × 150 panel at (876, 484), on the home 376 wide at x 794 for the chat's
+    // key in its prompts (`port::chat_prompt`): its right edge is the manual's (1170), it
     // stands between the home's tiles (they end at y 474) and the prompts' line, and 136 px further left on 4:3 (740) it
     // still clears the friends page's panel (its right edge 604, 740 there). Its prompts are inside it, as the quick
     // chat's: the bar on the prompts' line is the page's own (`mcButtonCalloutBar` at (91, 645)), which in German reaches
@@ -559,6 +562,7 @@ impl crate::game::GameUi {
             let mut opened = false;
             self.fe_call(|fe, env| {
                 use crate::game::fe::ava::session::chat;
+                chat::key_of(fe, quick);
                 let line = fe.ava.options.kept.chat.typing == crate::game::fe::ava::chat_settings::Typing::PcKeyboard;
                 opened = if quick { chat::open_quick(fe, env) } else { chat::open_text(fe, env, line) };
             });
@@ -569,6 +573,33 @@ impl crate::game::GameUi {
             let _ = quick;
             false
         }
+    }
+
+    pub fn chat_join(&mut self, pad: bool) -> bool {
+        #[cfg(feature = "net")]
+        {
+            let mut joined = false;
+            self.fe_call(|fe, env| {
+                use crate::game::fe::ava::session::chat;
+                joined = chat::cards::join_offered(fe, env);
+                if joined {
+                    chat::key_of(fe, pad);
+                }
+            });
+            joined
+        }
+        #[cfg(not(feature = "net"))]
+        {
+            let _ = pad;
+            false
+        }
+    }
+
+    pub(in crate::game) fn chat_clips(&self) -> [Option<crate::display::InstanceId>; 2] {
+        #[cfg(feature = "net")]
+        return self.chat_prompt.clips();
+        #[cfg(not(feature = "net"))]
+        [None; 2]
     }
 
     #[cfg(feature = "net")]
@@ -913,7 +944,7 @@ mod tests {
             assert_eq!(xbox_button(shown), None, "{key}: {shown:?}");
         }
         assert!(KEYBOARD.iter().all(|k| xbox_button(&strings[*k]).is_some()), "the keyboard lines' exception is used");
-        assert_eq!(worded.len(), 33, "{worded:?}");
+        assert_eq!(worded.len(), 34, "{worded:?}");
         assert_eq!(xbox_button("Press Y on a server").as_deref(), Some("Y"));
         assert_eq!(xbox_button("LB/RB: part").as_deref(), Some("LB"));
         assert_eq!(xbox_button("A: take").as_deref(), Some("A"));
@@ -1047,6 +1078,9 @@ mod tests {
                 assert!(640.0 - (640.0 - left) * k >= 226.0 && 640.0 + (right - 640.0) * k <= 1048.0, "{view}");
             } else {
                 assert_eq!(scale, None, "{view}");
+            }
+            if let Some(c) = &l.logic.callouts {
+                assert!(!c.target.contains('.'), "{view}: {}", c.target);
             }
             if let Some(c) = &l.logic.callouts
                 && !["ava_keyboard", "ava_quickchat", "ava_hudlayout"].contains(&l.view.as_str())

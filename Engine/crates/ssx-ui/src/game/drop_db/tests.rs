@@ -273,7 +273,7 @@ fn globe_data() -> ssx_assets::career::globe::GlobeData {
     }
 }
 
-fn cache_on(drop: u32) -> EventCache {
+fn cache_on(drop: u32, icon: &str) -> EventCache {
     use crate::game::liveevents::cache::Entry;
     use crate::game::liveevents::drops::DropHandle;
     use ssx_ridernet_proto::liveevents::{EventId, GetPresentationInformation, Presentation};
@@ -284,7 +284,7 @@ fn cache_on(drop: u32) -> EventCache {
     cache.entries.push(e);
     cache.answered = true;
     let mut online = ssx_ridernet_proto::testkit::Scripted::new();
-    let answer = Presentation { id: "pres".into(), icon: "icon.png".into(), billboard: "bb.png".into() };
+    let answer = Presentation { id: "pres".into(), icon: icon.into(), billboard: "bb.png".into() };
     online.answer::<GetPresentationInformation>(&answer, 0).expect("scripted");
     cache.presentations.ask(&mut online, "pres");
     assert!(cache.presentations.poll(&mut online, std::iter::empty()));
@@ -304,7 +304,7 @@ fn a_rebuild_after_a_live_event_s_drop_arrives_gives_it_a_node_and_the_names() {
     g.peak_ref = PEAK;
     fe.career.runtime_events.push(g);
     assert!(!nodes(&fe).drops.contains_key(&0x52), "no node before the rebuild");
-    let cache = cache_on(0x52);
+    let cache = cache_on(0x52, "icon.png");
     assert_eq!(controller_rebuild(&mut fe, &cache), Some(0));
     let map = nodes(&fe);
     assert_eq!(map.drops.get(&0x52).map(|d| (d.peak, d.drop_type, d.custom_status)), Some((PEAK, 3, 2)));
@@ -314,6 +314,9 @@ fn a_rebuild_after_a_live_event_s_drop_arrives_gives_it_a_node_and_the_names() {
     scene.set_widescreen(false);
     assert_eq!(scene.nodes.peaks[&PEAK].icon, "icon.png");
     assert!(scene.nodes.drops.contains_key(&0x52));
+    assert_eq!(controller_rebuild(&mut fe, &cache_on(0x52, "")), Some(0));
+    let map = nodes(&fe);
+    assert_eq!((map.ranges[&RANGE].icon.as_str(), map.peaks[&PEAK].icon.as_str()), ("", ""));
 }
 
 #[test]

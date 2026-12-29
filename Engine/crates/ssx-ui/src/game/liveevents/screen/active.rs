@@ -7,6 +7,7 @@ use super::super::run::{score_kind, set_pot};
 use super::super::{LiveEvents, top_friends, ui};
 use super::Screen;
 use super::drop::{RACE_ICON, drop_title, peak_title};
+use super::rules::{DISALLOWED_GEAR, Rules};
 use crate::game::activity::push::bracket_icon;
 use crate::game::activity::welcome::bracket_name;
 use crate::game::loc::{FormatArg, Localization, format_positional};
@@ -15,16 +16,6 @@ const MS_WEEK: u32 = 604_800_000;
 const MS_DAY: u32 = 86_400_000;
 const MS_HOUR: u32 = 3_600_000;
 const MS_MINUTE: u32 = 60_000;
-
-const DISALLOWED_GEAR: [EventSetting; 7] = [
-    EventSetting::DisallowWingsuit,
-    EventSetting::DisallowIceAxe,
-    EventSetting::DisallowArmour,
-    EventSetting::DisallowThermal,
-    EventSetting::DisallowOxygen,
-    EventSetting::DisallowHeadLamp,
-    EventSetting::DisallowPulseGoggles,
-];
 
 fn duration(loc: &mut Localization, time: u32) -> (String, u32) {
     let weeks = time / MS_WEEK;
@@ -100,11 +91,7 @@ impl LiveEvents {
         let v = &mut *s.values;
         v.set_bool(ui::SHOW_LEADER_GHOST, !r.settings.contains(EventSetting::HideLeaderGhost));
         v.set_bool(ui::SHOW_LEADERBOARD, !r.settings.contains(EventSetting::HideLeaderboard));
-        for (id, setting) in (ui::DISALLOW_WINGSUIT..).zip(DISALLOWED_GEAR) {
-            v.set_bool(id, r.settings.contains(setting));
-        }
-        v.set_bool(ui::DISALLOW_REWIND, r.settings.contains(EventSetting::DisallowRewind));
-        v.set_int(ui::GEAR_LEVEL_RESTRICTION, i32::from(r.max_gear_level));
+        Rules::of(&r).write(v);
         set_pot(v, r.pool);
         v.set_str(ui::GOAL_HEADING_ICON, goal_icon(r.score));
         let (friends, users) = if h2h { (0, r.h2h_members) } else { (r.friends_competing, r.players) };

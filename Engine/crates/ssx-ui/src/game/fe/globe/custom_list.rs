@@ -1,10 +1,11 @@
 use super::*;
+use crate::game::event_riders::glue::here;
 use crate::game::fe::ActionParam;
 use crate::game::fe::hint::INPUT_LOCK_COUNT;
 use crate::game::liveevents::cache::public::Focus;
 use crate::game::liveevents::screen::{DropRecords, FeRecords, Selection, custom_events};
 use crate::game::liveevents::ui;
-use ssx_ridernet_proto::liveevents::EventId;
+use ssx_ridernet_proto::liveevents::{EventId, MAX_EVENTS};
 
 pub const DP_ENABLED: &str = "dp_custom_events_list_enabled";
 pub const DP_DATA: &str = "dp_custom_events_list_data";
@@ -61,7 +62,14 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localizat
             let mut rows = Vec::new();
             for (i, name) in values.list(ui::CUSTOM_EVENT_NAMES).iter().enumerate() {
                 let o = Value::Object(cx.new_object());
-                let _ = cx.set_member(&o, "strItem", Value::str(name));
+                // PORT(choice): the row of an event with riders at it now says so behind the name ("frosty • 3 here",
+                // round rnridejoins1), in the cell's own centred text: the longest name leaves it 251 of its 396 px. A
+                // row whose event nobody is at is the console's, whose rows were the names alone.
+                let text = match fe.event_riders.at_row(i) {
+                    Some(riders) => format!("{name} \u{2022} {}", here(loc, riders)),
+                    None => name.clone(),
+                };
+                let _ = cx.set_member(&o, "strItem", Value::str(&text));
                 let _ = cx.set_member(&o, "bEnabled", Value::Bool(true));
                 let _ = cx.set_member(&o, "eventHighlight", Value::str(HIGHLIGHTED));
                 let _ = cx.set_member(&o, "eventHighlightParam", Value::Number(i as f64));
@@ -140,6 +148,23 @@ pub fn update(fe: &mut FrontEnd) {
         if f.later == 0 && fe.globe.custom_list_open {
             fe.publish.push(DP_DATA.into());
         }
+    }
+}
+
+pub fn numbered<'a>(fe: &FrontEnd, events: &'a [EventId]) -> &'a [EventId] {
+    const STEP: usize = MAX_EVENTS / 2;
+    if !fe.globe.custom_list_open {
+        return &[];
+    }
+    let at = fe.globe.custom_list_focus.at.min(events.len().saturating_sub(1));
+    let first = ((at + STEP / 2) / STEP).saturating_sub(1) * STEP;
+    let rows = events.get(first..).unwrap_or_default();
+    &rows[..rows.len().min(MAX_EVENTS)]
+}
+
+pub fn numbers_changed(fe: &mut FrontEnd) {
+    if fe.globe.custom_list_open && fe.globe.custom_list_focus.later == 0 {
+        fe.publish.push(DP_DATA.into());
     }
 }
 

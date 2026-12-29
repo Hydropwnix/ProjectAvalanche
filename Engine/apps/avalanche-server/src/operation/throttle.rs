@@ -1,23 +1,9 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::http::limits::{Rate, Verdict};
-
-#[derive(Clone, Copy)]
-struct Bucket {
-    tokens: f64,
-    at: Instant,
-}
-
-impl Bucket {
-    fn refill(&mut self, rate: Rate, now: Instant) {
-        let gained = now.saturating_duration_since(self.at).as_secs_f64() * rate.per_second;
-        self.tokens = (self.tokens + gained).min(rate.burst);
-        self.at = now;
-    }
-}
+use crate::http::limits::{Bucket, Rate, Verdict};
 
 pub struct Throttle<K> {
     rate: Rate,
@@ -30,30 +16,21 @@ impl<K: Hash + Eq + Copy> Throttle<K> {
         Self { rate, capacity, buckets: Mutex::new(HashMap::new()) }
     }
 
-    fn wait(&self, tokens: f64) -> Duration {
-        Duration::from_secs_f64(((1.0 - tokens) / self.rate.per_second).max(0.0))
-    }
-
     pub fn spend(&self, key: K, now: Instant) -> Verdict {
         let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
         if !buckets.contains_key(&key) && buckets.len() >= self.capacity {
             let rate = self.rate;
             buckets.retain(|_, b| {
                 b.refill(rate, now);
-                b.tokens < rate.burst
+                !b.is_full(rate)
             });
             if buckets.len() >= self.capacity {
                 return Verdict::Full;
             }
         }
-        let bucket = buckets.entry(key).or_insert(Bucket { tokens: self.rate.burst, at: now });
+        let bucket = buckets.entry(key).or_insert_with(|| Bucket::full(self.rate, now));
         bucket.refill(self.rate, now);
-        if bucket.tokens >= 1.0 {
-            bucket.tokens -= 1.0;
-            Verdict::Allowed
-        } else {
-            Verdict::Limited(self.wait(bucket.tokens))
-        }
+        bucket.take(self.rate)
     }
 
     pub fn peek(&self, key: K, now: Instant) -> Verdict {
@@ -62,7 +39,7 @@ impl<K: Hash + Eq + Copy> Throttle<K> {
             None => Verdict::Allowed,
             Some(b) => {
                 b.refill(self.rate, now);
-                if b.tokens >= 1.0 { Verdict::Allowed } else { Verdict::Limited(self.wait(b.tokens)) }
+                b.peek(self.rate)
             }
         }
     }
@@ -74,6 +51,8 @@ impl<K: Hash + Eq + Copy> Throttle<K> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     #[test]
@@ -91,5 +70,20 @@ mod tests {
         assert_eq!(t.spend(9u8, t0), Verdict::Full);
         assert_eq!(t.spend(9u8, t0 + Duration::from_secs(600)), Verdict::Allowed);
         assert!(t.tracked() <= 2);
+    }
+
+    #[test]
+    fn an_older_time_after_a_newer_one_unlocks_nobody() {
+        let t = Throttle::new(Rate { per_second: 1.0 / 60.0, burst: 3.0 }, 2);
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_secs(90);
+        for _ in 0..3 {
+            assert_eq!(t.spend(7u8, later), Verdict::Allowed);
+        }
+        for now in [t0, later, t0, later] {
+            assert!(matches!(t.peek(7u8, now), Verdict::Limited(_)), "{:?}", now - t0);
+            assert!(matches!(t.spend(7u8, now), Verdict::Limited(_)), "{:?}", now - t0);
+        }
+        assert_eq!(t.peek(7u8, later + Duration::from_secs(61)), Verdict::Allowed);
     }
 }

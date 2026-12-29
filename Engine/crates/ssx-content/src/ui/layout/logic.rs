@@ -155,6 +155,7 @@ pub struct SideDef {
     pub field: String,
     pub left: f32,
     pub right: f32,
+    pub both_right: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -590,9 +591,13 @@ impl Logic {
             let data = known(cx, so.req(cx, "data")?, "side data", &logic.data)?;
             let field = cx.name(so.req(cx, "field")?, "field", "", limits::NAME)?.to_string();
             let right = cx.num(so.req(cx, "right")?, "right", 0.0, limits::COORD)? as f32;
+            let both_right = match so.opt("edge") {
+                Some(v) => cx.choice(v, "edge", &["right"])? == "right",
+                None => false,
+            };
             so.finish(cx)?;
             let left = layout.resolve_path(&target).map_or(0.0, |c| c.x);
-            logic.sides.push(SideDef { pos: s.pos, target, data, field, left, right });
+            logic.sides.push(SideDef { pos: s.pos, target, data, field, left, right, both_right });
         }
         for f in o.opt("feeds").map_or(Ok(&[][..]), |a| cx.array(a, "feeds", limits::MENUS))? {
             let def = read_feed(cx, f, layout, &logic.data, &known)?;

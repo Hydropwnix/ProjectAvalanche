@@ -22,6 +22,7 @@ pub(crate) fn kept(number: u64, channel: Channel, from: u64, at: f64, card: Opti
             at,
             room: None,
             masked: None,
+            riders: None,
         },
         info: Info { number, partner: None, card: card.and_then(EventId::new) },
     }
@@ -73,7 +74,7 @@ fn a_line_of_every_channel_is_kept_with_what_the_filter_shows() {
 fn unread_lines_are_counted_until_their_channel_is_read() {
     let mut s = Social::default();
     for channel in [Channel::Global, Channel::Global, Channel::Friends, Channel::Whisper, Channel::Event] {
-        s.count_unread(channel);
+        s.count_unread(channel, false);
     }
     assert_eq!((s.unread.total(), s.unread.count(Channel::Global), s.unread.count(Channel::Event)), (4, 2, 0));
     assert!(s.read(Some(Channel::Event)), "a whisper is read in every channel");
@@ -143,4 +144,18 @@ fn only_an_own_running_public_event_is_shared() {
     for degs in 0..3 {
         assert!(!shareable(&Entry { degs, ..mine.clone() }, "ann", 99), "not open to everyone");
     }
+}
+
+#[test]
+fn the_unread_cards_of_the_global_room_are_counted_apart() {
+    let mut s = Social::default();
+    for channel in [Channel::Global, Channel::Friends, Channel::Whisper] {
+        s.count_unread(channel, true);
+    }
+    s.count_unread(Channel::Global, false);
+    let (shown, hidden) = (s.unread.seen(true), s.unread.seen(false));
+    assert_eq!((shown.count(Channel::Global), shown.total()), (2, 4));
+    assert_eq!((hidden.count(Channel::Global), hidden.count(Channel::Friends), hidden.total()), (1, 1, 3));
+    assert!(s.read(Some(Channel::Global)));
+    assert_eq!((s.unread.seen(true).count(Channel::Global), s.unread.cards), (0, 0));
 }

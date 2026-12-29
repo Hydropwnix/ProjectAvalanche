@@ -3,8 +3,10 @@ use ssx_ridernet_proto::chat::Room;
 use ssx_ridernet_proto::liveevents::EventId;
 use ssx_ridernet_proto::social::{Person, ReportRequest, Why};
 
+use super::cards;
 use super::rows::{self, LineId, View};
 use super::{DP_QUICK, DP_QUICK_INDEX, DP_QUICK_ITEMS, QUICK_CLOSE, QUICK_OPEN};
+use crate::game::event_riders::glue::others;
 use crate::game::fe::ava::social::{Out, Partner};
 use crate::game::fe::ava::spoken;
 use crate::game::fe::{FeEnv, FrontEnd};
@@ -13,6 +15,10 @@ use crate::game::loc::Localization;
 // PORT(choice): 8, what the list shows without scrolling; an older line is picked in the chat itself. The console had
 // no text chat.
 const PICKED: usize = 8;
+
+// PORT(choice): 4 of its 8 rows, so the newest lines are still in it without scrolling. The console showed how many
+// had entered an event, never who is there.
+const RIDERS_FIRST: usize = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Subject {
@@ -62,7 +68,8 @@ impl Choice {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
-    Lines { lines: Vec<Subject>, report: bool },
+    Lines { riders: Riders, lines: Vec<Subject>, report: bool },
+    Riders(Riders),
     Player(Subject, Vec<Choice>),
     Block(Subject),
     Reasons(Subject),
@@ -70,9 +77,22 @@ pub enum Mode {
     Blocked(Vec<ListMember>),
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Riders {
+    named: Vec<Subject>,
+    count: u32,
+}
+
+impl Riders {
+    fn first(&self) -> (usize, bool) {
+        let first = self.named.len().min(RIDERS_FIRST);
+        (first, self.named.len() > first)
+    }
+}
+
 pub type ListRow = (String, bool);
 
-fn subjects(fe: &FrontEnd) -> Vec<(LineId, Subject)> {
+fn subjects(fe: &FrontEnd, env: &FeEnv) -> Vec<(LineId, Subject)> {
     let channel = fe.ava.session.chat.channels.current().map(|o| o.channel);
     let filter = fe.ava.options.kept.chat.word_filter;
     let lines = rows::of_view(rows::read(fe), View::Open(channel));
@@ -84,6 +104,9 @@ fn subjects(fe: &FrontEnd) -> Vec<(LineId, Subject)> {
             (None, None) => None,
         };
         let card = info.and_then(|i| i.card);
+        if l.own && cards::joins(fe, env, card).is_none() {
+            return None;
+        }
         Some((
             id,
             Subject {
@@ -100,6 +123,34 @@ fn subjects(fe: &FrontEnd) -> Vec<(LineId, Subject)> {
     lines.iter().rev().filter_map(subject).collect()
 }
 
+fn riders(fe: &FrontEnd, env: &FeEnv) -> Riders {
+    let s = &fe.ava.session;
+    if !s.chat.channels.current().is_some_and(|o| o.channel.is_ride()) {
+        return Riders::default();
+    }
+    let said = subjects(fe, env);
+    let subject = |name: &str, key: [u8; 8], person: Option<Person>| {
+        let line = said.iter().map(|(_, l)| l).find(|l| l.key == key && l.said.is_some());
+        Subject {
+            name: spoken(name, fe.ava.glyphs.as_ref()),
+            key,
+            person,
+            own: false,
+            said: line.and_then(|l| l.said),
+            text: line.map(|l| l.text.clone()).unwrap_or_default(),
+            card: None,
+        }
+    };
+    let named: Vec<Subject> = if s.active {
+        s.players.iter().filter(|p| !p.own).map(|p| subject(&p.name, p.key_id, None)).collect()
+    } else {
+        let people = fe.event_riders.now().and_then(|now| now.riders.as_ref());
+        let one = |p: &Person| subject(p.name.as_str(), super::account_key(p.entity), Some(p.clone()));
+        people.into_iter().flatten().map(one).collect()
+    };
+    Riders { count: others(fe).unwrap_or_default(), named }
+}
+
 pub fn names(fe: &FrontEnd) -> Vec<String> {
     let session = fe.ava.session.chat.lines.iter();
     let lines = session.chain(fe.ava.social.lines.iter().map(|k| &k.line)).filter_map(|l| l.who.as_ref());
@@ -108,22 +159,25 @@ pub fn names(fe: &FrontEnd) -> Vec<String> {
 }
 
 pub fn open_line(fe: &mut FrontEnd, env: &mut FeEnv, id: LineId) -> bool {
-    let Some((_, subject)) = subjects(fe).into_iter().find(|(k, _)| *k == id) else { return false };
+    let Some((_, subject)) = subjects(fe, env).into_iter().find(|(k, _)| *k == id) else { return false };
     open_player(fe, env, subject);
     true
 }
 
 pub fn open_lines(fe: &mut FrontEnd, env: &mut FeEnv, report: bool) {
-    let all = subjects(fe).into_iter().map(|(_, s)| s);
-    let lines: Vec<Subject> = all.filter(|s| !report || s.said.is_some()).take(PICKED).collect();
-    if lines.is_empty() {
+    let all = subjects(fe, env).into_iter().map(|(_, s)| s);
+    let mut lines: Vec<Subject> = all.filter(|s| !report || s.said.is_some()).take(PICKED).collect();
+    let riders = if report { Riders::default() } else { riders(fe, env) };
+    let (first, more) = riders.first();
+    lines.truncate(PICKED - first - usize::from(more));
+    if lines.is_empty() && first == 0 {
         let key = if report { "TXT_AVA_RNCHAT_REPORT_NONE" } else { "TXT_AVA_CHAT_PICK_NONE" };
         close(fe, env);
         let (now, text) = (fe.time, env.loc.text(key));
         fe.ava.session.chat.notice(text, now);
         return;
     }
-    show(fe, env, Mode::Lines { lines, report });
+    show(fe, env, Mode::Lines { riders, lines, report });
 }
 
 pub fn open_blocked(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -166,12 +220,7 @@ fn invitation(fe: &FrontEnd, env: &FeEnv, friend: bool) -> Option<EventId> {
 // player has no RiderNet account the port knows of, so only Mute applies. The console had no text chat.
 fn choices(fe: &FrontEnd, env: &FeEnv, of: &Subject) -> Vec<Choice> {
     let social = &fe.ava.social;
-    let mut out: Vec<Choice> = of
-        .card
-        .filter(|c| social.cards.get(c).is_some_and(|c| c.open && !c.full))
-        .map(Choice::Join)
-        .into_iter()
-        .collect();
+    let mut out: Vec<Choice> = cards::joins(fe, env, of.card).map(Choice::Join).into_iter().collect();
     if of.own {
         return out;
     }
@@ -209,11 +258,26 @@ fn mute(fe: &FrontEnd, of: &Subject) -> Choice {
 pub fn pick(fe: &mut FrontEnd, env: &mut FeEnv, n: usize) {
     let Some(mode) = fe.ava.session.quick.mode.clone() else { return };
     match mode {
-        Mode::Lines { lines, report } => match lines.into_iter().nth(n) {
-            Some(of) if report => show(fe, env, Mode::Reasons(of)),
-            Some(of) => open_player(fe, env, of),
-            None => close(fe, env),
-        },
+        Mode::Lines { riders, lines, report } => {
+            let (first, more) = riders.first();
+            if more && n == first {
+                return show(fe, env, Mode::Riders(riders));
+            }
+            let of = match n.checked_sub(first + usize::from(more)) {
+                None => riders.named.into_iter().nth(n),
+                Some(n) => lines.into_iter().nth(n),
+            };
+            match of {
+                Some(of) if report => show(fe, env, Mode::Reasons(of)),
+                Some(of) => open_player(fe, env, of),
+                None => close(fe, env),
+            }
+        }
+        Mode::Riders(riders) => {
+            if let Some(of) = riders.named.into_iter().nth(n) {
+                open_player(fe, env, of);
+            }
+        }
         Mode::Player(of, choices) => match choices.get(n) {
             Some(&choice) => chosen(fe, env, of, choice),
             None => close(fe, env),
@@ -252,7 +316,7 @@ fn chosen(fe: &mut FrontEnd, env: &mut FeEnv, of: Subject, choice: Choice) {
         (Choice::Join(event), _) => {
             close(fe, env);
             fe.ava.session.chat.again = false;
-            super::cards::quick_join(fe, event);
+            cards::quick_join(fe, event);
         }
         (Choice::Profile, Some(who)) => {
             social.out.push(Out::Page(who));
@@ -263,7 +327,7 @@ fn chosen(fe: &mut FrontEnd, env: &mut FeEnv, of: Subject, choice: Choice) {
             close(fe, env);
         }
         (Choice::Invite(event), Some(who)) => {
-            super::cards::invite(fe, event, &who);
+            cards::invite(fe, event, &who);
             close(fe, env);
         }
         (Choice::Whisper, Some(who)) => {
@@ -324,13 +388,35 @@ pub fn made(fe: &FrontEnd, loc: &mut Localization, mode: &Mode) -> (String, Stri
     let names = |m: &ListMember| spoken(m.name.as_str(), fe.ava.glyphs.as_ref());
     let on = |text: String| (text, true);
     match mode {
-        Mode::Lines { lines, report } => {
-            let title = if *report { "TXT_AVA_RNCHAT_REPORT_TITLE" } else { "TXT_AVA_CHAT_PICK_TITLE" };
+        Mode::Riders(Riders { named, count }) => {
+            let mut rows: Vec<ListRow> = named.iter().map(|s| on(s.name.clone())).collect();
+            if usize::try_from(*count).is_ok_and(|n| n > named.len()) {
+                rows.push((loc.format("TXT_AVA_RIDERS_FIRST", &[&named.len().to_string()]), false));
+            }
+            let count = loc.currency((*count).into(), false);
+            (loc.format("TXT_AVA_RIDERS_TITLE", &[&count]), String::new(), rows)
+        }
+        Mode::Lines { riders, lines, report } => {
+            let (first, more) = riders.first();
+            let title = match (*report, first) {
+                (true, _) => "TXT_AVA_RNCHAT_REPORT_TITLE",
+                (false, 0) => "TXT_AVA_CHAT_PICK_TITLE",
+                (false, _) => "TXT_AVA_RIDERS_PICK",
+            };
+            let mut rows: Vec<ListRow> = Vec::new();
+            for of in riders.named.iter().take(first) {
+                rows.push(on(loc.format("TXT_AVA_RIDERS_ROW", &[&of.name])));
+            }
+            if more {
+                let count = loc.currency(riders.count.into(), false);
+                rows.push(on(loc.format("TXT_AVA_RIDERS_ALL", &[&count])));
+            }
             let line = |s: &Subject| match (s.own, s.name.is_empty()) {
                 (true, _) | (_, true) => s.text.clone(),
                 _ => format!("{}: {}", s.name, s.text),
             };
-            (loc.text(title), String::new(), lines.iter().map(|s| on(line(s))).collect())
+            rows.extend(lines.iter().map(|s| on(line(s))));
+            (loc.text(title), String::new(), rows)
         }
         Mode::Player(of, choices) => {
             let state = |c: &Choice| (loc.text(c.key()), !matches!(c, Choice::Asked | Choice::Friends));

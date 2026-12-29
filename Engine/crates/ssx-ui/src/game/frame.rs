@@ -87,6 +87,7 @@ impl GameUi {
         if steps == 2 {
             self.fe_clock = self.fe_clock.min(STEP);
         }
+        self.event_riders_frame(dt as f32);
         #[cfg(feature = "net")]
         {
             self.ridernet_chat_clock += dt.max(0.0);
@@ -269,6 +270,8 @@ impl GameUi {
                 }
             }
             self.hud.hint.update(&mut cx, &mut env, dt, self.fe.as_ref().map(|f| &f.hints.records));
+            let line = self.fe.as_ref().and_then(|fe| super::event_riders::glue::line(fe, &mut self.loc));
+            self.event_riders_line.draw(&mut cx, &mut self.hud, line.as_deref());
             self.place_hud(&mut cx);
             // PORT(choice): the HUD-only tools (the asset viewer's ride: no front end, no flow) drop them; they run no
             // live event, the only asker (UI 0x188's writer 0x8242AFB0 is the live-event manager's); the console
@@ -310,16 +313,23 @@ impl GameUi {
                 self.fe_globe_and_audio(&mut nav_events, dt, scene, menu_up, true);
             }
             self.game_actions(&mut nav_events);
+            self.event_riders_rows();
             self.publish(&mut cx);
             self.tutorial.published();
             self.values.clear_dirty();
         }
+        #[cfg(feature = "net")]
+        self.place_chat(vm, lib, player);
         self.port_register(vm, lib, player);
         self.due_views = std::mem::take(&mut self.pending_views);
         if reads && self.fe.as_ref().is_none_or(fe::FrontEnd::reader_reads) {
             let read = self.read_context();
             self.reader.read(read, &mut self.input);
             fe::ava::hud_layout::input::pressed(self.fe.as_mut(), self.input.last_press_device());
+            #[cfg(feature = "net")]
+            if let Some(fe) = self.fe.as_mut() {
+                fe::ava::session::chat::pressed(fe, self.input.last_press_device());
+            }
             let mut cx = vm.ctx(lib, player);
             self.pointer_read(&mut cx);
             if self.fe.as_ref().is_some_and(fe::quit_back::listens)
@@ -355,6 +365,8 @@ impl GameUi {
         self.dimmer_seen(vm, lib, player);
         vm.advance_hosted(lib, player, dt, self.host());
         self.hub_panel(vm, lib, player);
+        #[cfg(feature = "net")]
+        self.chat_prompt(vm, lib, player);
         if let Some(fe) = self.fe.as_mut() {
             fe::ava::mods::overlay::collect(fe, &mut vm.ctx(lib, player));
         }

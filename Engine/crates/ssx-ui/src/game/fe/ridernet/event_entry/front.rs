@@ -51,6 +51,11 @@ impl EventEntry {
     pub fn idle(&self) -> bool {
         self.entry.idle() && self.going.is_none() && self.dialog.is_none()
     }
+
+    #[cfg(all(test, feature = "net"))]
+    pub(crate) fn wanted_event(&self) -> Option<ssx_ridernet_proto::liveevents::EventId> {
+        self.record.as_ref().map(|r| r.event)
+    }
 }
 
 pub fn want(fe: &mut FrontEnd, wanted: Wanted) -> bool {
@@ -249,14 +254,13 @@ fn ask(fe: &mut FrontEnd, env: &mut FeEnv, place: Place, event: EventId) {
     let known = env.live_events.0.get(event).map(|e| (e.track, e.ends_at));
     let record = fe.event_entry.record.as_ref().filter(|r| r.event == event).map(|r| (r.track, r.ends_at));
     let menu = env.values.bool(event_join::FLOW_GLOBAL_EVENTS_MENU_ENABLED);
-    let drop = event_join::check_time(menu, record.or(known), env.live_events.1)
-        .map(|track| event_join::title_of(fe, env.loc, track))
-        .and_then(|title| if title.is_empty() { Err(Refusal::Gone) } else { Ok(title) });
-    let drop = match drop {
-        Ok(drop) => drop,
+    let track = event_join::check_time(menu, record.or(known), env.live_events.1)
+        .and_then(|track| fe.career.event(track.0).map(|_| track).ok_or(Refusal::Package(track)));
+    let drop = match track {
+        Ok(track) => event_join::title_of(fe, env.loc, track),
         Err(why) => {
             fe.event_entry.entry.cancel();
-            return say(fe, env.loc.text(why.text()));
+            return say(fe, why.text(env.loc));
         }
     };
     #[cfg(feature = "net")]
@@ -355,14 +359,14 @@ fn going(fe: &mut FrontEnd, env: &mut FeEnv, place: Place, dt: f32) {
         Ok(()) => fe.event_entry.going = Some(Going { saving: true, ..g }),
         Err(why) => {
             fe.event_entry.going = None;
-            say(fe, env.loc.text(why.text()));
+            say(fe, why.text(env.loc));
         }
     }
 }
 
 pub fn gone(fe: &mut FrontEnd, env: &mut FeEnv, why: Refusal) {
     if fe.event_entry.going.take_if(|g| g.saving).is_some() {
-        say(fe, env.loc.text(why.text()));
+        say(fe, why.text(env.loc));
     }
 }
 

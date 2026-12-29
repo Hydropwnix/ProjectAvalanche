@@ -10,11 +10,11 @@ use super::super::drops::Records;
 use super::manager::record;
 use crate::game::notifications::Notifications;
 
-fn known() -> Records {
+pub(super) fn known() -> Records {
     Records::explore(1..=153)
 }
 
-fn tick(
+pub(super) fn tick(
     cache: &mut EventCache,
     online: &mut Scripted,
     drops: &mut Records,

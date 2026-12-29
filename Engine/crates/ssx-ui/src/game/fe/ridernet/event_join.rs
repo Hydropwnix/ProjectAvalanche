@@ -10,6 +10,7 @@ use crate::game::friend_events::Session;
 use crate::game::friends::screen::STATE_FRIEND;
 use crate::game::liveevents::cache::Entry;
 use crate::game::liveevents::clock::remaining_ms;
+use crate::game::liveevents::packages;
 use crate::game::loc::Localization;
 use crate::game::ridernet::Link;
 use crate::game::value_names::ui_key;
@@ -48,6 +49,7 @@ impl Page {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Strip {
     pub shown: bool,
+    pub home: bool,
     pub title: String,
     pub drop: String,
     pub time: String,
@@ -70,14 +72,28 @@ pub enum Refusal {
     Locked,
     Gone,
     Ending,
+    Package(DropKey),
 }
 
 impl Refusal {
-    pub fn text(self) -> &'static str {
+    // PORT(choice): an event on a drop the game does not have is refused with the package it needs, by the game's own
+    // name of the place (TXT_NM_RNG_MNT_EDDIE, TXT_NM_RNG_JAPAN); a friend's event, a card in the chat, a link and an
+    // invite name such events. The console said nothing: it asked for its own drops' events only (0x824AFAB0), let a
+    // friend's joined post on another drop go (0x8245B220) and made no drop of such an event's record (0x824161FC). Its
+    // texts have the label of a range not bought (TXT_DLC_RANGE, "Unlockable %1s") and the store's lines, none that
+    // says what an event needs.
+    pub fn text(self, loc: &mut Localization) -> String {
         match self {
-            Refusal::Locked => "TXT_AVA_EVENTS_LOCKED",
-            Refusal::Gone => "TXT_LIVEEVENT_EVENT_OVER",
-            Refusal::Ending => "TXT_AVA_EVENTS_ENDING",
+            Refusal::Locked => loc.text("TXT_AVA_EVENTS_LOCKED"),
+            Refusal::Gone => loc.text("TXT_LIVEEVENT_EVENT_OVER"),
+            Refusal::Ending => loc.text("TXT_AVA_EVENTS_ENDING"),
+            Refusal::Package(track) => match packages::place(track) {
+                Some(place) => {
+                    let place = loc.text(place);
+                    loc.format("TXT_AVA_EVENTS_PACKAGE", &[&place])
+                }
+                None => loc.text("TXT_AVA_EVENTS_NO_DROP"),
+            },
         }
     }
 }
@@ -100,7 +116,11 @@ pub(super) fn check_time<T>(events_menu: bool, event: Option<(T, u32)>, now: u32
 
 pub(super) fn checked(env: &FeEnv, event: EventId) -> Result<u32, Refusal> {
     let (cache, now) = (&*env.live_events.0, env.live_events.1);
-    check(env.values.bool(FLOW_GLOBAL_EVENTS_MENU_ENABLED), cache.get(event), now)
+    let menu = env.values.bool(FLOW_GLOBAL_EVENTS_MENU_ENABLED);
+    match cache.without_drop(event) {
+        Some(elsewhere) => Err(check_time(menu, Some(elsewhere), now).map_or_else(|why| why, Refusal::Package)),
+        None => check(menu, cache.get(event), now),
+    }
 }
 
 // PORT(choice): a friend's event and the Events page's rows open the event's drop screen the way the friends page's
@@ -220,6 +240,7 @@ fn strip(fe: &FrontEnd, env: &mut FeEnv) -> Strip {
         let friends = fe.friend_events.reader.friends.len();
         return Strip {
             shown: true,
+            home: j.page == Page::Home,
             title: env.loc.text("TXT_M_GLOBAL_EVENTS"),
             drop: env.loc.text("TXT_AVA_EVENTS_HOME"),
             time: crate::game::fe::ava::events::count_text(env.loc, open),
@@ -244,7 +265,12 @@ fn strip(fe: &FrontEnd, env: &mut FeEnv) -> Strip {
     }
     match joinable {
         Ok(_) => strip.join = true,
-        Err(why) => (strip.time, strip.fee) = (env.loc.text(why.text()), String::new()),
+        Err(why) => {
+            if let Refusal::Package(track) = why {
+                strip.drop = title_of(fe, env.loc, track);
+            }
+            (strip.time, strip.fee) = (why.text(env.loc), String::new());
+        }
     }
     strip
 }
@@ -254,7 +280,9 @@ pub fn drop_title(fe: &FrontEnd, loc: &mut Localization, e: &Entry) -> String {
 }
 
 pub fn title_of(fe: &FrontEnd, loc: &mut Localization, track: DropKey) -> String {
-    let Some(p) = crate::game::fe::globe::panel::drop_fields(fe, loc, track.0) else { return String::new() };
+    let Some(p) = crate::game::fe::globe::panel::drop_fields(fe, loc, track.0) else {
+        return packages::place(track).map(|place| loc.text(place)).unwrap_or_default();
+    };
     let title = match (p.peak_name.is_empty(), p.drop_name.is_empty()) {
         (false, false) => format!("{} \u{2022} {}", p.peak_name, p.drop_name),
         (true, _) => p.drop_name,
@@ -304,7 +332,8 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx) -> Option<Value> {
     let s = &fe.event_join.strip;
     let o = Value::Object(cx.new_object());
     for (k, v) in [
-        ("bShown", Value::Bool(s.shown)),
+        ("bFriends", Value::Bool(s.shown && !s.home)),
+        ("bHome", Value::Bool(s.shown && s.home)),
         ("title", Value::str(&s.title)),
         ("drop", Value::str(&s.drop)),
         ("time", Value::str(&s.time)),

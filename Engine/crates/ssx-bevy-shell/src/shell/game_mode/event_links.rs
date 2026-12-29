@@ -6,6 +6,7 @@ use ssx_ui::game::fe::ridernet::event_entry::{Wanted, front};
 use ssx_ui::game::fe::ridernet::event_share;
 
 use super::GameUiRes;
+use super::clipboard::{Asked, SystemClipboard};
 
 // PORT(choice): once a second, one failed open of a small file each; the console had no links.
 const LOOK_S: f32 = 1.0;
@@ -15,6 +16,7 @@ struct EventLinks {
     start: Option<LinkCode>,
     receiver: Option<Receiver>,
     wait: f32,
+    copying: Option<(String, Asked<()>)>,
 }
 
 pub(super) fn register(app: &mut App, start: Option<LinkCode>) {
@@ -29,7 +31,7 @@ pub(super) fn register(app: &mut App, start: Option<LinkCode>) {
             None
         }
     };
-    app.insert_resource(EventLinks { start, receiver, wait: 0.0 });
+    app.insert_resource(EventLinks { start, receiver, wait: 0.0, copying: None });
     app.add_systems(Update, update.after(super::frame::shell_step));
 }
 
@@ -43,7 +45,7 @@ fn update(
     mut links: ResMut<EventLinks>,
     mut ui: ResMut<GameUiRes>,
     real: Res<Time<Real>>,
-    clipboard: Option<ResMut<bevy::clipboard::Clipboard>>,
+    mut clipboard: ResMut<SystemClipboard>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let ui = &mut ui.0;
@@ -63,11 +65,19 @@ fn update(
             }
         }
     }
-    if let Some(link) = ui.fe.as_mut().and_then(|fe| fe.event_share.take_copy()) {
-        let set = clipboard.map(|mut c| c.set_text(link.as_str()));
-        if let Some(Err(e)) = &set {
-            warn!("event links: the clipboard: {e}");
+    if links.copying.is_none()
+        && let Some(link) = ui.fe.as_mut().and_then(|fe| fe.event_share.take_copy())
+    {
+        let asked = clipboard.copy(link.clone());
+        links.copying = Some((link, asked));
+    }
+    let answer = links.copying.as_mut().and_then(|(_, asked)| asked.poll());
+    if let Some(answer) = answer
+        && let Some((link, _)) = links.copying.take()
+    {
+        if let Err(e) = &answer {
+            warn!("event links: the link is not in the clipboard: {e}");
         }
-        ui.fe_call(|fe, env| event_share::copied(fe, env, &link, matches!(set, Some(Ok(())))));
+        ui.fe_call(|fe, env| event_share::copied(fe, env, &link, answer.is_ok()));
     }
 }

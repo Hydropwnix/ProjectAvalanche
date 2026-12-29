@@ -1,10 +1,13 @@
-use ssx_ridernet_proto::liveevents::{EventData, Network};
+use ssx_ridernet_proto::DropKey;
+use ssx_ridernet_proto::liveevents::{EventData, EventId, Network};
 use ssx_ridernet_proto::notifications::EventInfo;
 
 use super::super::drops::STATUS_CUSTOM;
 use super::{Entry, EventCache, Frame, fill};
 
 const MAX_OFFERED: usize = ssx_ridernet_proto::association::MAX_FRIENDS;
+
+const MAX_ELSEWHERE: usize = 4 * MAX_OFFERED;
 
 // PORT(choice): DEGS + 1, the longest chain of friendships the event's own setting lets in (0 friends: 1, 1 friends of
 // friends: 2, 2 everyone connected: 3), and 1 for an event open to more than those: the service answered that the
@@ -26,6 +29,10 @@ impl EventCache {
 
     pub fn open(&mut self, event: Option<EventData>) {
         self.opened = event;
+    }
+
+    pub fn without_drop(&self, event: EventId) -> Option<(DropKey, u32)> {
+        self.elsewhere.get(&event).copied()
     }
 
     pub fn opening(&self) -> bool {
@@ -55,8 +62,16 @@ impl EventCache {
                 continue;
             }
             let source = f.drops.lookup(d.track.0);
+            if !source.valid() {
+                self.elsewhere.retain(|_, (_, ends_at)| f.now < *ends_at);
+                if self.elsewhere.len() < MAX_ELSEWHERE {
+                    self.elsewhere.insert(d.event, (d.track, d.ends_at));
+                }
+                continue;
+            }
+            self.elsewhere.remove(&d.event);
             let custom = f.drops.record(source.collection).is_some_and(|r| r.custom_status == STATUS_CUSTOM);
-            if !source.valid() || (!custom && !self.has_node(d.track.0)) {
+            if !custom && !self.has_node(d.track.0) {
                 continue;
             }
             let i = match held {

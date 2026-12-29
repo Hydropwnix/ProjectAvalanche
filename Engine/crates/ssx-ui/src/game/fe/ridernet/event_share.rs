@@ -1,3 +1,4 @@
+use ssx_ridernet_proto::DropKey;
 use ssx_ridernet_proto::event_links::{LinkCode, Share, ShareRequest};
 use ssx_ridernet_proto::liveevents::EventId;
 use ssx_ridernet_proto::online::{self, Pending, Status};
@@ -30,6 +31,8 @@ pub struct Party {
     pub code: LinkCode,
     pub riders: u32,
     pub open: bool,
+    pub drop: DropKey,
+    pub event_type: i64,
     pub plate: Option<&'static str>,
 }
 
@@ -86,8 +89,16 @@ pub fn frame(fe: &mut FrontEnd, env: &mut FeEnv, dt: f32) {
         ask(fe, env, next);
     }
     let s = &mut fe.event_share;
-    s.party = shown.and_then(|Shown { event, riders, open, plate }| {
-        s.code.filter(|(of, _)| *of == event).map(|(_, code)| Party { event, code, riders, open, plate })
+    s.party = shown.and_then(|Shown { event, riders, open, drop, event_type, plate }| {
+        s.code.filter(|(of, _)| *of == event).map(|(_, code)| Party {
+            event,
+            code,
+            riders,
+            open,
+            drop,
+            event_type,
+            plate,
+        })
     });
 }
 
@@ -96,6 +107,8 @@ struct Shown {
     event: EventId,
     riders: u32,
     open: bool,
+    drop: DropKey,
+    event_type: i64,
     plate: Option<&'static str>,
 }
 
@@ -107,7 +120,9 @@ fn joinable(fe: &mut FrontEnd, env: &FeEnv, dt: f32) -> Option<Shown> {
     let on = fe.event_share.presence && fe.ava.options.kept.show_my_event && env.ridernet.link() == Link::Connected;
     let event = fe.friend_events.current.filter(|_| on).and_then(|event| {
         let e = env.live_events.0.get(event).filter(|e| env.live_events.1 < e.ends_at)?;
-        Some(Shown { event, riders: e.players, open: e.open_to_all(), plate: invite::plate_of(fe, e.track) })
+        let event_type = fe.career.event(e.drop.key()).map_or(-1, |made| made.event_type);
+        let (drop, plate) = (e.track, invite::plate_of(fe, e.track));
+        Some(Shown { event, riders: e.players, open: e.open_to_all(), drop, event_type, plate })
     });
     let s = &mut fe.event_share;
     let dt = dt.max(0.0);

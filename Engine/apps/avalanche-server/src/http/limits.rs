@@ -11,17 +11,38 @@ pub struct Rate {
     pub burst: f64,
 }
 
-#[derive(Clone, Copy)]
-struct Bucket {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bucket {
     tokens: f64,
     at: Instant,
 }
 
 impl Bucket {
-    fn refill(&mut self, rate: Rate, now: Instant) {
+    pub(crate) fn full(rate: Rate, now: Instant) -> Self {
+        Self { tokens: rate.burst, at: now }
+    }
+
+    pub(crate) fn refill(&mut self, rate: Rate, now: Instant) {
         let gained = now.saturating_duration_since(self.at).as_secs_f64() * rate.per_second;
         self.tokens = (self.tokens + gained).min(rate.burst);
-        self.at = now;
+        self.at = self.at.max(now);
+    }
+
+    pub(crate) fn is_full(&self, rate: Rate) -> bool {
+        self.tokens >= rate.burst
+    }
+
+    pub(crate) fn peek(mut self, rate: Rate) -> Verdict {
+        self.take(rate)
+    }
+
+    pub(crate) fn take(&mut self, rate: Rate) -> Verdict {
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            Verdict::Allowed
+        } else {
+            Verdict::Limited(Duration::from_secs_f64((1.0 - self.tokens) / rate.per_second))
+        }
     }
 }
 
@@ -49,20 +70,15 @@ impl AddressLimiter {
             let rate = self.rate;
             buckets.retain(|_, b| {
                 b.refill(rate, now);
-                b.tokens < rate.burst
+                !b.is_full(rate)
             });
             if buckets.len() >= self.capacity {
                 return Verdict::Full;
             }
         }
-        let bucket = buckets.entry(key).or_insert(Bucket { tokens: self.rate.burst, at: now });
+        let bucket = buckets.entry(key).or_insert_with(|| Bucket::full(self.rate, now));
         bucket.refill(self.rate, now);
-        if bucket.tokens >= 1.0 {
-            bucket.tokens -= 1.0;
-            Verdict::Allowed
-        } else {
-            Verdict::Limited(Duration::from_secs_f64((1.0 - bucket.tokens) / self.rate.per_second))
-        }
+        bucket.take(self.rate)
     }
 
     pub fn tracked(&self) -> usize {
@@ -143,6 +159,22 @@ mod tests {
         assert_eq!(limiter.check(key(5), t0), Verdict::Full);
         assert_eq!(limiter.check(key(5), t0 + Duration::from_secs(10)), Verdict::Allowed);
         assert!(limiter.tracked() <= 4);
+    }
+
+    #[test]
+    fn an_older_check_after_a_newer_one_gives_no_time_twice() {
+        let limiter = AddressLimiter::new(Rate { per_second: 1.0, burst: 10.0 }, 4);
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_secs(5);
+        for _ in 0..10 {
+            assert_eq!(limiter.check(key(1), later), Verdict::Allowed);
+        }
+        for now in [later, t0, later, t0, later] {
+            assert!(matches!(limiter.check(key(1), now), Verdict::Limited(_)), "{:?}", now - t0);
+        }
+        let next = later + Duration::from_secs(1);
+        assert_eq!(limiter.check(key(1), next), Verdict::Allowed);
+        assert!(matches!(limiter.check(key(1), next), Verdict::Limited(_)));
     }
 
     #[test]

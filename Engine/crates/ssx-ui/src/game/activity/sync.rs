@@ -11,13 +11,14 @@ pub const SDK_ERR_NOT_CONNECTED: u32 = 0x8006_0000;
 
 // PORT(choice): the port's transport ends that have no Blaze code map to the SDK's codes they stand for: offline (no
 // connection for the request) to SDK_ERR_NOT_CONNECTED (0x80060000), an answer that breaks its type or does not fit
-// its query, and a request not in flight, to ERR_SYSTEM (0x40010000, the code the service's own refusals carry); a
-// refusal gives its Blaze code, the timeout ERR_TIMEOUT. The console's BlazeSDK handed its own connection codes; the
-// sync's handlers end the op on ERR_DISCONNECTED, ERR_TIMEOUT and SDK_ERR_NOT_CONNECTED and count any other error down.
+// its query, and a request not in flight, to ERR_SYSTEM (0x40010000, the code the service's own refusals carry). The
+// console's BlazeSDK handed its own connection codes; the sync's handlers end the op on ERR_DISCONNECTED, ERR_TIMEOUT
+// and SDK_ERR_NOT_CONNECTED and count any other error down.
 pub(crate) fn status(e: &OnlineError) -> u32 {
     match e {
         OnlineError::Refused(a) => a.code.blaze_code(),
         OnlineError::TimedOut => ssx_ridernet_proto::error::ERR_TIMEOUT,
+        OnlineError::SendFailed => ssx_ridernet_proto::error::SDK_ERR_RPC_SEND_FAILED,
         OnlineError::Offline => SDK_ERR_NOT_CONNECTED,
         OnlineError::InvalidAnswer(_) | OnlineError::UnknownRequest => ssx_ridernet_proto::error::ERR_SYSTEM,
     }

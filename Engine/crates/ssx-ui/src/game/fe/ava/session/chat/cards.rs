@@ -5,7 +5,7 @@ use ssx_ridernet_proto::liveevents::{EventData, EventId, ScoreId};
 use ssx_ridernet_proto::social::{Address, Person, Say, SendRequest};
 
 use super::channels::Channel;
-use super::rows::Row;
+use super::rows::{self, Row};
 use crate::author::escape;
 use crate::game::fe::ava::social::{self, Out};
 use crate::game::fe::ridernet::event_entry::front;
@@ -18,9 +18,14 @@ use crate::game::loc::Localization;
 // chat.
 const WHOLE: usize = 2;
 
+// PORT(choice): 8, long enough to read the prompt and to reach for the key, and then the bar is the screen's own again;
+// the card itself waits in the chat. The console had no text chat.
+const OFFERED_SECONDS: f64 = 8.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Open,
+    Here,
     Full,
     Over,
 }
@@ -34,6 +39,30 @@ pub struct Card {
 
 pub fn drop(fe: &FrontEnd, loc: &mut Localization, event: &EventData) -> String {
     event_join::drop_title(fe, loc, &Entry::from_record(event))
+}
+
+fn joinable(card: &social::Card, now: u32) -> bool {
+    card.open && !card.full && now < card.event.ends_at
+}
+
+pub fn joins(fe: &FrontEnd, env: &FeEnv, event: Option<EventId>) -> Option<EventId> {
+    event
+        .filter(|event| Some(*event) != fe.friend_events.current)
+        .filter(|event| fe.ava.social.cards.get(event).is_some_and(|card| joinable(card, env.live_events.1)))
+}
+
+// PORT(choice): one key for one card, the newest, which names the key on itself; another card is joined with Enter on
+// its line. Over a ride the closed chat offers none: nothing on the HUD would say so, and a press would ask in the
+// middle of the run whether to leave it. The console had no text chat.
+pub fn offered(fe: &FrontEnd, env: &FeEnv, rows: Option<&[Row]>) -> Option<EventId> {
+    match rows {
+        Some(rows) => rows.iter().rev().find_map(|r| joins(fe, env, r.card)),
+        None => rows::read(fe)
+            .into_iter()
+            .rev()
+            .take_while(|(l, _)| fe.time - l.at < OFFERED_SECONDS)
+            .find_map(|(l, info)| joins(fe, env, info.filter(|_| !l.own).and_then(|i| i.card))),
+    }
 }
 
 fn made(fe: &FrontEnd, env: &mut FeEnv, card: &social::Card) -> Card {
@@ -61,8 +90,10 @@ fn made(fe: &FrontEnd, env: &mut FeEnv, card: &social::Card) -> Card {
         event_join::labelled(loc, "TXT_LIVEEVENT_EVENT_OPEN_TO", &to),
         event_join::labelled(loc, "TXT_LIVEEVENT_NUM_USERS_LABEL", &riders),
     ];
+    let here = fe.friend_events.current == Some(card.event.event);
     let state = match (over, card.full) {
         (true, _) => State::Over,
+        (false, _) if here => State::Here,
         (false, true) => State::Full,
         (false, false) => State::Open,
     };
@@ -81,20 +112,26 @@ pub fn whole(fe: &FrontEnd, env: &mut FeEnv, rows: &[Row]) -> BTreeMap<EventId, 
     out
 }
 
-pub fn markup(loc: &mut Localization, card: &Card, title: &str, notice: &str, button: &str) -> String {
-    let there = card.state == State::Open;
+pub fn markup(loc: &mut Localization, card: &Card, key: Option<&str>, [title, notice, button]: [&str; 3]) -> String {
+    let there = matches!(card.state, State::Open | State::Here);
     let line = |colour: &str, text: &str| format!("<br><font color=\"{colour}\">{}</font>", escape(text));
-    let (key, last) = match card.state {
-        State::Open => ("TXT_AVA_CARD_JOIN", button),
-        State::Full => ("TXT_AVA_CARD_FULL", notice),
-        State::Over => ("TXT_AVA_CARD_OVER", notice),
+    let (word, last) = match card.state {
+        State::Open => (Some("TXT_AVA_CARD_JOIN"), button),
+        State::Here => (None, button),
+        State::Full => (Some("TXT_AVA_CARD_FULL"), notice),
+        State::Over => (Some("TXT_AVA_CARD_OVER"), notice),
     };
     let mut out = line(if there { title } else { notice }, &card.drop);
     for fact in &card.facts {
         out.push_str(&line(notice, fact));
     }
-    let word = loc.text(key);
-    out.push_str(&line(last, &if there { format!("[ {word} ]") } else { word }));
+    let Some(word) = word.map(|w| loc.text(w)) else { return out };
+    let shown = match key {
+        _ if !there => word,
+        Some(key) => format!("[ {word} ({key}) ]"),
+        None => format!("[ {word} ]"),
+    };
+    out.push_str(&line(last, &shown));
     out
 }
 
@@ -102,6 +139,16 @@ pub fn quick_join(fe: &mut FrontEnd, event: EventId) {
     let Some(card) = fe.ava.social.cards.get(&event) else { return };
     let record = card.event.clone();
     front::want_record(fe, record);
+}
+
+pub fn join_offered(fe: &mut FrontEnd, env: &mut FeEnv) -> bool {
+    let free = fe.popups.stack.is_empty() && !fe.movie_queued();
+    let Some(event) = fe.ava.session.chat.join().filter(|_| free) else { return false };
+    super::close_entries(fe, env);
+    fe.ava.session.chat.picked = None;
+    fe.note(format!("chat: Quick Join's key: event {}", event.get()));
+    quick_join(fe, event);
+    true
 }
 
 pub fn own_event(fe: &FrontEnd, env: &FeEnv) -> Option<EventId> {

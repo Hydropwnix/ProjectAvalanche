@@ -31,6 +31,7 @@ const ALT_ENTER: &str = "TXT_AVA_MODS_GAME_ALT_ENTER";
 const SKIP: &str = "TXT_AVA_MODS_GAME_SKIP";
 const CHAT: &str = "TXT_AVA_MODS_GAME_CHAT";
 const QUICK_CHAT: &str = "TXT_AVA_MODS_GAME_QUICK_CHAT";
+const QUICK_JOIN: &str = "TXT_AVA_MODS_GAME_QUICK_JOIN";
 
 type KeyRow = (KeyCode, &'static str, &'static str, &'static [&'static str]);
 
@@ -49,7 +50,7 @@ const KEYS: &[KeyRow] = &[
     (KeyCode::Digit3, "3", "3", &[]), (KeyCode::Digit4, "4", "4", &[]), (KeyCode::Digit5, "5", "5", &[]),
     (KeyCode::Digit6, "6", "6", &[]), (KeyCode::Digit7, "7", "7", &[]), (KeyCode::Digit8, "8", "8", &[]),
     (KeyCode::Digit9, "9", "9", &[]),
-    (KeyCode::F1, "f1", "F1", &[SKIP]), (KeyCode::F2, "f2", "F2", &[]), (KeyCode::F3, "f3", "F3", &[]),
+    (KeyCode::F1, "f1", "F1", &[SKIP, QUICK_JOIN]), (KeyCode::F2, "f2", "F2", &[]), (KeyCode::F3, "f3", "F3", &[]),
     (KeyCode::F4, "f4", "F4", &[]), (KeyCode::F5, "f5", "F5", &[]), (KeyCode::F6, "f6", "F6", &[]),
     (KeyCode::F7, "f7", "F7", &[]), (KeyCode::F8, "f8", "F8", &[]), (KeyCode::F9, "f9", "F9", &[MONITOR]),
     (KeyCode::F10, "f10", "F10", &[]), (KeyCode::F11, "f11", "F11", &[]), (KeyCode::F12, "f12", "F12", &[]),
@@ -97,7 +98,7 @@ const PADS: &[PadRow] = &[
     (GamepadButton::Select, "pad:back", "TXT_AVA_MODS_PAD_BACK", &[BACK]),
     (GamepadButton::Start, "pad:start", "TXT_AVA_MODS_PAD_START", &[START]),
     (GamepadButton::Mode, "pad:guide", "TXT_AVA_MODS_PAD_GUIDE", &[]),
-    (GamepadButton::LeftThumb, "pad:ls", "TXT_AVA_MODS_PAD_LS", &[QUICK_CHAT]),
+    (GamepadButton::LeftThumb, "pad:ls", "TXT_AVA_MODS_PAD_LS", &[QUICK_CHAT, QUICK_JOIN]),
     (GamepadButton::RightThumb, "pad:rs", "TXT_AVA_MODS_PAD_RS", &[RCLICK, SEARCH]),
     (GamepadButton::DPadUp, "pad:up", "TXT_AVA_MODS_PAD_UP", &[DPAD]),
     (GamepadButton::DPadDown, "pad:down", "TXT_AVA_MODS_PAD_DOWN", &[DPAD]),

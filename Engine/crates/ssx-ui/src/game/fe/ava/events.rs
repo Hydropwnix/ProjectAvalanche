@@ -4,6 +4,7 @@ use super::bounded;
 use super::maps::Window;
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
+use crate::game::event_riders::glue::here;
 use crate::game::fe::ridernet::event_join;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd};
 use crate::game::liveevents::cache::{Entry, EventCache};
@@ -118,6 +119,12 @@ fn read(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.publish.extend(ALL.map(String::from));
 }
 
+pub fn numbers_changed(fe: &mut FrontEnd) {
+    if fe.ava.events.active {
+        fe.publish.extend([DP_ROWS, DP_DETAILS].map(String::from));
+    }
+}
+
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
     if !fe.ava.events.active {
         return;
@@ -200,6 +207,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                 ("colDrop", "TXT_AVA_EVENTS_COL_DROP"),
                 ("colTime", "TXT_AVA_EVENTS_COL_TIME"),
                 ("colRiders", "TXT_AVA_EVENTS_COL_RIDERS"),
+                ("colHere", "TXT_AVA_EVENTS_COL_HERE"),
                 ("colFee", "TXT_AVA_EVENTS_COL_FEE"),
             ] {
                 let text = loc.text(key);
@@ -213,7 +221,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             set(cx, &o, "empty", Value::str(&empty));
             let refusal = selected.and_then(refused);
             let status = match (refusal, v.rows.len()) {
-                (Some(why), _) => loc.text(why.text()),
+                (Some(why), _) => why.text(loc),
                 (None, n) => count_text(loc, n),
             };
             set(cx, &o, "status", Value::str(&status));
@@ -230,9 +238,17 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                 let o = Value::Object(cx.new_object());
                 let [time, riders, fee] = event_join::facts(loc, e, v.now);
                 let (event, drop) = (owner(fe, loc, r, false), event_join::drop_title(fe, loc, e));
-                for (k, text) in
-                    [("strEvent", event), ("strDrop", drop), ("strTime", time), ("strRiders", riders), ("strFee", fee)]
-                {
+                // PORT(choice): how many are there now in a column of its own beside those who entered, empty where
+                // nobody is, so the events with riders stand out; the console had no such list.
+                let here = fe.event_riders.list.of(e.event).map_or_else(String::new, |n| loc.currency(n.into(), false));
+                for (k, text) in [
+                    ("strEvent", event),
+                    ("strDrop", drop),
+                    ("strTime", time),
+                    ("strRiders", riders),
+                    ("strHere", here),
+                    ("strFee", fee),
+                ] {
                     set(cx, &o, k, Value::str(&text));
                 }
                 set(cx, &o, "bEnabled", Value::Bool(refused(r).is_none()));
@@ -253,6 +269,10 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             let cost = match e.joined {
                 true => loc.text("TXT_AVA_EVENTS_JOINED"),
                 false => event_join::labelled(loc, event_join::FEE_LABEL, &fee),
+            };
+            let riders = match fe.event_riders.list.of(e.event) {
+                Some(n) => format!("{riders} \u{2022} {}", here(loc, n)),
+                None => riders,
             };
             let mut about = vec![
                 event_join::labelled(loc, event_join::TIME_LABEL, &time),

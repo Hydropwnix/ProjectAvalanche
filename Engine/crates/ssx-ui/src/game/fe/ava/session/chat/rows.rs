@@ -2,6 +2,7 @@ use ssx_ridernet_proto::liveevents::EventId;
 
 use super::channels::Channel;
 use super::{By, FADE_SECONDS, Line};
+use crate::game::event_riders::said::Said;
 use crate::game::fe::FrontEnd;
 use crate::game::fe::ava::chat_settings::RideLines;
 use crate::game::fe::ava::social::Info;
@@ -10,6 +11,9 @@ use crate::game::fe::ava::social::Info;
 // pushes the riders' own lines away. The console had no text chat.
 const GLOBAL_EVERY_S: f64 = 3.0;
 const GLOBAL_ROWS: usize = 2;
+// PORT(choice): half of the four at most, as the Global lines: they never fill what the riders write in. The console
+// had no text chat.
+const RIDERS_ROWS: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineId {
@@ -27,6 +31,7 @@ pub struct Row {
     pub alpha: u8,
     pub time: String,
     pub card: Option<EventId>,
+    pub riders: Option<Said>,
 }
 
 pub type Kept<'a> = (&'a Line, Option<&'a Info>);
@@ -45,12 +50,26 @@ pub struct How {
 
 pub fn read(fe: &FrontEnd) -> Vec<Kept<'_>> {
     let (session, social) = (&fe.ava.session, &fe.ava.social);
-    let hidden = |l: &Line| l.from.is_some_and(|k| session.muted(&k) || social.hides(&k));
-    let ride = session.chat.lines.iter().map(|l| (l, None));
-    let mut lines: Vec<Kept<'_>> = ride.chain(social.lines.iter().map(|k| (&k.line, Some(&k.info)))).collect();
-    lines.retain(|(l, _)| !hidden(l));
-    lines.sort_by(|a, b| a.0.at.total_cmp(&b.0.at));
-    lines
+    let (events, joins) = (fe.ava.options.kept.chat.shared_events, fe.ava.options.kept.chat.joins);
+    let hides = |k: &[u8; 8]| session.muted(k) || social.hides(k);
+    let hidden = |l: &Line| match &l.riders {
+        Some(said) => !joins || !said.tells(hides),
+        None => l.from.is_some_and(|k| hides(&k)),
+    };
+    let mut number = 0;
+    let ride = session.chat.lines.iter().map(|l| {
+        number = l.room.as_ref().map_or(number, |(line, _)| line.line);
+        (number, (l, None))
+    });
+    let others = social.lines.iter().map(|k| (k.info.number, (&k.line, Some(&k.info))));
+    let mut lines: Vec<(u64, Kept<'_>)> = ride.chain(others).collect();
+    lines.retain(|&(_, (l, info))| !hidden(l) && (events || !shared_with_all(l, info)));
+    lines.sort_by(|(m, (a, _)), (n, (b, _))| a.at.total_cmp(&b.at).then(m.cmp(n)));
+    lines.into_iter().map(|(_, kept)| kept).collect()
+}
+
+fn shared_with_all(l: &Line, info: Option<&Info>) -> bool {
+    l.channel == Some(Channel::Global) && !l.own && info.is_some_and(|i| i.card.is_some())
 }
 
 // PORT(choice): a tab shows its channel's lines alone, the port's notices and the whispers in every one, so a whisper
@@ -89,14 +108,18 @@ pub fn visible(
     how: How,
 ) -> Vec<Row> {
     let alpha = |l: &Line| ((seconds - (now - l.at)) / FADE_SECONDS * 10.0).ceil().clamp(0.0, 10.0) as u8 * 10;
-    let mut global = 0;
+    let (mut global, mut riders) = (0, 0);
     let mut rows: Vec<Row> = lines
         .iter()
         .rev()
         .filter(|(l, _)| {
-            let counted = matches!(view, View::Ride(_)) && l.channel == Some(Channel::Global);
-            global += usize::from(counted);
-            !counted || global <= GLOBAL_ROWS
+            let (rows, most) = match (view, l.channel) {
+                (View::Ride(_), _) if l.riders.is_some() => (&mut riders, RIDERS_ROWS),
+                (View::Ride(_), Some(Channel::Global)) => (&mut global, GLOBAL_ROWS),
+                _ => return true,
+            };
+            *rows += 1;
+            *rows <= most
         })
         .skip(back)
         .take(count)
@@ -110,6 +133,7 @@ pub fn visible(
             alpha: alpha(l),
             time: if how.times { time_of_day(now - l.at) } else { String::new() },
             card: info.and_then(|i| i.card),
+            riders: l.riders.clone(),
         })
         .collect();
     rows.reverse();

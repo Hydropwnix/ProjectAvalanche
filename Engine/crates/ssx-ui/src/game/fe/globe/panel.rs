@@ -1,11 +1,15 @@
 use ssx_assets::career::DropType;
 use ssx_assets::career::profile::DropState;
+use ssx_ridernet_proto::liveevents::EventSetting;
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::fe::{FeEnv, FrontEnd};
+use crate::game::liveevents::screen::Rules;
 use crate::game::plain::Plain;
 use crate::game::values::{DropPanel, UiValue};
+
+mod restrictions;
 
 pub const DROP_PANEL: u16 = 0xB8;
 const PURCHASED_ANIM_KEY: u16 = 0xB9;
@@ -150,24 +154,28 @@ pub fn write(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
 fn live_event_panel(fe: &FrontEnd, env: &mut FeEnv, drop: u32, custom_status: i64, p: &mut DropPanel) {
     use crate::game::hud::eventtimer::{SHOW_SPONSOR, SPONSOR_IMAGE};
     let handle = crate::game::liveevents::drops::fe_lookup(&fe.career, &fe.quick_track.made, drop);
+    let tu302 = fe.executable.runs_head_to_head();
     let cache = &*env.live_events.0;
+    let mut rules = Rules::default();
     if let Some(entry) = cache.generated_entry(&handle, DropType::Custom) {
+        rules = Rules::of(entry);
         if let Some(images) = cache.presentations.get(&entry.presentation) {
             p.icon = images.icon.clone();
             p.panel_type = 1;
             env.values.set_str(SPONSOR_IMAGE, images.icon.clone());
         }
-        p.friends_in_event = entry.friends_competing.cast_signed();
+        let head_to_head = tu302 && entry.settings.contains(EventSetting::HeadToHead);
+        p.friends_in_event = if head_to_head { 0 } else { entry.friends_competing.cast_signed() };
         p.friends_in_event_text = p.friends_in_event.to_string();
     }
     if custom_status == crate::game::liveevents::drops::STATUS_CUSTOM {
         p.custom_seed = true;
         p.custom_events_title = env.loc.text("TXT_LIVE_EVENT_CUSTOM_EVENTS");
-        let tu302 = fe.executable.runs_head_to_head();
         let events = crate::game::liveevents::screen::sums::drop_sums(env.live_events.0, drop, tu302).events;
         p.active_custom_events = env.loc.format("TXT_NUM_ACTIVE_CUSTOM_EVENTS", &[&events.to_string()]);
     } else {
         env.values.set_bool(SHOW_SPONSOR, false);
+        restrictions::write(env.loc, &rules, tu302, p);
     }
 }
 

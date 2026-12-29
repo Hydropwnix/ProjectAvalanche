@@ -71,6 +71,7 @@ fn receive(fe: &mut FrontEnd, loc: &mut Localization, line: SocialLine, me: ssx_
             at,
             room: None,
             masked: None,
+            riders: None,
         },
     };
     let hidden = fe.ava.social.hides(&key);
@@ -80,6 +81,7 @@ fn receive(fe: &mut FrontEnd, loc: &mut Localization, line: SocialLine, me: ssx_
     if !social.keep(kept) {
         return;
     }
+    let shared = card.is_some();
     if let Some(event) = card {
         social.card(*event);
     }
@@ -96,7 +98,7 @@ fn receive(fe: &mut FrontEnd, loc: &mut Localization, line: SocialLine, me: ssx_
         }
     }
     if new && !own && !hidden {
-        social.count_unread(channel);
+        social.count_unread(channel, shared);
         if channel == Channel::Whisper && fe.time - fe.ava.social.sounded >= SOUND_EVERY_S {
             fe.ava.social.sounded = fe.time;
             fe.play_sound(WHISPER_SOUND);

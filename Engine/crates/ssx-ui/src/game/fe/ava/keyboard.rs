@@ -124,6 +124,7 @@ pub enum LineKey {
     Newer,
     Up,
     Down,
+    More,
 }
 
 const MAX_LINE_KEYS: usize = 32;
@@ -140,6 +141,7 @@ pub struct Keyboard {
     pub password: bool,
     pub line: bool,
     pub line_keys: Vec<LineKey>,
+    pub picking: bool,
     pub left: String,
     pub request: Option<TextRequest>,
     pub note: String,
@@ -216,6 +218,7 @@ impl Keyboard {
         self.password = req.password;
         self.line = req.line;
         self.line_keys.clear();
+        self.picking = false;
         self.left.clear();
         for c in req.initial.chars() {
             self.insert(c);
@@ -403,6 +406,9 @@ pub fn text_input(fe: &mut FrontEnd, env: &mut FeEnv, input: TextInput) {
         TextInput::Enter => close(fe, env, true),
         TextInput::Escape => close(fe, env, false),
         TextInput::Line(key) => line_key(&mut fe.ava.keyboard, key),
+        TextInput::Right if fe.ava.keyboard.line && fe.ava.keyboard.picking => {
+            line_key(&mut fe.ava.keyboard, LineKey::More);
+        }
         i => {
             edit(&mut fe.ava.keyboard, i);
             fe.publish.push(DP.into());

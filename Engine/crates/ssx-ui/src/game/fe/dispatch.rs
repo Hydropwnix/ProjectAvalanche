@@ -56,6 +56,7 @@ impl FrontEnd {
         match provider {
             "pausemenu" => pause::deactivate(self, env),
             "equipment" => equipment::deactivate(self),
+            "equipmentloading" => loading::destroy(env),
             "postracemenu" => postrace::deactivate(self),
             "settings" => settings::deactivate(self),
             "tutorialpausemenu" => tutorial_pause::deactivate(self),

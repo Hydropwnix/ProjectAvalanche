@@ -3,6 +3,9 @@ use std::collections::{BTreeSet, VecDeque};
 use super::*;
 use crate::game::fe::ava::chat_settings::RideLines;
 
+mod riders;
+mod sizes;
+
 fn line(name: &str, text: &str, from: Option<u8>, at: f64) -> Line {
     let channel = (!name.is_empty()).then_some(Channel::Server);
     Line {
@@ -15,7 +18,13 @@ fn line(name: &str, text: &str, from: Option<u8>, at: f64) -> Line {
         at,
         room: None,
         masked: None,
+        riders: None,
     }
+}
+
+pub(super) fn said(fe: &FrontEnd, loc: &mut Localization) -> Vec<String> {
+    let items = items(loc, &fe.ava.session.chat.shown);
+    items.into_iter().map(|i| crate::text::isolate::strip(&i.body).to_string()).collect()
 }
 
 fn riding(lines: &VecDeque<Line>, muted: &BTreeSet<[u8; 8]>, count: usize, now: f64) -> Vec<Row> {
@@ -127,6 +136,7 @@ fn row(by: By, name: &str) -> Row {
         alpha: 100,
         time: String::new(),
         card: None,
+        riders: None,
     }
 }
 
@@ -190,7 +200,8 @@ fn a_row_is_one_run_and_its_text_no_markup() {
         let html = format!("{}{}", i.head, i.tail);
         assert_eq!(html.matches("<font").count(), html.matches("</font>").count(), "{html}");
     }
-    let foot = |left| Foot::Entry { channel: Some(Channel::Event), text: "hi_".into(), left, empty: false };
+    let foot =
+        |left| Foot::Entry { channel: Some(Channel::Event), text: "hi_".into(), left, empty: false, picks: false };
     for (left, counted) in [(41, None), (40, Some(NOTICE)), (10, Some(WARNING))] {
         let shown = Shown { open: true, foot: foot(left), ..shown.clone() };
         let made = items(&mut loc, &shown);
@@ -241,7 +252,7 @@ fn a_player_s_text_is_drawn_as_typed() {
         let row = Row { channel: Some(Channel::Event), text: said.clone(), ..self::row(By::Own, &said) };
         let shown = Shown { rows: vec![row], ..Shown::default() };
         let made = items(&mut loc, &shown);
-        let html = crate::game::port::feed::row_html(&made[0].head, &made[0].body, &made[0].tail);
+        let html = crate::game::port::feed::row_html(made[0].size.into(), &made[0].head, &made[0].body, &made[0].tail);
         let opts = HtmlOptions { multiline: true, ..HtmlOptions::default() };
         let read = read_html(&html, &plain, &ParaFormat::default(), &opts);
         let [line] = read.paragraphs.as_slice() else { panic!("{html}: {read:?}") };
@@ -346,12 +357,11 @@ fn a_typed_line_is_a_line_or_a_command() {
 }
 
 #[test]
-fn the_drawer_has_a_pill_and_tabs() {
+fn the_drawer_has_tabs_and_closed_it_is_nothing() {
     let mut loc = Localization::empty(crate::game::loc::Language::English);
-    let closed = |n| Shown { menu: true, foot: Foot::Pill(n), ..Shown::default() };
-    let pill = |loc: &mut Localization, n| items(loc, &closed(n)).remove(0).head;
-    assert!(!pill(&mut loc, 0).contains(WARNING));
-    assert!(pill(&mut loc, 7).contains(">7<") && pill(&mut loc, 1000).contains("99+"));
+    for closed in [Shown { menu: true, ..Shown::default() }, Shown { beside: true, ..Shown::default() }] {
+        assert!(items(&mut loc, &closed).is_empty(), "{closed:?}");
+    }
     let tabs = vec![(Channel::Global, true, 0), (Channel::Friends, false, 3), (Channel::Whisper, false, 0)];
     let open = Shown { menu: true, open: true, tabs, partner: "<b>x".into(), ..Shown::default() };
     let head = items(&mut loc, &open).remove(0).head;
@@ -399,9 +409,111 @@ fn the_ports_own_texts_pass_the_filter() {
 fn the_drawer_stands_over_the_events_box() {
     let view = include_str!("../../../../../../../../assets/fe/views/ava_feedevents.json");
     let view: serde_json::Value = serde_json::from_str(view).expect("the view");
-    let children = view["symbols"][0]["children"].as_array().expect("the box's children");
-    let panel = children.iter().find(|c| c["instance"] == "mcPanel").expect("the panel");
-    let top = panel["y"].as_f64().expect("its place");
+    let children = |k: usize| view["symbols"][k]["children"].as_array().expect("children");
+    let y = |k: usize, name: &str| {
+        let child = children(k).iter().find(|c| c["instance"] == name).expect("the clip");
+        child["y"].as_f64().expect("its place")
+    };
+    let top = y(1, "mcBox") + y(0, "mcPanel").min(y(0, "mcHomePanel"));
     assert!(BOTTOM_MENU_OVER_EVENTS + 6.0 < top, "{top}");
     const { assert!(TOP_MENU < BOTTOM_MENU_OVER_EVENTS && BOTTOM_MENU_OVER_EVENTS < BOTTOM_MENU) };
+}
+
+#[test]
+fn the_empty_entry_names_the_picking_key_and_the_picked_lines_keys() {
+    let mut loc = Localization::empty(crate::game::loc::Language::English);
+    for (key, text) in crate::game::port::builtin_strings().expect("the port's strings") {
+        loc.add_port_string(&key, &text).expect("a port string");
+    }
+    let event = ssx_ridernet_proto::liveevents::EventId::new(7).expect("an id");
+    let id = LineId::RiderNet(1);
+    let mut hint = |picks, menu, picked: Option<Row>, picked_joins| {
+        let foot = Foot::Entry { channel: Some(Channel::Global), text: "_".into(), left: 200, empty: true, picks };
+        let shown = Shown {
+            open: true,
+            menu,
+            picked: picked.as_ref().and_then(|r| r.id),
+            picked_joins,
+            rows: picked.into_iter().collect(),
+            foot,
+            ..Shown::default()
+        };
+        crate::text::isolate::strip(&items(&mut loc, &shown).pop().expect("the entry").tail)
+    };
+    assert!(!hint(false, true, None, false).contains("Up"), "no line to pick, no key for it");
+    assert!(hint(true, true, None, false).contains("Up picks a line, Tab: channel, Esc closes"));
+    assert!(hint(true, false, None, false).contains("Enter sends, Up picks a line, Esc closes"));
+    let line = |by, card: bool| Some(Row { id: Some(id), card: card.then_some(event), ..row(by, "P") });
+    let other = By::Player([1; 8]);
+    assert!(hint(true, true, line(other, false), false).contains("Enter opens this message"));
+    assert!(hint(true, true, line(other, true), true).contains("Enter: Quick Join, Right: player"));
+    assert!(hint(true, true, line(other, true), false).contains("Enter opens this message"));
+    let own = hint(true, true, line(By::Own, true), true);
+    assert!(own.contains("Enter: Quick Join") && !own.contains("Right"), "{own:?}");
+}
+
+#[test]
+fn a_cards_last_line_says_what_can_be_done() {
+    let mut loc = Localization::empty(crate::game::loc::Language::English);
+    for (key, text) in crate::game::port::builtin_strings().expect("the port's strings") {
+        loc.add_port_string(&key, &text).expect("a port string");
+    }
+    let mut last = |state, key| {
+        let card = cards::Card { drop: "Drop".into(), facts: ["one".into(), "two".into()], state };
+        let lines = cards::markup(&mut loc, &card, key, [TEXT, NOTICE, BUTTON]);
+        let last = lines.rsplit("<br>").next().expect("a line");
+        last.split(['<', '>']).nth(2).expect("its text").to_string()
+    };
+    assert_eq!(last(cards::State::Open, Some("F1")), "[ Quick Join (F1) ]");
+    assert_eq!(last(cards::State::Open, None), "[ Quick Join ]");
+    assert_eq!(last(cards::State::Here, None), "two");
+    assert_eq!(last(cards::State::Full, Some("F1")), "This event is full");
+    assert_eq!(last(cards::State::Over, None), "This event is over");
+}
+
+#[test]
+fn a_click_of_the_stick_is_quick_join_and_holding_it_the_chat() {
+    let play = |frames: &[(bool, bool, bool)], dt: f32| {
+        let mut stick = StickClick::default();
+        frames.iter().filter_map(|&(down, went, tilted)| stick.step(down, went, tilted, dt)).collect::<Vec<_>>()
+    };
+    let (press, hold, up) = ((true, true, false), (true, false, false), (false, false, false));
+    let held = |n: usize| [vec![press], vec![hold; n], vec![up; 3]].concat();
+    let frame = 1.0 / 60.0;
+    assert_eq!(play(&held(6), frame), [StickPress::Clicked]);
+    assert_eq!(play(&held(18), frame), [], "0.3 s: let go too soon for the chat, too late for a click");
+    assert_eq!(play(&held(40), frame), [StickPress::Held], "once, and no click at its end");
+    assert_eq!(play(&[(false, true, false), up], frame), [StickPress::Clicked]);
+    assert_eq!(play(&[press, (true, false, true), hold, up], frame), [], "the stick steered");
+    assert_eq!(play(&[(true, true, true), (true, false, true)], 0.5), [StickPress::Held], "a hold may tilt it");
+    assert_eq!(play(&[up; 5], frame), []);
+}
+
+#[test]
+fn the_closed_lines_room_is_the_views_at_every_text_size() {
+    use crate::game::fe::ava::chat_settings::{Choice, TextSize};
+    let view: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../../../../assets/fe/views/ava_chat.json")).expect("the view");
+    let symbols = view["symbols"].as_array().expect("symbols");
+    let row = symbols.iter().find(|s| s["name"] == "AvaChatLine").expect("the row")["children"].as_array().unwrap();
+    let field = row.iter().find(|c| c["instance"] == "txtLine").expect("its text");
+    let left = field["x"].as_f64().unwrap() + 2.0;
+    assert_eq!(field["text"]["width"].as_f64().unwrap() + 2.0 * left, LINE_WIDTH);
+    let feed = &view["logic"]["feeds"][0];
+    assert_eq!((feed["gap"].as_f64(), feed["bottom"].as_f64()), (Some(ROW_GAP), Some(BOTTOM)));
+    assert_eq!(feed["panel"]["margin"].as_f64(), Some(PANEL_MARGIN));
+
+    let measured = [(TextSize::Small, 206.5), (TextSize::Normal, 230.0), (TextSize::Large, 270.6)];
+    for (size, _, _) in TextSize::ALL {
+        for banner in ["", "Round 2"] {
+            let mut shown = Shown { banner: banner.into(), ..Shown::default() };
+            shown.settings.text_size = *size;
+            let (lines, panel) = (shown.lines(), shown.panel());
+            assert_eq!(f64::from(lines.y1), BOTTOM);
+            assert!(lines.y0 >= panel.y0 && lines.y1 <= panel.y1, "{size:?}, {banner:?}: {lines:?} in {panel:?}");
+            if let Some((_, high)) = measured.iter().find(|(s, _)| s == size && banner.is_empty()) {
+                assert!((f64::from(lines.y1 - lines.y0) - high).abs() < 2.5, "{size:?}: {lines:?}, measured {high}");
+            }
+        }
+    }
 }

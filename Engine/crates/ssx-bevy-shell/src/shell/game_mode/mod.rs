@@ -34,6 +34,8 @@ mod benchmark;
 // contributors' additions (round scriptprs1, from PR #142): the menu keys a package holds
 mod capture;
 mod check;
+// the computer's clipboard (round rnclipboard1)
+mod clipboard;
 // the window's modes (round display1)
 mod display;
 mod event_links;
@@ -1309,6 +1311,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     achievement_notice::register(&mut app, &a.big_root);
     // Discord Rich Presence (round drp1): its thread and its system, or nothing at all when off
     presence::register(&mut app, a.discord_presence);
+    app.init_resource::<clipboard::SystemClipboard>();
     event_links::register(&mut app, a.event_link);
     // the network session's hooks for the frame (the browser's requests, a session's end) and where it writes the
     // round the presence reads: after the frame, before the presence

@@ -1,8 +1,10 @@
 use ssx_ridernet_proto::chat::Body;
-use ssx_ridernet_proto::heat::PlayerState;
 
 use super::{Heard, Place};
 use crate::game::GameUi;
+use crate::game::event_riders::glue::{greet, told};
+use crate::game::event_riders::said::What;
+use crate::game::fe::ava::hud_layout::EXAMPLES_ON;
 use crate::game::fe::ava::session::chat::channels::Channel;
 use crate::game::fe::ava::session::{ChatOut, chat};
 use crate::game::fe::screens::id;
@@ -32,6 +34,11 @@ impl GameUi {
             let now = fe.time;
             let notice = |fe: &mut crate::game::fe::FrontEnd, text: String| fe.ava.session.chat.notice(text, now);
             match item {
+                Heard::Here(room, riders) => told(fe, room, What::Here, &riders),
+                Heard::Changed { room, joined, left } => {
+                    told(fe, room, What::Joined, &joined);
+                    told(fe, room, What::Left, &left);
+                }
                 Heard::Line(line) => {
                     let own = me == Some(line.line.from);
                     chat::receive_room(fe, &mut self.loc, &line, own);
@@ -72,12 +79,7 @@ impl GameUi {
         }
         let live = &self.live_events;
         let event = live.entered_event()?;
-        let heat = &live.heat;
-        let riding = live.head_to_head()
-            && heat.heat != u32::MAX
-            && heat.ended != Some(heat.heat)
-            && heat.local != PlayerState::Quit.value();
-        Some(Place { event, heat: riding.then_some(heat.heat) })
+        Some(Place { event, heat: live.riding_heat() })
     }
 
     fn ridernet_chat_layer(&mut self, open: Option<ssx_ridernet_proto::liveevents::EventId>) {
@@ -105,6 +107,9 @@ impl GameUi {
                 self.fe_call(chat::close_entries);
             }
             self.nav.raise(chat::DISABLE);
+            if self.hud_editor_open() {
+                self.nav.raise(EXAMPLES_ON);
+            }
         }
         let Some(fe) = self.fe.as_mut() else { return };
         if ours {
@@ -120,6 +125,7 @@ impl GameUi {
         chat::offer(fe);
         if ours && up && !before.up && !menus {
             chat::over_hud(fe, now);
+            greet(fe);
         }
         if up && !before.up {
             fe.note(format!("chat: RiderNet's layer comes{}", if menus { " (the menus)" } else { "" }));

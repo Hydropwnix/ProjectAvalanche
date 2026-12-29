@@ -297,7 +297,9 @@ impl Scripted {
                 } else if path == ssx_ridernet_proto::session::PATH {
                     (200, br#"{"id":7,"name":"frosty"}"#.to_vec())
                 } else {
-                    (404, Vec::new())
+                    let unknown =
+                        ssx_ridernet_proto::ErrorAnswer::new(ssx_ridernet_proto::Refusal::NotFound, "no such path");
+                    (404, unknown.to_json().expect("the error answer encoded"))
                 };
                 let reply =
                     format!("HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());

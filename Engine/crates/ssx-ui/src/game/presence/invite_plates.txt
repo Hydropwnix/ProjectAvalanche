@@ -19,6 +19,10 @@ himalayas-chomo-lonzo
 himalayas-lhotse
 himalayas-makalu
 himalayas-mount-everest
+japan
+japan-mount-fuji
+mount-eddie
+mount-eddie-eddie-s-peak
 new-zealand
 new-zealand-aoraki
 new-zealand-mount-tasman

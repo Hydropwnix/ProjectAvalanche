@@ -716,6 +716,32 @@
       }
     },
     {
+      "parent": "eventtimer",
+      "state": {
+        "name": "eventtimer_example",
+        "onEnter": [
+          ["loadView", ["eventtimer"]]
+        ],
+        "onExit": [
+          ["unloadView", ["eventtimer"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_hud_examples_off",
+            "targets": ["eventtimer_off"]
+          },
+          {
+            "event": "eventtimer_enable",
+            "targets": ["eventtimer_on"]
+          },
+          {
+            "event": "eventtimer_disable",
+            "targets": ["eventtimer_off"]
+          }
+        ]
+      }
+    },
+    {
       "parent": "root",
       "state": {
         "name": "AvaModsNotice",
@@ -948,6 +974,13 @@
       "transition": {
         "event": "ava_hud_examples_on",
         "targets": ["hint_example"]
+      }
+    },
+    {
+      "state": "eventtimer_off",
+      "transition": {
+        "event": "ava_hud_examples_on",
+        "targets": ["eventtimer_example"]
       }
     },
     {

@@ -1,7 +1,9 @@
 mod activity;
+mod batch;
 mod bigworld;
 mod errors;
 mod event_links;
+mod event_riders;
 mod events;
 mod feed;
 mod friend_events;

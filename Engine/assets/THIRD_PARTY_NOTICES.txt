@@ -12,7 +12,7 @@ none of its data.
 
 Generated from Cargo.lock by Engine/tools/notices/notices.py; do not edit by hand.
 
-618 packages.
+622 packages.
 
 ====================================================================================================
 INDEX
@@ -154,7 +154,7 @@ clap 4.6.7 — MIT
 clap_builder 4.6.7 — MIT
 clap_derive 4.6.7 — MIT
 clap_lex 1.1.1 — MIT
-clipboard-win 5.4.1 — BSL-1.0
+clipboard-win 5.4.3 — BSL-1.0
 CMU Graphics Lab Motion Capture Database mocap.cs.cmu.edu — free for all uses (CMU's terms)
 cobs 0.3.0 — MIT
 codespan-reporting 0.13.1 — Apache-2.0
@@ -357,6 +357,7 @@ naga-types 30.0.1 — MIT
 nix 0.31.3 — MIT
 no_std_io2 0.9.4 — MIT
 nohash-hasher 0.2.0 — MIT
+nom 8.0.0 — MIT
 nonmax 0.5.5 — MIT
 nonzero_ext 0.3.0 — Apache-2.0
 Noto Sans 2.015 — OFL-1.1
@@ -378,6 +379,7 @@ Open Motion Project ACCAD — CC-BY-3.0
 openssl-probe 0.2.1 — MIT
 ordered-float 2.10.1 — MIT
 ordered-float 5.5.0 — MIT
+os_pipe 1.2.3 — MIT
 owned_ttf_parser 0.25.1 — Apache-2.0
 parking 2.2.1 — MIT
 parking_lot 0.12.5 — MIT
@@ -530,6 +532,7 @@ tracing-core 0.1.36 — MIT
 tracing-log 0.2.0 — MIT
 tracing-subscriber 0.3.23 — MIT
 trash 5.2.9 — MIT
+tree_magic_mini 3.2.2 — MIT
 ttf-parser 0.25.1 — MIT
 twox-hash 2.1.4 — MIT
 type-map 0.5.1 — MIT
@@ -606,6 +609,7 @@ windows_x86_64_msvc 0.53.1 — MIT
 winit 0.30.13 — Apache-2.0
 winnow 1.0.4 — MIT
 winx 0.36.4 — Apache-2.0 WITH LLVM-exception
+wl-clipboard-rs 0.9.4 — MIT
 writeable 0.6.4 — Unicode-3.0
 x11-dl 2.21.0 — MIT
 x11rb 0.13.2 — MIT
@@ -3872,7 +3876,7 @@ Repository: https://github.com/clap-rs/clap
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
---- clipboard-win 5.4.1 ---
+--- clipboard-win 5.4.3 ---
 ----------------------------------------------------------------------------------------------------
 License: BSL-1.0 (used: BSL-1.0)
 Authors: Douman <douman@gmx.se>
@@ -11103,6 +11107,35 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
+--- nom 8.0.0 ---
+----------------------------------------------------------------------------------------------------
+License: MIT (used: MIT)
+Authors: contact@geoffroycouprie.com
+Repository: https://github.com/rust-bakery/nom
+
+[LICENSE]
+Copyright (c) 2014-2019 Geoffroy Couprie
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
 --- nonmax 0.5.5 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -11891,6 +11924,34 @@ License: MIT (used: MIT)
 Authors: Jonathan Reem <jonathan.reem@gmail.com>, Matt Brubeck <mbrubeck@limpet.net>
 Repository: https://github.com/reem/rust-ordered-float
 [LICENSE-MIT: shared text 63]
+
+----------------------------------------------------------------------------------------------------
+--- os_pipe 1.2.3 ---
+----------------------------------------------------------------------------------------------------
+License: MIT (used: MIT)
+Authors: Jack O'Connor
+Repository: https://github.com/oconnor663/os_pipe.rs
+
+[LICENSE]
+The MIT License (MIT)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
 --- owned_ttf_parser 0.25.1 ---
@@ -20221,6 +20282,36 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
+--- tree_magic_mini 3.2.2 ---
+----------------------------------------------------------------------------------------------------
+License: MIT (used: MIT)
+Authors: Matt Brubeck <mbrubeck@limpet.net>, Allison Hancock <aahancoc@umich.edu>
+Repository: https://github.com/mbrubeck/tree_magic/
+
+[LICENSE]
+MIT License
+
+Copyright (c) 2017 Aaron Hancock
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
 --- ttf-parser 0.25.1 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -22963,6 +23054,41 @@ Repository: https://github.com/sunfishcode/winx
 [LICENSE: shared text 10]
 
 ----------------------------------------------------------------------------------------------------
+--- wl-clipboard-rs 0.9.4 ---
+----------------------------------------------------------------------------------------------------
+License: MIT OR Apache-2.0 (used: MIT)
+Authors: Ivan Molodetskikh <yalterz@gmail.com>
+Repository: https://github.com/YaLTeR/wl-clipboard-rs
+[LICENSE-APACHE: shared text 1]
+
+[LICENSE-MIT]
+Copyright (c) 2019 Ivan Molodetskikh
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
 --- writeable 0.6.4 ---
 ----------------------------------------------------------------------------------------------------
 License: Unicode-3.0 (used: Unicode-3.0)
@@ -23577,7 +23703,7 @@ SHARED TEXTS
 ====================================================================================================
 
 ----------------------------------------------------------------------------------------------------
-Shared text 1 (188 uses)
+Shared text 1 (189 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004

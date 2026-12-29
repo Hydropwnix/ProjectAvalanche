@@ -15,6 +15,9 @@ use crate::game::ridernet::{Link, RiderNet, Session as SignedIn, SignInFailure};
 use crate::game::values::UiValues;
 use ssx_ridernet_proto::social::{Address, Say, SendRequest};
 
+mod joins;
+mod riders;
+
 const NOW: u32 = 10_000;
 
 struct Fake {
@@ -329,6 +332,7 @@ fn a_ride_s_players_have_their_own_popups() {
         own: false,
         at: 5.0,
         room,
+        riders: None,
     };
     g.fe.ava.session.chat.lines.push_back(line(None, None));
     let id = LineId::Server(5.0f64.to_bits(), [3; 8]);

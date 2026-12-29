@@ -15,10 +15,11 @@ pub fn publish(cx: &mut Ctx, view: &Value, logic: &Logic, name: &str, value: &Va
         }
         let right = flag(cx, value, &side.field)?;
         let x = if right { side.right } else { side.left };
+        let left_edge = !right && !side.both_right;
         cx.set_member(&clip, "_x", Value::Number(f64::from(x)))?;
         let view_util = global_path(cx, "utility.ViewUtil");
-        call_method(cx, &view_util, "RepositionIfSD", &[clip.clone(), Value::Bool(!right)])?;
-        crate::game::display_class::place_side(cx, &clip, !right)?;
+        call_method(cx, &view_util, "RepositionIfSD", &[clip.clone(), Value::Bool(left_edge)])?;
+        crate::game::display_class::place_side(cx, &clip, left_edge)?;
     }
     for feed in logic.feeds.iter().filter(|f| *f.data == *name) {
         lay_out(cx, view, feed, value)?;
@@ -48,24 +49,36 @@ fn string(cx: &mut Ctx, of: &Value, key: &str) -> Result<String, Fault> {
 
 fn lay_out(cx: &mut Ctx, view: &Value, feed: &FeedDef, value: &Value) -> R {
     let items = member(cx, value, &feed.items)?;
-    let mut left = number(cx, &items, "length")?.max(0.0) as usize;
+    let all = number(cx, &items, "length")?.max(0.0) as usize;
     let height = number(cx, value, "height")?;
     let bottom = match number(cx, value, "bottom")? {
         published if published > 0.0 => published,
         _ => f64::from(feed.bottom),
     };
-    let (mut used, mut any) = (0.0, false);
-    for row in feed.rows.iter().rev() {
+    let (mut used, mut kept, mut any) = (0.0, 0.0, false);
+    let mut tops = Vec::new();
+    for (k, row) in feed.rows.iter().enumerate().take(all) {
+        let item = cx.get_member(&items, &k.to_string())?;
+        let clip = path_from(cx, view, row);
+        if clip.is_nullish() || !flag(cx, &item, "top")? {
+            break;
+        }
+        let (high, line) = fill(cx, &clip, feed, &item)?;
+        tops.push((clip, high, line));
+    }
+    let height = height - tops.iter().map(|(_, high, _)| high).sum::<f64>();
+    let mut left = all - tops.len();
+    for row in feed.rows.iter().skip(tops.len()).rev() {
         let clip = path_from(cx, view, row);
         if clip.is_nullish() {
             continue;
         }
         let mut shown = false;
         if left > 0 {
-            let item = cx.get_member(&items, &(left - 1).to_string())?;
+            let item = cx.get_member(&items, &(tops.len() + left - 1).to_string())?;
             let (high, line) = fill(cx, &clip, feed, &item)?;
             if !any && !flag(cx, &item, "foot")? {
-                used = line;
+                (used, kept) = (line, line);
             }
             shown = fits(any, used + high, height);
             if shown {
@@ -79,6 +92,15 @@ fn lay_out(cx: &mut Ctx, view: &Value, feed: &FeedDef, value: &Value) -> R {
         }
         cx.set_member(&clip, "_visible", Value::Bool(shown))?;
     }
+    for (clip, high, line) in tops.into_iter().rev() {
+        if !any {
+            (used, kept) = (line, line);
+        }
+        used += high;
+        any = true;
+        cx.set_member(&clip, "_y", Value::Number(bottom - used))?;
+        cx.set_member(&clip, "_visible", Value::Bool(true))?;
+    }
     let panel = path_from(cx, view, &feed.panel.target);
     if !panel.is_nullish() {
         let shown = any && flag(cx, value, &feed.panel.shown)?;
@@ -86,7 +108,8 @@ fn lay_out(cx: &mut Ctx, view: &Value, feed: &FeedDef, value: &Value) -> R {
             let margin = f64::from(feed.panel.margin);
             cx.set_member(&panel, "_y", Value::Number(bottom - used - margin))?;
             let alpha = number(cx, value, "panelAlpha")?;
-            stretch(cx, &panel, &feed.panel, used + 2.0 * margin, alpha)?;
+            let under = if flag(cx, value, "bPanelRows")? { kept } else { 0.0 };
+            stretch(cx, &panel, &feed.panel, used - under + 2.0 * margin, alpha)?;
         }
         cx.set_member(&panel, "_visible", Value::Bool(shown))?;
     }
@@ -120,6 +143,7 @@ fn fill(cx: &mut Ctx, row: &Value, feed: &FeedDef, item: &Value) -> Result<(f64,
     let (head, body, tail) = (string(cx, item, "head")?, string(cx, item, "body")?, string(cx, item, "tail")?);
     let body: Vec<char> = body.chars().take(MAX_BODY).collect();
     let gap = f64::from(feed.gap);
+    let size = number(cx, item, "size")?;
     let hang = Value::Object(cx.new_object());
     cx.set_member(&hang, "blockIndent", Value::Number(f64::from(feed.hang)))?;
     cx.set_member(&hang, "indent", Value::Number(-f64::from(feed.hang)))?;
@@ -128,8 +152,8 @@ fn fill(cx: &mut Ctx, row: &Value, feed: &FeedDef, item: &Value) -> Result<(f64,
         call_method(cx, &field, "setTextFormat", std::slice::from_ref(&hang))?;
         number(cx, &field, "textHeight")
     };
-    let set = |cx: &mut Ctx, text: &str| html(cx, &row_html(&head, text, &tail));
-    let line = html(cx, "\u{2026}")?;
+    let set = |cx: &mut Ctx, text: &str| html(cx, &row_html(size, &head, text, &tail));
+    let line = html(cx, &row_html(size, "", "\u{2026}", ""))?;
     let whole: String = body.iter().collect();
     let mut high = set(cx, &whole)?;
     let lines = number(cx, item, "lines")?;
@@ -161,8 +185,9 @@ fn fill(cx: &mut Ctx, row: &Value, feed: &FeedDef, item: &Value) -> Result<(f64,
     Ok((high + gap, line + gap))
 }
 
-pub fn row_html(head: &str, body: &str, tail: &str) -> String {
-    format!("{head}{}{tail}", crate::author::escape(body))
+pub fn row_html(size: f64, head: &str, body: &str, tail: &str) -> String {
+    let row = format!("{head}{}{tail}", crate::author::escape(body));
+    if size > 0.0 { format!("<font size=\"{size}\">{row}</font>") } else { row }
 }
 
 fn cut(body: &[char], n: usize) -> String {
@@ -183,12 +208,136 @@ fn longest(n: usize, mut fits: impl FnMut(usize) -> Result<bool, Fault>) -> Resu
 mod tests {
     use super::*;
 
+    fn feed(rows: &[&str]) -> FeedDef {
+        FeedDef {
+            pos: Default::default(),
+            data: "dp".into(),
+            items: "lines".into(),
+            rows: rows.iter().map(|r| r.to_string()).collect(),
+            text: "text".into(),
+            strip: "strip".into(),
+            bars: Vec::new(),
+            entry: "entry".into(),
+            bottom: 600.0,
+            gap: 2.0,
+            hang: 0.0,
+            panel: FeedPanel {
+                target: "panel".into(),
+                shown: "bPanel".into(),
+                grow: vec!["fill".into()],
+                foot: Vec::new(),
+                fill: Vec::new(),
+                margin: 5.0,
+            },
+        }
+    }
+
+    fn object(cx: &mut Ctx, members: Vec<(&str, Value)>) -> Value {
+        let o = Value::Object(cx.new_object());
+        for (name, v) in members {
+            cx.set_member(&o, name, v).unwrap();
+        }
+        o
+    }
+
     #[test]
     fn the_newest_line_always_shows_and_older_ones_while_they_fit() {
         assert!(fits(false, 28.0, 200.0) && fits(true, 200.0, 200.0));
         assert!(!fits(true, 201.0, 200.0));
         assert!(fits(false, 900.0, 200.0), "the newest is never left out");
         assert!(!fits(true, f64::NAN, 200.0));
+    }
+
+    #[test]
+    fn the_panel_ends_under_its_rows_or_under_the_empty_foot() {
+        let mut lib = ssx_gfx::testkit::empty_lib();
+        let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
+        let mut cx = vm.ctx(&mut lib, &mut player);
+        let def = feed(&["row0", "row1"]);
+        let mut laid = |foot: bool, rows_only: bool| {
+            let cx = &mut cx;
+            let rows: Vec<Value> = (0..2)
+                .map(|_| {
+                    let text = object(cx, vec![("textHeight", Value::Number(20.0))]);
+                    let (strip, entry) = (object(cx, Vec::new()), object(cx, Vec::new()));
+                    object(cx, vec![("text", text), ("strip", strip), ("entry", entry)])
+                })
+                .collect();
+            let fill = object(cx, vec![("_y", Value::Number(0.0))]);
+            let panel = object(cx, vec![("fill", fill.clone())]);
+            let view = object(cx, vec![("row0", rows[0].clone()), ("row1", rows[1].clone()), ("panel", panel.clone())]);
+            let last = object(cx, vec![("body", Value::str("a line")), ("foot", Value::Bool(foot))]);
+            let lines = Value::Object(cx.new_array(vec![last]));
+            let value = object(
+                cx,
+                vec![
+                    ("lines", lines),
+                    ("height", Value::Number(200.0)),
+                    ("bPanel", Value::Bool(true)),
+                    ("bPanelRows", Value::Bool(rows_only)),
+                ],
+            );
+            lay_out(cx, &view, &def, &value).unwrap();
+            let (row, top) = (number(cx, &rows[1], "_y").unwrap(), number(cx, &panel, "_y").unwrap());
+            (row, top, top + number(cx, &fill, "_height").unwrap())
+        };
+        assert_eq!(laid(true, false), (578.0, 573.0, 605.0), "the entry at the foot");
+        assert_eq!(laid(false, false), (556.0, 551.0, 605.0), "no entry: its place is empty in the panel");
+        assert_eq!(laid(false, true), (556.0, 551.0, 583.0), "or under it");
+        assert_eq!(laid(true, true), (578.0, 573.0, 605.0));
+    }
+
+    #[test]
+    fn the_top_items_keep_their_rows_and_older_lines_give_way() {
+        let mut lib = ssx_gfx::testkit::empty_lib();
+        let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
+        let mut cx = vm.ctx(&mut lib, &mut player);
+        let names = ["row0", "row1", "row2", "row3", "row4"];
+        let def = feed(&names);
+        let mut laid = |tops: usize, lines: usize, height: f64| {
+            let cx = &mut cx;
+            let mut members = Vec::new();
+            let rows: Vec<Value> = (names.iter())
+                .map(|_| {
+                    let text = object(cx, vec![("textHeight", Value::Number(20.0))]);
+                    let (strip, entry) = (object(cx, Vec::new()), object(cx, Vec::new()));
+                    object(cx, vec![("text", text), ("strip", strip), ("entry", entry)])
+                })
+                .collect();
+            members.extend(names.iter().zip(&rows).map(|(name, row)| (*name, row.clone())));
+            let fill = object(cx, vec![("_y", Value::Number(0.0))]);
+            let panel = object(cx, vec![("fill", fill)]);
+            members.push(("panel", panel));
+            let view = object(cx, members);
+            let items = (0..tops + lines)
+                .map(|n| {
+                    let (top, foot) = (Value::Bool(n < tops), Value::Bool(n + 1 == tops + lines));
+                    object(cx, vec![("body", Value::str("a line")), ("top", top), ("foot", foot)])
+                })
+                .collect();
+            let lines = Value::Object(cx.new_array(items));
+            let value = object(cx, vec![("lines", lines), ("height", Value::Number(height))]);
+            lay_out(cx, &view, &def, &value).unwrap();
+            let at = |row: &Value| {
+                let shown = flag(cx, row, "_visible").unwrap();
+                shown.then(|| number(cx, row, "_y").unwrap())
+            };
+            rows.iter().map(at).collect::<Vec<_>>()
+        };
+        let all = [Some(490.0), Some(512.0), Some(534.0), Some(556.0), Some(578.0)];
+        assert_eq!(laid(2, 3, 200.0), all, "room for every item: in their order");
+        assert_eq!(
+            laid(2, 3, 90.0),
+            [Some(512.0), Some(534.0), None, Some(556.0), Some(578.0)],
+            "the oldest line gives way"
+        );
+        assert_eq!(laid(2, 9, 200.0), all, "more lines than rows");
+        assert_eq!(
+            laid(2, 1, 200.0),
+            [Some(534.0), Some(556.0), None, None, Some(578.0)],
+            "no line yet: right over the entry"
+        );
+        assert_eq!(laid(0, 3, 200.0), [None, None, Some(534.0), Some(556.0), Some(578.0)], "without them as before");
     }
 
     #[test]

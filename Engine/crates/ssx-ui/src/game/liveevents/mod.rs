@@ -12,6 +12,7 @@ pub mod fee;
 pub mod front;
 pub mod ghost_task;
 pub mod heat;
+pub mod packages;
 pub mod results_screen;
 pub mod ride_end;
 pub mod roster;

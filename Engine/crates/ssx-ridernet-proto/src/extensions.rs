@@ -13,10 +13,21 @@ pub enum Extension {
     PublicEvents,
     EventChat,
     GlobalChat,
+    ChatRiders,
+    EmptyPictures,
+    EveryDrop,
 }
 
 impl Extension {
-    pub const ALL: [Self; 4] = [Self::LiveEventRemoved, Self::PublicEvents, Self::EventChat, Self::GlobalChat];
+    pub const ALL: [Self; 7] = [
+        Self::LiveEventRemoved,
+        Self::PublicEvents,
+        Self::EventChat,
+        Self::GlobalChat,
+        Self::ChatRiders,
+        Self::EmptyPictures,
+        Self::EveryDrop,
+    ];
 
     pub const fn token(self) -> &'static str {
         match self {
@@ -24,6 +35,9 @@ impl Extension {
             Self::PublicEvents => "public_events",
             Self::EventChat => "event_chat",
             Self::GlobalChat => "global_chat",
+            Self::ChatRiders => "chat_riders",
+            Self::EmptyPictures => "empty_pictures",
+            Self::EveryDrop => "every_drop",
         }
     }
 
@@ -33,6 +47,9 @@ impl Extension {
             Self::PublicEvents => 2,
             Self::EventChat => 4,
             Self::GlobalChat => 8,
+            Self::ChatRiders => 16,
+            Self::EmptyPictures => 32,
+            Self::EveryDrop => 64,
         }
     }
 
@@ -59,6 +76,10 @@ impl Extensions {
 
     pub const fn with(self, extension: Extension) -> Self {
         Self(self.0 | extension.bit())
+    }
+
+    pub const fn without(self, extension: Extension) -> Self {
+        Self(self.0 & !extension.bit())
     }
 
     pub const fn has(self, extension: Extension) -> bool {
@@ -121,10 +142,25 @@ mod tests {
         assert_eq!(Extensions::NONE.header(), None);
         let all = Extensions::all();
         assert!(Extension::ALL.into_iter().all(|e| all.has(e)));
-        assert_eq!(all.header().as_deref(), Some("live_event_removed,public_events,event_chat,global_chat"));
+        assert_eq!(
+            all.header().as_deref(),
+            Some("live_event_removed,public_events,event_chat,global_chat,chat_riders,empty_pictures,every_drop")
+        );
+        let since_15 = [Extension::ChatRiders, Extension::EmptyPictures, Extension::EveryDrop];
+        let build_15 = since_15.into_iter().fold(all, Extensions::without);
+        assert_eq!(build_15.header().as_deref(), Some("live_event_removed,public_events,event_chat,global_chat"));
+        assert_eq!(since_15.into_iter().fold(build_15, Extensions::with), all);
+        assert_eq!(since_15.into_iter().fold(build_15, Extensions::without), build_15);
+        let bits: Vec<u32> = Extension::ALL.into_iter().map(Extension::bit).collect();
+        assert_eq!(bits, [1, 2, 4, 8, 16, 32, 64], "each its own");
         let before =
             Extensions::from_header(&[b"live_event_removed,public_events"]).expect("a client from before the chat");
         assert!(!before.has(Extension::EventChat));
+        assert_eq!(
+            Extensions::from_header(&[b"live_event_removed,public_events,event_chat,global_chat"]),
+            Ok(build_15),
+            "a client from before the riders, the empty pictures and the events on every drop"
+        );
         let value = all.header().expect("a header");
         assert_eq!(Extensions::from_header(&[value.as_bytes()]), Ok(all));
         assert_eq!(Extensions::from_header(&[]), Ok(Extensions::NONE));

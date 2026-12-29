@@ -1,5 +1,7 @@
 use ssx_ridernet_proto::chat::{Line, LineRef};
 use ssx_ridernet_proto::error::ErrorAnswer;
+use ssx_ridernet_proto::event_riders::RoomRiders;
+use ssx_ridernet_proto::social::Person;
 use ssx_ridernet_proto::testkit::Scripted;
 use ssx_ridernet_proto::{AccountName, Endpoint, EntityId};
 
@@ -143,4 +145,85 @@ fn a_service_from_before_the_chat_is_asked_once_a_connection() {
     g.frame(None, 5_000.0);
     g.frame(place(8, None), 5_001.0);
     assert_eq!((g.online.sent().len(), g.chat.open()), (1, None));
+}
+
+fn riders(names: &[&str]) -> Riders {
+    let person = |(k, name): (usize, &&str)| Person {
+        entity: EntityId::new(20 + k as u64).expect("an id"),
+        name: AccountName::try_from((*name).to_string()).expect("a name"),
+    };
+    Riders::of(names.iter().enumerate().map(person).collect())
+}
+
+fn told(g: &Game, room: Room, news: RiderNews) {
+    g.notifications.dispatch(Notification::ChatRiders(Box::new(RoomRiders { room, news })));
+}
+
+#[test]
+fn who_is_there_is_told_once_a_coming_and_after_the_room_s_lines() {
+    let mut g = Game::new();
+    let here = place(7, None);
+    let (room, other) = (Room { event: event(7), heat: None }, Room { event: event(8), heat: None });
+    g.online.answer::<Enter>(&Entered::In(vec![line(3, "hi")]), 0).expect("an answer");
+    g.chat.frame(&mut g.online, &g.notifications, here, 1.0);
+    told(&g, other, RiderNews::Here(riders(&["zoe"])));
+    told(&g, room, RiderNews::Here(riders(&["bob"])));
+    let heard = g.frame(here, 1.0);
+    assert_eq!(heard, [Heard::Line(RoomLine { room, line: line(3, "hi") }), Heard::Here(room, riders(&["bob"]))]);
+    let changed = |j: &[&str], l: &[&str]| RiderNews::Changed { joined: riders(j), left: riders(l) };
+    told(&g, room, changed(&["carol"], &[]));
+    told(&g, other, changed(&["zoe"], &[]));
+    assert_eq!(g.frame(here, 2.0), [Heard::Changed { room, joined: riders(&["carol"]), left: riders(&[]) }]);
+    g.notifications.connected_anew();
+    assert_eq!(g.entered(here, Vec::new()), []);
+    told(&g, room, RiderNews::Here(riders(&["bob", "carol"])));
+    assert_eq!(g.frame(here, 6.0), []);
+    let heat = Room { event: event(7), heat: Some(40) };
+    assert_eq!(g.entered(place(7, Some(40)), Vec::new()), [Heard::Heat]);
+    told(&g, heat, RiderNews::Here(Riders::default()));
+    assert_eq!(g.frame(place(7, Some(40)), 7.0), [Heard::Here(heat, Riders::default())], "alone in it");
+    assert_eq!(g.entered(here, Vec::new()), [Heard::Event]);
+    told(&g, room, RiderNews::Here(riders(&["bob"])));
+    assert_eq!(g.frame(here, 8.0), []);
+    g.online.answer::<Leave>(&Empty {}, 0).expect("an answer");
+    g.frame(None, 5.0);
+    assert_eq!(g.entered(here, Vec::new()), []);
+    told(&g, room, RiderNews::Here(riders(&["bob"])));
+    assert_eq!(g.frame(here, 10.0), [Heard::Here(room, riders(&["bob"]))]);
+}
+
+#[test]
+fn what_came_in_one_answer_is_heard_in_its_order() {
+    use super::super::notifications::Poller;
+    use ssx_ridernet_proto::notifications::{Poll, PollAnswer, Queued};
+    let mut g = Game::new();
+    let here = place(7, None);
+    let room = Room { event: event(7), heat: None };
+    g.entered(here, vec![line(3, "hi")]);
+    let said = |number: u64| Notification::ChatLine(RoomLine { room, line: line(number, "go") });
+    let came = RiderNews::Changed { joined: riders(&["bob"]), left: Riders::default() };
+    let mut pushed = vec![said(4), Notification::ChatRiders(Box::new(RoomRiders { room, news: came }))];
+    pushed.extend([said(5), Notification::ChatLineRemoved(LineRef { room, line: 5 })]);
+    pushed.extend((6..36).map(said));
+    let items = (1..).zip(pushed).map(|(seq, notification)| Queued { seq, notification }).collect();
+    let answer = PollAnswer { items, next_poll_ms: 0, connection: 5 };
+    g.online.answer::<Poll>(&answer, 0).expect("an answer");
+    let (mut poller, now) = (Poller::held(), std::time::Instant::now());
+    for _ in 0..2 {
+        assert_eq!(poller.update(&mut g.online, true, now, &g.notifications), None);
+    }
+    g.online.answer::<Enter>(&Entered::In(Vec::new()), 0).expect("an answer");
+    let heard: Vec<String> = g
+        .frame(here, 6.0)
+        .into_iter()
+        .map(|h| match h {
+            Heard::Line(line) => line.line.line.to_string(),
+            Heard::Changed { joined, .. } => format!("+{}", joined.named.len()),
+            Heard::Removed(line) => format!("-{line}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    let mut want = vec!["4".to_string(), "+1".into(), "5".into(), "-5".into()];
+    want.extend((6..36).map(|n: u64| n.to_string()));
+    assert_eq!(heard, want);
 }

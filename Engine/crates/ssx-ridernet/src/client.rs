@@ -1,26 +1,26 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use ssx_ridernet_proto::batch::{self, MAX_BYTES};
 use ssx_ridernet_proto::error::{ErrorAnswer, MAX_ERROR_BODY};
-use ssx_ridernet_proto::notifications::{FRAME_HEADER, PUSHED_HEADER, Pushed};
+use ssx_ridernet_proto::notifications::{self, FRAME_HEADER, PUSHED_HEADER, Pushed};
 use ureq::Agent;
 
 use crate::https::{self, Origin, OriginError, Roots};
 use crate::state::{Backoff, FIRST_WAIT, Link, MAX_WAIT, State};
 use crate::token::{AccessToken, TokenError, TokenRequest, TokenSource};
+use crate::waiting::{NotTaken, Waiting};
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_millis(10_000);
-// PORT(choice): 64 (a front-end screen asks a handful at once; the queue only bounds a caller that floods); the
-// console's Blaze hub kept its own list of requests under way.
-pub const QUEUE: usize = 64;
 // PORT(choice): 1 MiB each (a ghost file goes by `submit_bytes` with its own bound; a command's JSON is far smaller);
 // the console's Blaze frames had their own limits.
 pub const MAX_BODY: usize = 1024 * 1024;
-const MAX_PATH: usize = 256;
+const MAX_PATH: usize = batch::MAX_PATH;
+const JSON: &str = "application/json";
 // PORT(choice): 8 threads at most (a ride's end uploads one ghost and a drop fetches its rivals' few; the cap only bounds
 // a caller that floods). The console started a thread per transfer: the Locker task starts its upload worker 0x828AB090
 // as a thread (0x828AB5A4-0x828AB61C), apart from the Blaze connection, so a transfer never held up a command.
@@ -29,7 +29,7 @@ pub const MAX_TRANSFERS: usize = 8;
 #[derive(Clone, Debug)]
 pub struct Options {
     pub timeout: Duration,
-    pub queue: usize,
+    pub send_buffer: usize,
     pub roots: Roots,
     pub first_wait: Duration,
     pub max_wait: Duration,
@@ -42,7 +42,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             timeout: REQUEST_TIMEOUT,
-            queue: QUEUE,
+            send_buffer: MAX_BYTES,
             roots: None,
             first_wait: FIRST_WAIT,
             max_wait: MAX_WAIT,
@@ -75,51 +75,95 @@ pub enum Failure {
     Refused { status: u16, answer: ErrorAnswer, retry_after: Option<u64> },
     #[error("the service's answer does not read: {0}")]
     Malformed(String),
-    #[error("too many requests waiting")]
+    #[error("no room to send it")]
+    NoRoom,
+    #[error("too many transfers under way")]
     Busy,
     #[error("the request cannot be made: {0}")]
     Invalid(String),
 }
 
-struct Spec {
-    method: Method,
-    url: String,
-    body: Option<(Vec<u8>, &'static str)>,
-    max_answer: usize,
+pub(crate) struct Spec {
+    pub(crate) method: Method,
+    pub(crate) path: String,
+    pub(crate) body: Option<(Vec<u8>, &'static str)>,
+    pub(crate) max_answer: usize,
     limit: Limit,
-    frame: Option<String>,
+    pub(crate) frame: Option<String>,
+    pub(crate) batched: bool,
+}
+
+impl Spec {
+    pub(crate) fn bytes(&self) -> usize {
+        let body = self.body.as_ref().map_or(0, |(body, _)| body.len());
+        batch::entry_bytes(&self.path, self.frame.as_deref(), body)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Limit {
-    Until(Instant),
+    Within(Duration),
     Idle(Duration),
 }
 
-impl Limit {
-    fn next_deadline(self) -> Instant {
-        match self {
-            Self::Until(deadline) => deadline,
-            Self::Idle(idle) => Instant::now() + idle,
-        }
-    }
+pub(crate) trait Job: Send + Sync {
+    fn spec(&self) -> &Spec;
+    fn send(&self, now: Instant) -> Instant;
+    fn unsend(&self);
+    fn cancelled(&self) -> bool;
+    fn arm(&self, exchange: &Arc<Exchange>) -> bool;
+    fn disarm(&self);
+    fn finish(&self, outcome: Result<Vec<u8>, Failure>, after: u64);
 }
 
-trait Job: Send + Sync {
-    fn spec(&self) -> &Spec;
-    fn cancel_flag(&self) -> Arc<AtomicBool>;
-    fn cancelled(&self) -> bool;
-    fn arm(&self, agent: &Agent) -> bool;
-    fn disarm(&self);
-    fn finish(&self, outcome: Result<Vec<u8>, Failure>, pushed: Option<Vec<u8>>);
+pub(crate) struct Exchange {
+    agent: Agent,
+    ended: Arc<AtomicBool>,
+    waiting: AtomicUsize,
+}
+
+impl Exchange {
+    fn new(agent: Agent, ended: Arc<AtomicBool>) -> Arc<Self> {
+        Arc::new(Self { agent, ended, waiting: AtomicUsize::new(1) })
+    }
+
+    pub(crate) fn kept(shared: &Shared, kept: &mut Option<Kept>) -> Arc<Self> {
+        let ended = Arc::new(AtomicBool::new(false));
+        let held = kept.get_or_insert_with(|| {
+            let cancel = https::CancelSlot::new(Arc::clone(&ended));
+            let agent = https::kept_agent(&shared.origin, &shared.roots, shared.timeout, cancel.clone());
+            Kept { agent, cancel }
+        });
+        held.cancel.set(Arc::clone(&ended));
+        Self::new(held.agent.clone(), ended)
+    }
+
+    pub(crate) fn begin(&self) -> bool {
+        self.waiting.fetch_sub(1, Ordering::AcqRel) > 1
+    }
+
+    pub(crate) fn wanted(&self) -> bool {
+        self.waiting.load(Ordering::Acquire) > 0
+    }
+
+    fn leave(&self) {
+        if self.waiting.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.ended.store(true, Ordering::SeqCst);
+            self.agent.clone().shutdown();
+        }
+    }
+
+    fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
+    }
 }
 
 struct Slot<R> {
     spec: Spec,
-    cancel: Arc<AtomicBool>,
-    agent: Mutex<Option<Agent>>,
-    result: Mutex<Option<Result<R, Failure>>>,
-    pushed: Mutex<Option<Vec<u8>>>,
+    cancel: AtomicBool,
+    deadline: Mutex<Option<Instant>>,
+    exchange: Mutex<Option<Arc<Exchange>>>,
+    result: Mutex<Option<(Result<R, Failure>, u64)>>,
     decode: fn(Vec<u8>) -> Result<R, String>,
 }
 
@@ -127,27 +171,31 @@ impl<R> Slot<R> {
     fn new(spec: Spec, decode: fn(Vec<u8>) -> Result<R, String>) -> Self {
         Self {
             spec,
-            cancel: Arc::new(AtomicBool::new(false)),
-            agent: Mutex::new(None),
+            cancel: AtomicBool::new(false),
+            deadline: Mutex::new(None),
+            exchange: Mutex::new(None),
             result: Mutex::new(None),
-            pushed: Mutex::new(None),
             decode,
         }
     }
 
     fn resolved(spec: Spec, failure: Failure) -> Self {
         let slot = Self::new(spec, |_| Err(String::new()));
-        *slot.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(Err(failure));
+        *held(&slot.result) = Some((Err(failure), 0));
         slot
     }
 
     fn cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
-        let agent = self.agent.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(agent) = agent {
-            agent.shutdown();
+        let exchange = held(&self.exchange).take();
+        if let Some(exchange) = exchange {
+            exchange.leave();
         }
     }
+}
+
+fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl<R: Send + 'static> Job for Slot<R> {
@@ -155,57 +203,70 @@ impl<R: Send + 'static> Job for Slot<R> {
         &self.spec
     }
 
-    fn cancel_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancel)
+    fn send(&self, now: Instant) -> Instant {
+        match self.spec.limit {
+            Limit::Within(time) => *held(&self.deadline).get_or_insert(now + time),
+            Limit::Idle(idle) => now + idle,
+        }
+    }
+
+    fn unsend(&self) {
+        *held(&self.deadline) = None;
     }
 
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst)
     }
 
-    fn arm(&self, agent: &Agent) -> bool {
-        let mut held = self.agent.lock().unwrap_or_else(PoisonError::into_inner);
+    fn arm(&self, exchange: &Arc<Exchange>) -> bool {
+        let mut mine = held(&self.exchange);
         if self.cancelled() {
             return false;
         }
-        *held = Some(agent.clone());
+        exchange.waiting.fetch_add(1, Ordering::AcqRel);
+        *mine = Some(Arc::clone(exchange));
         true
     }
 
     fn disarm(&self) {
-        self.agent.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(exchange) = held(&self.exchange).take() {
+            exchange.waiting.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 
-    fn finish(&self, outcome: Result<Vec<u8>, Failure>, pushed: Option<Vec<u8>>) {
+    fn finish(&self, outcome: Result<Vec<u8>, Failure>, after: u64) {
         let outcome = outcome.and_then(|body| (self.decode)(body).map_err(Failure::Malformed));
-        let mut result = self.result.lock().unwrap_or_else(PoisonError::into_inner);
-        if result.is_none() {
-            *self.pushed.lock().unwrap_or_else(PoisonError::into_inner) = pushed;
-            *result = Some(outcome);
-        }
+        held(&self.result).get_or_insert((outcome, after));
     }
 }
 
 pub struct Handle<R: Send + 'static> {
     slot: Arc<Slot<R>>,
     done: bool,
+    after: u64,
 }
 
 impl<R: Send + 'static> Handle<R> {
     fn refused(method: Method, max_answer: usize, limit: Limit, failure: Failure) -> Self {
-        let spec = Spec { method, url: String::new(), body: None, max_answer, limit, frame: None };
-        Self { slot: Arc::new(Slot::resolved(spec, failure)), done: false }
+        let spec = Spec { method, path: String::new(), body: None, max_answer, limit, frame: None, batched: false };
+        Self::of(Arc::new(Slot::resolved(spec, failure)))
+    }
+
+    fn of(slot: Arc<Slot<R>>) -> Self {
+        Self { slot, done: false, after: 0 }
     }
 
     pub fn poll(&mut self) -> Option<Result<R, Failure>> {
         if self.done {
             return None;
         }
-        let taken = self.slot.result.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let taken = held(&self.slot.result).take();
         let outcome = match taken {
-            Some(outcome) => outcome,
-            None if matches!(self.slot.spec.limit, Limit::Until(deadline) if Instant::now() >= deadline) => {
-                self.slot.cancel();
+            Some((outcome, after)) => {
+                self.after = after;
+                outcome
+            }
+            None if held(&self.slot.deadline).is_some_and(|deadline| Instant::now() >= deadline) => {
                 Err(Failure::TimedOut)
             }
             None => return None,
@@ -214,12 +275,19 @@ impl<R: Send + 'static> Handle<R> {
         Some(outcome)
     }
 
+    pub fn is_waiting(&self) -> bool {
+        matches!(self.slot.spec.limit, Limit::Within(_))
+            && !self.done
+            && held(&self.slot.deadline).is_none()
+            && held(&self.slot.result).is_none()
+    }
+
     pub fn is_done(&self) -> bool {
         self.done
     }
 
-    pub(crate) fn take_pushed(&self) -> Option<Vec<u8>> {
-        self.slot.pushed.lock().unwrap_or_else(PoisonError::into_inner).take()
+    pub(crate) fn after(&self) -> u64 {
+        self.after
     }
 }
 
@@ -246,7 +314,13 @@ pub fn valid_path(path: &str) -> bool {
         && rest.split('/').all(|s| !s.is_empty() && s != "." && s != "..")
 }
 
-struct Shared {
+#[derive(Default)]
+struct Arrived {
+    parts: VecDeque<Vec<u8>>,
+    came: u64,
+}
+
+pub(crate) struct Shared {
     origin: Origin,
     roots: Roots,
     timeout: Duration,
@@ -254,19 +328,33 @@ struct Shared {
     link: Mutex<Link>,
     backoff: Backoff,
     transfers: AtomicUsize,
+    arrived: Mutex<Arrived>,
     build: Option<String>,
     extensions: Option<String>,
 }
 
 impl Shared {
-    fn link(&self) -> std::sync::MutexGuard<'_, Link> {
-        self.link.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) fn link(&self) -> MutexGuard<'_, Link> {
+        held(&self.link)
+    }
+
+    pub(crate) fn arrived(&self, part: Option<Vec<u8>>) -> u64 {
+        let mut arrived = held(&self.arrived);
+        if let Some(part) = part {
+            arrived.parts.push_back(part);
+            arrived.came += 1;
+        }
+        arrived.came
+    }
+
+    fn identity(&self) -> Identity<'_> {
+        Identity { build: self.build.as_deref(), extensions: self.extensions.as_deref() }
     }
 }
 
 pub struct Client {
     shared: Arc<Shared>,
-    jobs: SyncSender<Arc<dyn Job>>,
+    waiting: Arc<Waiting>,
     pub(crate) flights: crate::online::Flights,
 }
 
@@ -277,7 +365,7 @@ impl Client {
 
     pub fn with_options(origin: &str, tokens: Arc<dyn TokenSource>, options: Options) -> Result<Self, ClientError> {
         let origin = Origin::parse(origin)?;
-        if options.timeout.is_zero() || options.queue == 0 || options.first_wait.is_zero() {
+        if options.timeout.is_zero() || options.send_buffer == 0 || options.first_wait.is_zero() {
             return Err(ClientError::Options);
         }
         let link = Mutex::new(Link::new(tokens.signed_in()).with_waits(options.first_wait, options.max_wait));
@@ -289,16 +377,22 @@ impl Client {
             link,
             backoff: options.backoff,
             transfers: AtomicUsize::new(0),
+            arrived: Mutex::default(),
             build: options.build.header(),
             extensions: options.extensions.header(),
         });
-        let (jobs, queue) = std::sync::mpsc::sync_channel(options.queue);
-        let worker = Arc::clone(&shared);
+        let waiting = Arc::new(Waiting::new(options.send_buffer));
+        let worker = Working { shared: Arc::clone(&shared), waiting: Arc::clone(&waiting) };
         std::thread::Builder::new()
             .name("ridernet".into())
-            .spawn(move || work(&worker, &queue))
+            .spawn(move || worker.work())
             .map_err(|e| ClientError::Thread(e.to_string()))?;
-        Ok(Self { shared, jobs, flights: crate::online::Flights::default() })
+        Ok(Self { shared, waiting, flights: crate::online::Flights::default() })
+    }
+
+    pub(crate) fn arrived(&self) -> (Vec<Vec<u8>>, u64) {
+        let mut arrived = held(&self.shared.arrived);
+        (arrived.parts.drain(..).collect(), arrived.came)
     }
 
     pub fn state(&self) -> State {
@@ -327,8 +421,8 @@ impl Client {
         timeout: Duration,
     ) -> Handle<Resp> {
         let body = serde_json::to_vec(request).map_err(|e| Failure::Invalid(format!("the request's JSON: {e}")));
-        let body = body.map(|b| Some((b, "application/json")));
-        let limit = Limit::Until(Instant::now() + timeout);
+        let body = body.map(|b| Some((b, JSON)));
+        let limit = Limit::Within(timeout);
         self.enqueue(Draft { method: Method::Post, path, body, max_answer: MAX_BODY, limit, frame: None }, decode_json)
     }
 
@@ -350,8 +444,8 @@ impl Client {
         timeout: Duration,
         frame: Option<String>,
     ) -> Handle<Vec<u8>> {
-        let limit = Limit::Until(Instant::now() + timeout);
-        let body = Ok(Some((body, "application/json")));
+        let limit = Limit::Within(timeout);
+        let body = Ok(Some((body, JSON)));
         self.enqueue(Draft { method: Method::Post, path, body, max_answer, limit, frame }, keep_bytes)
     }
 
@@ -374,7 +468,7 @@ impl Client {
         timeout: Duration,
     ) -> Handle<Vec<u8>> {
         let body = Ok(body.map(|b| (b, "application/octet-stream")));
-        let limit = Limit::Until(Instant::now() + timeout);
+        let limit = Limit::Within(timeout);
         self.enqueue(Draft { method, path, body, max_answer, limit, frame: None }, keep_bytes)
     }
 
@@ -400,15 +494,12 @@ impl Client {
         let job: Arc<dyn Job> = Arc::clone(&slot) as Arc<dyn Job>;
         let spawned = std::thread::Builder::new().name("ridernet transfer".into()).spawn(move || {
             if !job.cancelled() {
-                let outcome = serve(&running.0, &*job, &mut None);
-                if !job.cancelled() {
-                    job.finish(outcome.answer, outcome.pushed);
-                }
+                serve(&running.0, &*job, &mut None);
             }
             drop(running);
         });
         match spawned {
-            Ok(_) => Handle { slot, done: false },
+            Ok(_) => Handle::of(slot),
             Err(e) => Handle::refused(
                 slot.spec.method,
                 slot.spec.max_answer,
@@ -425,10 +516,10 @@ impl Client {
             Err(refused) => return refused,
         };
         let job: Arc<dyn Job> = Arc::clone(&slot) as Arc<dyn Job>;
-        match self.jobs.try_send(job) {
-            Ok(()) => Handle { slot, done: false },
-            Err(TrySendError::Full(_)) => Handle::refused(method, max_answer, limit, Failure::Busy),
-            Err(TrySendError::Disconnected(_)) => {
+        match self.waiting.add(job) {
+            Ok(()) => Handle::of(slot),
+            Err(NotTaken::NoRoom) => Handle::refused(method, max_answer, limit, Failure::NoRoom),
+            Err(NotTaken::Ended) => {
                 Handle::refused(method, max_answer, limit, Failure::Unreachable("the client's worker ended".into()))
             }
         }
@@ -440,7 +531,6 @@ impl Client {
         decode: fn(Vec<u8>) -> Result<R, String>,
     ) -> Result<Arc<Slot<R>>, Handle<R>> {
         let Draft { method, path, body, max_answer, limit, frame } = draft;
-        let url = self.shared.origin.url(path);
         let refused = |failure| Err(Handle::refused(method, max_answer, limit, failure));
         if !valid_path(path) {
             return refused(Failure::Invalid(format!("the path {}", ssx_core::text::quoted_max(path, 80))));
@@ -450,11 +540,8 @@ impl Client {
             Ok(body) => body,
             Err(failure) => return refused(failure),
         };
-        let no_time = match limit {
-            Limit::Until(deadline) => Instant::now() >= deadline,
-            Limit::Idle(idle) => idle.is_zero(),
-        };
-        if no_time {
+        let (Limit::Within(time) | Limit::Idle(time)) = limit;
+        if time.is_zero() {
             return refused(Failure::TimedOut);
         }
         if !self.shared.tokens.signed_in() {
@@ -464,7 +551,16 @@ impl Client {
         if let Err(since) = self.shared.link().gate(self.shared.backoff.now()) {
             return refused(Failure::Offline { since });
         }
-        Ok(Arc::new(Slot::new(Spec { method, url, body, max_answer, limit, frame }, decode)))
+        let json = body.as_ref().is_some_and(|(_, kind)| *kind == JSON);
+        let batched = method == Method::Post && json && path != notifications::PATH;
+        let path = path.to_owned();
+        Ok(Arc::new(Slot::new(Spec { method, path, body, max_answer, limit, frame, batched }, decode)))
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.waiting.close();
     }
 }
 
@@ -489,7 +585,7 @@ impl Drop for Transferring {
 pub enum ClientError {
     #[error("the service's address: {0}")]
     Origin(#[from] OriginError),
-    #[error("a request's time and the queue must be above zero")]
+    #[error("a request's time and the send buffer must be above zero")]
     Options,
     #[error("no thread for the client's worker: {0}")]
     Thread(String),
@@ -503,58 +599,89 @@ pub enum ClientError {
 // held the intro (the player's log of build 13). A request that is cancelled shuts the connection down (the agent with
 // it) and one that fails drops it, so the next request opens a new one. The console's Blaze hub kept one connection
 // open for all its requests.
-struct Kept {
+pub(crate) struct Kept {
     agent: Agent,
     cancel: https::CancelSlot,
 }
 
-fn work(shared: &Shared, queue: &Receiver<Arc<dyn Job>>) {
-    let mut kept: Option<Kept> = None;
-    while let Ok(job) = queue.recv() {
-        if job.cancelled() {
-            continue;
-        }
-        let outcome = serve(shared, &*job, &mut kept);
-        if !job.cancelled() {
-            job.finish(outcome.answer, outcome.pushed);
+// PORT(choice): one HTTP exchange at a time, in the order the game sent: the request that finds the connection free goes
+// at once, and what the game sent meanwhile goes together in the next one (`ssx_ridernet_proto::batch`), without
+// waiting for more to come. So the round trip is paid once for everything that waited (an area's 168 public events left
+// and entered are 336 requests: 50 s one by one at 150 ms), and no request can overtake another, which connections or
+// streams side by side could not promise (an unsubscribe reaching the service after the subscribe that followed it).
+// The console wrote each request to its one Blaze connection as the game sent it, waiting for no answer (the sender
+// 0x82BF1FE0; title update 3.02 0x82BC3288).
+struct Working {
+    shared: Arc<Shared>,
+    waiting: Arc<Waiting>,
+}
+
+impl Working {
+    fn work(self) {
+        let mut kept: Option<Kept> = None;
+        let mut batches = true;
+        while let Some(turn) = self.waiting.next(batches) {
+            match &turn[..] {
+                [job] => serve(&self.shared, &**job, &mut kept),
+                _ => {
+                    let unsent = crate::batch::serve(&self.shared, turn, &mut kept);
+                    if !unsent.is_empty() {
+                        batches = false;
+                        self.waiting.put_back(unsent);
+                    }
+                }
+            }
+            batches |= matches!(self.shared.link().state(), State::Unreachable { .. });
         }
     }
 }
 
-struct Answer {
-    status: u16,
-    retry_after: Option<u64>,
-    body: Vec<u8>,
-    too_large: bool,
-    pushed: Option<Vec<u8>>,
-    framing: Option<String>,
+impl Drop for Working {
+    fn drop(&mut self) {
+        self.waiting.end();
+    }
+}
+
+pub(crate) struct Answer {
+    pub(crate) status: u16,
+    pub(crate) retry_after: Option<u64>,
+    pub(crate) body: Vec<u8>,
+    pub(crate) too_large: bool,
+    pub(crate) pushed: Option<Vec<u8>>,
+    pub(crate) framing: Option<String>,
 }
 
 impl Answer {
-    fn new(status: u16, retry_after: Option<u64>, body: Vec<u8>) -> Self {
+    pub(crate) fn new(status: u16, retry_after: Option<u64>, body: Vec<u8>) -> Self {
         Self { status, retry_after, body, too_large: false, pushed: None, framing: None }
     }
 }
 
-struct Outcome {
-    answer: Result<Vec<u8>, Failure>,
-    pushed: Option<Vec<u8>>,
-}
-
-fn serve(shared: &Shared, job: &dyn Job, kept: &mut Option<Kept>) -> Outcome {
-    match reach(shared, job, kept) {
+fn serve(shared: &Shared, job: &dyn Job, kept: &mut Option<Kept>) {
+    let (outcome, pushed) = match reach(shared, job, kept) {
         Ok(mut answer) => {
             let pushed = answer.pushed.take();
-            Outcome { answer: judge(shared, answer), pushed }
+            (judge(shared, answer), pushed)
         }
-        Err(failure) => Outcome { answer: Err(failure), pushed: None },
-    }
+        Err(failure) => (Err(failure), None),
+    };
+    let after = shared.arrived(pushed);
+    job.finish(outcome, after);
 }
 
 fn reach(shared: &Shared, job: &dyn Job, kept: &mut Option<Kept>) -> Result<Answer, Failure> {
-    let limit = job.spec().limit;
-    let deadline = limit.next_deadline();
-    if Instant::now() >= deadline {
+    let token = session(shared, job.send(Instant::now()))?;
+    let answer = exchange(shared, job, &token, kept)?;
+    drop(token);
+    if answer.status == 401 {
+        let fresh = access_token(shared, true, job.send(Instant::now()))?;
+        return exchange(shared, job, &fresh, kept);
+    }
+    Ok(answer)
+}
+
+pub(crate) fn session(shared: &Shared, until: Instant) -> Result<AccessToken, Failure> {
+    if Instant::now() >= until {
         return Err(Failure::TimedOut);
     }
     if !shared.tokens.signed_in() {
@@ -565,18 +692,12 @@ fn reach(shared: &Shared, job: &dyn Job, kept: &mut Option<Kept>) -> Result<Answ
     if let Err(since) = shared.link().gate(shared.backoff.now()) {
         return Err(Failure::Offline { since });
     }
-    let held = access_token(shared, false, deadline)?;
+    let token = access_token(shared, false, until)?;
     shared.link().sending();
-    let answer = exchange(shared, job, &held, kept)?;
-    drop(held);
-    if answer.status == 401 {
-        let fresh = access_token(shared, true, limit.next_deadline())?;
-        return exchange(shared, job, &fresh, kept);
-    }
-    Ok(answer)
+    Ok(token)
 }
 
-fn access_token(shared: &Shared, fresh: bool, until: Instant) -> Result<AccessToken, Failure> {
+pub(crate) fn access_token(shared: &Shared, fresh: bool, until: Instant) -> Result<AccessToken, Failure> {
     if Instant::now() >= until {
         return Err(Failure::TimedOut);
     }
@@ -606,27 +727,26 @@ fn access_token(shared: &Shared, fresh: bool, until: Instant) -> Result<AccessTo
 
 fn exchange(shared: &Shared, job: &dyn Job, token: &AccessToken, kept: &mut Option<Kept>) -> Result<Answer, Failure> {
     let spec = job.spec();
-    let (agent, left) = match spec.limit {
-        Limit::Until(deadline) => {
-            let left = deadline.saturating_duration_since(Instant::now());
+    let (exchange, left) = match spec.limit {
+        Limit::Within(_) => {
+            let now = Instant::now();
+            let left = job.send(now).saturating_duration_since(now);
             if left.is_zero() {
                 return Err(Failure::TimedOut);
             }
-            let held = kept.get_or_insert_with(|| {
-                let cancel = https::CancelSlot::new(job.cancel_flag());
-                let agent = https::kept_agent(&shared.origin, &shared.roots, shared.timeout, cancel.clone());
-                Kept { agent, cancel }
-            });
-            held.cancel.set(job.cancel_flag());
-            (held.agent.clone(), Some(left))
+            (Exchange::kept(shared, kept), Some(left))
         }
-        Limit::Idle(idle) => (https::transfer_agent(&shared.origin, &shared.roots, idle, job.cancel_flag()), None),
+        Limit::Idle(idle) => {
+            let ended = Arc::new(AtomicBool::new(false));
+            let agent = https::transfer_agent(&shared.origin, &shared.roots, idle, Arc::clone(&ended));
+            (Exchange::new(agent, ended), None)
+        }
     };
-    if !job.arm(&agent) {
+    if !job.arm(&exchange) || !exchange.begin() {
         return Err(Failure::TimedOut);
     }
-    let identity = Identity { build: shared.build.as_deref(), extensions: shared.extensions.as_deref() };
-    let result = send(&agent, spec, token, identity, left).and_then(|mut response| {
+    let url = shared.origin.url(&spec.path);
+    let result = send(&exchange.agent, &url, spec, token, shared.identity(), left).and_then(|mut response| {
         let status = response.status().as_u16();
         let max = if (200..300).contains(&status) { spec.max_answer } else { MAX_ERROR_BODY };
         let retry_after = https::retry_after(&response);
@@ -654,21 +774,35 @@ fn exchange(shared: &Shared, job: &dyn Job, token: &AccessToken, kept: &mut Opti
         }
     });
     job.disarm();
-    if result.is_err() || job.cancelled() {
+    if result.is_err() || exchange.ended() {
         *kept = None;
     }
-    match result {
-        Ok(answer) => Ok(answer),
-        Err(_) if job.cancelled() => Err(Failure::TimedOut),
-        Err(ureq::Error::Timeout(_)) => {
-            unreachable(shared);
-            Err(Failure::TimedOut)
-        }
-        Err(e) => {
-            unreachable(shared);
-            Err(Failure::Unreachable(e.to_string()))
-        }
+    result.map_err(|e| lost(shared, &exchange, e))
+}
+
+pub(crate) fn lost(shared: &Shared, exchange: &Exchange, e: ureq::Error) -> Failure {
+    if exchange.ended() {
+        return Failure::TimedOut;
     }
+    unreachable(shared);
+    match e {
+        ureq::Error::Timeout(_) => Failure::TimedOut,
+        e => Failure::Unreachable(e.to_string()),
+    }
+}
+
+pub(crate) fn post_batch(
+    shared: &Shared,
+    exchange: &Exchange,
+    batch: &[u8],
+    token: &AccessToken,
+    left: Duration,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let header = token.header();
+    prepared(Some(left), shared.identity(), exchange.agent.post(shared.origin.url(batch::PATH)))
+        .header("authorization", header.as_str())
+        .header("content-type", batch::CONTENT_TYPE)
+        .send(batch)
 }
 
 #[derive(Clone, Copy)]
@@ -679,6 +813,7 @@ struct Identity<'a> {
 
 fn send(
     agent: &Agent,
+    url: &str,
     spec: &Spec,
     token: &AccessToken,
     identity: Identity<'_>,
@@ -689,28 +824,22 @@ fn send(
     let accept = "application/json, application/octet-stream";
     match (spec.method, &spec.body) {
         (Method::Get, _) => {
-            prepared(left, identity, agent.get(&spec.url)).header("authorization", auth).header("accept", accept).call()
+            prepared(left, identity, agent.get(url)).header("authorization", auth).header("accept", accept).call()
         }
-        (Method::Delete, _) => prepared(left, identity, agent.delete(&spec.url))
-            .header("authorization", auth)
-            .header("accept", accept)
-            .call(),
-        (Method::Post, None) => {
-            prepared(left, identity, agent.post(&spec.url)).header("authorization", auth).send_empty()
+        (Method::Delete, _) => {
+            prepared(left, identity, agent.delete(url)).header("authorization", auth).header("accept", accept).call()
         }
-        (Method::Put, None) => {
-            prepared(left, identity, agent.put(&spec.url)).header("authorization", auth).send_empty()
-        }
+        (Method::Post, None) => prepared(left, identity, agent.post(url)).header("authorization", auth).send_empty(),
+        (Method::Put, None) => prepared(left, identity, agent.put(url)).header("authorization", auth).send_empty(),
         (Method::Post, Some((body, kind))) => {
-            let request = prepared(left, identity, agent.post(&spec.url))
-                .header("authorization", auth)
-                .header("content-type", *kind);
+            let request =
+                prepared(left, identity, agent.post(url)).header("authorization", auth).header("content-type", *kind);
             match &spec.frame {
                 Some(frame) => request.header(FRAME_HEADER, frame.as_str()).send(&body[..]),
                 None => request.send(&body[..]),
             }
         }
-        (Method::Put, Some((body, kind))) => prepared(left, identity, agent.put(&spec.url))
+        (Method::Put, Some((body, kind))) => prepared(left, identity, agent.put(url))
             .header("authorization", auth)
             .header("content-type", *kind)
             .send(&body[..]),
@@ -759,7 +888,7 @@ fn unreachable(shared: &Shared) {
     shared.link().unreachable(now, spread);
 }
 
-fn judge(shared: &Shared, answer: Answer) -> Result<Vec<u8>, Failure> {
+pub(crate) fn judge(shared: &Shared, answer: Answer) -> Result<Vec<u8>, Failure> {
     if let Some(why) = answer.framing {
         shared.link().reached();
         return Err(Failure::Malformed(why));
@@ -827,6 +956,7 @@ mod tests {
             link: Mutex::new(Link::new(true)),
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
+            arrived: Mutex::default(),
             build: None,
             extensions: None,
         };
@@ -859,6 +989,7 @@ mod tests {
             link: Mutex::new(Link::new(true)),
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
+            arrived: Mutex::default(),
             build: None,
             extensions: None,
         };
@@ -895,6 +1026,7 @@ mod tests {
             link: Mutex::new(Link::new(true)),
             backoff: Backoff::default(),
             transfers: AtomicUsize::new(0),
+            arrived: Mutex::default(),
             build: None,
             extensions: None,
         };

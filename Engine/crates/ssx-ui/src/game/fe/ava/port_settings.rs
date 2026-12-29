@@ -323,6 +323,8 @@ impl PortSettings {
             ("achievement_notices", &mut s.achievement_notices),
             ("ridernet_chat", &mut s.ridernet_chat),
             ("chat_global", &mut s.chat.global),
+            ("chat_shared_events", &mut s.chat.shared_events),
+            ("chat_joins", &mut s.chat.joins),
             ("chat_times", &mut s.chat.times),
             ("chat_word_filter", &mut s.chat.word_filter),
             ("show_my_event", &mut s.show_my_event),
@@ -410,6 +412,8 @@ impl PortSettings {
             ("achievement_notices", self.achievement_notices),
             ("ridernet_chat", self.ridernet_chat),
             ("chat_global", self.chat.global),
+            ("chat_shared_events", self.chat.shared_events),
+            ("chat_joins", self.chat.joins),
             ("chat_times", self.chat.times),
             ("chat_word_filter", self.chat.word_filter),
             ("show_my_event", self.show_my_event),
@@ -537,6 +541,10 @@ pub enum Item {
     #[cfg(feature = "net")]
     ChatGlobal,
     #[cfg(feature = "net")]
+    ChatSharedEvents,
+    #[cfg(feature = "net")]
+    ChatJoins,
+    #[cfg(feature = "net")]
     ChatRideLines,
     #[cfg(feature = "net")]
     ChatWhispers,
@@ -609,7 +617,9 @@ impl Page {
                 Item::ChatTimes,
             ],
             #[cfg(feature = "net")]
-            Page::ChatChannels => &[Item::ChatGlobal, Item::ChatRideLines, Item::ChatWhispers],
+            Page::ChatChannels => {
+                &[Item::ChatGlobal, Item::ChatSharedEvents, Item::ChatJoins, Item::ChatRideLines, Item::ChatWhispers]
+            }
         }
     }
 
@@ -632,7 +642,7 @@ impl Page {
 }
 
 #[cfg(feature = "net")]
-const NET_ITEMS: [Item; 13] = [
+const NET_ITEMS: [Item; 15] = [
     Item::RiderNetChat,
     Item::ChatWordFilter,
     Item::ChatTyping,
@@ -641,6 +651,8 @@ const NET_ITEMS: [Item; 13] = [
     Item::ChatLineTime,
     Item::ChatTimes,
     Item::ChatGlobal,
+    Item::ChatSharedEvents,
+    Item::ChatJoins,
     Item::ChatRideLines,
     Item::ChatWhispers,
     Item::DownloadLimit,
@@ -750,6 +762,10 @@ impl Item {
             #[cfg(feature = "net")]
             Item::ChatGlobal => "ava_opt_chat_global",
             #[cfg(feature = "net")]
+            Item::ChatSharedEvents => "ava_opt_chat_shared_events",
+            #[cfg(feature = "net")]
+            Item::ChatJoins => "ava_opt_chat_joins",
+            #[cfg(feature = "net")]
             Item::ChatRideLines => "ava_opt_chat_ride_lines",
             #[cfg(feature = "net")]
             Item::ChatWhispers => "ava_opt_chat_whispers",
@@ -814,6 +830,10 @@ impl Item {
             #[cfg(feature = "net")]
             Item::ChatGlobal => "TXT_AVA_OPT_CHAT_GLOBAL",
             #[cfg(feature = "net")]
+            Item::ChatSharedEvents => "TXT_AVA_OPT_CHAT_SHARED_EVENTS",
+            #[cfg(feature = "net")]
+            Item::ChatJoins => "TXT_AVA_OPT_CHAT_JOINS",
+            #[cfg(feature = "net")]
             Item::ChatRideLines => "TXT_AVA_OPT_CHAT_RIDE",
             #[cfg(feature = "net")]
             Item::ChatWhispers => "TXT_AVA_OPT_CHAT_WHISPERS",
@@ -858,6 +878,10 @@ impl Item {
             Item::RiderNetChat => &mut s.ridernet_chat,
             #[cfg(feature = "net")]
             Item::ChatGlobal => &mut s.chat.global,
+            #[cfg(feature = "net")]
+            Item::ChatSharedEvents => &mut s.chat.shared_events,
+            #[cfg(feature = "net")]
+            Item::ChatJoins => &mut s.chat.joins,
             #[cfg(feature = "net")]
             Item::ChatTimes => &mut s.chat.times,
             #[cfg(feature = "net")]
@@ -1510,6 +1534,8 @@ mod tests {
                 Item::ChatLineTime,
                 Item::ChatTimes,
                 Item::ChatGlobal,
+                Item::ChatSharedEvents,
+                Item::ChatJoins,
                 Item::ChatRideLines,
                 Item::ChatWhispers,
             ];
@@ -2007,6 +2033,19 @@ mod tests {
         assert!(s.achievement_notices);
         let (bad, p) = PortSettings::from_json(&serde_json::json!({ "achievement_notices": "off" }));
         assert!(bad.achievement_notices && p.len() == 1 && p[0].contains("achievement_notices"), "{p:?}");
+    }
+
+    #[test]
+    fn every_option_is_defined_for_its_view() {
+        let defined = include_str!("../../../../../../assets/fe/viewmodels/datadefinitions/avaoptions.dd");
+        let defined: String = defined.split_whitespace().collect();
+        for item in ALL.iter().chain(&NET_ITEMS) {
+            let name = item.name();
+            let entry = format!(
+                r#"{{"viewname":"{name}","type":"object","dpname":"dp_{name}","actions":[{{"viewname":"prev","actionname":"A_TogglePreviousItem"}},{{"viewname":"next","actionname":"A_ToggleNextItem"}}]}}"#
+            );
+            assert_eq!(defined.matches(&entry).count(), 1, "{name}");
+        }
     }
 
     #[test]

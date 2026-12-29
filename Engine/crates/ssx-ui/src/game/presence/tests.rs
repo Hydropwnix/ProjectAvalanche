@@ -74,15 +74,78 @@ fn every_doing_has_its_lines() {
         (ride(Part::Riding, unknown), "Online", Some("Corkscrew, Kilimanjaro"), false, Timer::Run),
     ];
     for (doing, details, state, competing, timer) in table {
-        let l = lines(&doing, &names(), Some("Your time: 01:23.45 · 1st"), &mut loc);
+        let l = lines(&doing, None, &names(), Some("Your time: 01:23.45 · 1st"), &mut loc);
         let want = Lines { details: details.to_string(), state: state.map(str::to_string), competing, timer };
         assert_eq!(l, want, "{doing:?}");
     }
     let none = RideNames { title: "Riding".into(), place: String::new() };
-    assert_eq!(lines(&ride(Part::Loading, None), &none, None, &mut loc).state.as_deref(), Some("Loading"));
-    assert_eq!(lines(&ride(Part::Riding, None), &none, None, &mut loc).state, None);
-    assert_eq!(lines(&ride(Part::Results, None), &none, None, &mut loc).state, None);
+    assert_eq!(lines(&ride(Part::Loading, None), None, &none, None, &mut loc).state.as_deref(), Some("Loading"));
+    assert_eq!(lines(&ride(Part::Riding, None), None, &none, None, &mut loc).state, None);
+    assert_eq!(lines(&ride(Part::Results, None), None, &none, None, &mut loc).state, None);
     assert!(loc.missing.is_empty(), "{:?}", loc.missing);
+}
+
+#[test]
+fn an_event_to_join_is_named_in_the_first_line() {
+    const EVENT: &str = "RACE IT! · Corkscrew, Kilimanjaro";
+    let mut loc = loc();
+    let race = Some(Round { mode: Some("race"), competing: true });
+    let table: Vec<(Doing, &str, bool, Timer)> = vec![
+        (Doing::Menu(Menu::Globe(3)), "GLOBAL EVENTS", false, Timer::Game),
+        (Doing::Menu(Menu::Equipment(3)), "GLOBAL EVENTS · Choosing gear", false, Timer::Game),
+        (ride(Part::Loading, None), "GLOBAL EVENTS · Loading", false, Timer::Game),
+        (ride(Part::Riding, None), "GLOBAL EVENTS", false, Timer::Run),
+        (ride(Part::Results, None), "GLOBAL EVENTS · Your time: 01:23.45 · 1st", false, Timer::Game),
+        (Doing::Menu(Menu::Main), "GLOBAL EVENTS", false, Timer::Game),
+        (Doing::Menu(Menu::Settings), "GLOBAL EVENTS · In the settings", false, Timer::Game),
+        (Doing::Menu(Menu::Maps), "GLOBAL EVENTS · Choosing a map", false, Timer::Game),
+        (Doing::Menu(Menu::Servers), "GLOBAL EVENTS · Browsing servers", false, Timer::Game),
+        (Doing::Menu(Menu::Joining), "GLOBAL EVENTS · Joining a server", false, Timer::Game),
+        (Doing::Menu(Menu::OnlineEquipment), "GLOBAL EVENTS · Choosing gear", false, Timer::Game),
+        (ride(Part::Riding, race), "GLOBAL EVENTS", true, Timer::Run),
+        (ride(Part::Results, race), "GLOBAL EVENTS · Round results", false, Timer::Game),
+    ];
+    for (doing, state, competing, timer) in table {
+        let l = lines(&doing, Some(EVENT), &names(), Some("Your time: 01:23.45 · 1st"), &mut loc);
+        assert_eq!(l, Lines { details: EVENT.into(), state: Some(state.into()), competing, timer }, "{doing:?}");
+    }
+    let l = lines(&ride(Part::Results, None), Some(EVENT), &names(), None, &mut loc);
+    assert_eq!(l.state.as_deref(), Some("GLOBAL EVENTS"));
+    assert!(loc.missing.is_empty(), "{:?}", loc.missing);
+}
+
+#[test]
+fn an_events_title_is_its_drops_type_and_names() {
+    use ssx_assets::career::{CareerDb, DropType, Peak};
+    let mut loc = loc();
+    loc.add_port_string("TXT_DROP", "Corkscrew").unwrap();
+    loc.add_port_string("TXT_PEAK", "Kilimanjaro").unwrap();
+    let mut event = crate::game::fe::globe::event_record(0, DropType::Explore, 0);
+    (event.key, event.peak_ref) = (7, 9);
+    let peak = Peak {
+        key: 9,
+        name: String::new(),
+        range: 0,
+        title: "TXT_PEAK".into(),
+        info: String::new(),
+        image: String::new(),
+        selectable: true,
+        campaign_type: 1,
+        unk_flag: false,
+        unk_floats: [0.0; 3],
+    };
+    let event_titles = [(7, "TXT_DROP".to_string())].into();
+    let career = CareerDb { events: vec![event], peaks: vec![peak], event_titles, ..Default::default() };
+    let mut fe = FrontEnd::without_data(career);
+    let mut title = |fe: &FrontEnd, drop: u32, event_type: i64| event_title(fe, &mut loc, DropKey(drop), event_type);
+    assert_eq!(title(&fe, 7, 7).as_deref(), Some("RACE IT! · Corkscrew, Kilimanjaro"));
+    assert_eq!(title(&fe, 7, 0).as_deref(), Some("TRICK IT! · Corkscrew, Kilimanjaro"));
+    for unnamed in [-1, 9, i64::MAX] {
+        assert_eq!(title(&fe, 7, unnamed).as_deref(), Some("Corkscrew, Kilimanjaro"));
+    }
+    fe.career.peaks.clear();
+    assert_eq!(title(&fe, 7, -1).as_deref(), Some("Corkscrew"));
+    assert_eq!(title(&fe, 8, 7), None, "no such drop");
 }
 
 #[test]

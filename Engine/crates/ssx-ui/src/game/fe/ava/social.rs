@@ -53,6 +53,7 @@ pub enum Out {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unread {
     pub global: u32,
+    pub cards: u32,
     pub friends: u32,
     pub whispers: u32,
 }
@@ -67,12 +68,17 @@ impl Unread {
         }
     }
 
+    pub fn seen(self, cards: bool) -> Unread {
+        Unread { cards: if cards { self.cards } else { 0 }, ..self }
+    }
+
     pub fn count(mut self, channel: Channel) -> u32 {
-        self.of(channel).map_or(0, |n| *n)
+        let cards = if channel == Channel::Global { self.cards } else { 0 };
+        self.of(channel).map_or(0, |n| n.saturating_add(cards))
     }
 
     pub fn total(self) -> u32 {
-        self.global.saturating_add(self.friends).saturating_add(self.whispers)
+        [self.cards, self.friends, self.whispers].into_iter().fold(self.global, u32::saturating_add)
     }
 }
 
@@ -141,7 +147,8 @@ impl Social {
 
     pub fn leave_global(&mut self) {
         self.lines.retain(|k| k.line.channel != Some(Channel::Global));
-        (self.global, self.unread.global) = (false, 0);
+        self.global = false;
+        (self.unread.global, self.unread.cards) = (0, 0);
         self.forget_cards();
     }
 
@@ -161,7 +168,11 @@ impl Social {
         self.cards.retain(|event, _| lines.iter().any(|k| k.info.card == Some(*event)));
     }
 
-    pub fn count_unread(&mut self, channel: Channel) {
+    pub fn count_unread(&mut self, channel: Channel, card: bool) {
+        if card && channel == Channel::Global {
+            self.unread.cards = self.unread.cards.saturating_add(1);
+            return;
+        }
         if let Some(n) = self.unread.of(channel) {
             *n = n.saturating_add(1);
         }
@@ -170,6 +181,9 @@ impl Social {
     pub fn read(&mut self, channel: Option<Channel>) -> bool {
         let before = self.unread;
         self.unread.whispers = 0;
+        if channel == Some(Channel::Global) {
+            self.unread.cards = 0;
+        }
         if let Some(n) = channel.and_then(|c| self.unread.of(c)) {
             *n = 0;
         }

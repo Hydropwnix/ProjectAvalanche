@@ -6,7 +6,7 @@ use ssx_net_proto::{ChatRefusal, ClientChat};
 use ssx_ui::game::fe::ava::session::{Body, ChatIn, ChatOut, Sender, SessionPlayer, chat};
 
 use super::session::NetSession;
-use ssx_bevy_shell::shell::game_mode::ridernet_chat::ChatKeys;
+use ssx_bevy_shell::shell::game_mode::ridernet_chat::{ChatKey, ChatKeys};
 use ssx_bevy_shell::shell::live::{LiveLevel, LiveSession};
 use ssx_bevy_ui::GameUiRes;
 
@@ -163,11 +163,20 @@ pub fn keys(
     if live.level != LiveLevel::Up || live.ending() {
         return;
     }
-    let Some(quick) = chat.pressed(&mut ui, rounds.is_some_and(|r| r.spectator)) else { return };
+    let Some(key) = chat.pressed(&mut ui, rounds.is_some_and(|r| r.spectator)) else { return };
     let placed = ui.fe.as_ref().is_some_and(|fe| chat::place(fe).is_some());
-    if !placed || ui.text_focused() || ui.chat_held() || capture.is_some_and(|c| c.held()) {
+    if !placed || capture.is_some_and(|c| c.held()) {
         return;
     }
-    let opened = ui.chat_open(quick);
-    info!("network: the chat's key (quick {quick}): {}", if opened { "opened" } else { "not opened" });
+    match key {
+        ChatKey::Open { quick } if !ui.text_focused() && !ui.chat_held() => {
+            let opened = ui.chat_open(quick);
+            info!("network: the chat's key (quick {quick}): {}", if opened { "opened" } else { "not opened" });
+        }
+        ChatKey::Join { pad } if ui.chat_held() || !ui.text_focused() => {
+            let joined = ui.chat_join(pad);
+            info!("network: Quick Join's key (pad {pad}): {}", if joined { "joined" } else { "no card" });
+        }
+        _ => {}
+    }
 }

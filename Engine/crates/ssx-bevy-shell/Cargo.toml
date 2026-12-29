@@ -59,7 +59,7 @@ bevy = { workspace = true, features = [
     "reflect_auto_register",
     "bevy_asset",
     "bevy_log",
-    "bevy_clipboard",
+    "system_clipboard",
     "bevy_gilrs",
     "bevy_winit",
     "bevy_window",
@@ -112,6 +112,7 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [dev-dependencies]
+arboard = { version = "3.6.1", default-features = false }
 ssx-core = { workspace = true, features = ["dev-master"] }
 ssx-formats = { workspace = true, features = ["test-fixtures"] }
 ssx-ridernet-proto = { workspace = true, features = ["testkit"] }

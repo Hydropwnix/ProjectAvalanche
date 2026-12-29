@@ -27,6 +27,34 @@ fn every_command_round_trips() {
         billboard: "billboard_default".to_owned(),
     };
     round_trip::<GetPresentationInformation>(&PresentationRequest { id: "default".to_owned() }, &presentation);
+    let none = Presentation { id: "default".to_owned(), icon: String::new(), billboard: String::new() };
+    round_trip::<GetPresentationInformation>(&PresentationRequest { id: "default".to_owned() }, &none);
+}
+
+#[test]
+fn a_presentation_s_pictures_may_be_empty_and_its_id_may_not() {
+    let of = |id: &str, icon: &str, billboard: &str| Presentation {
+        id: id.to_owned(),
+        icon: icon.to_owned(),
+        billboard: billboard.to_owned(),
+    };
+    for (icon, billboard) in [("", ""), ("a", ""), ("", "b"), ("a_1-b.dds", "b")] {
+        assert_eq!(of("default", icon, billboard).validate(), Ok(()), "{icon:?} {billboard:?}");
+    }
+    assert_eq!(reason(&of("", "", "")), Reason::Empty);
+    assert_eq!(reason(&PresentationRequest { id: String::new() }), Reason::Empty);
+    let mut event = event_data(1);
+    event.presentation.clear();
+    assert_eq!(reason(&event), Reason::Empty, "an event names a presentation");
+    for bad in ["%s", "a%n", "http://a", "../a", "a b", "\u{e9}"] {
+        assert!(matches!(reason(&of("default", bad, "")), Reason::Inconsistent(_)), "icon {bad:?}");
+        assert!(matches!(reason(&of("default", "", bad)), Reason::Inconsistent(_)), "billboard {bad:?}");
+        assert!(matches!(reason(&of(bad, "", "")), Reason::Inconsistent(_)), "id {bad:?}");
+    }
+    let long = "i".repeat(MAX_PRESENTATION_BYTES + 1);
+    assert!(matches!(reason(&of("default", &long, "")), Reason::TooLong { .. }));
+    assert!(matches!(reason(&of("default", "", &long)), Reason::TooLong { .. }));
+    assert_eq!(reason(&of("default", "a\n", "")), Reason::ControlCharacter);
 }
 
 #[test]

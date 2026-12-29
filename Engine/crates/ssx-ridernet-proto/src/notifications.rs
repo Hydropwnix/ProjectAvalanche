@@ -223,6 +223,10 @@ pub enum Notification {
     // ids of the port's own, 0xF003 and 0xF004. The console had no text chat.
     SocialLine(Box<crate::social::SocialLine>),
     SocialLineRemoved(crate::social::SocialRef),
+    // PORT(choice): over the poll the game holds anyway, as the rooms' lines ([`Self::ChatLine`]), under the port's next
+    // id, 0xF005, and an extension of its own: a game that reads the lines alone (builds 14 and 15 of the port) reads
+    // its notifications strictly and would refuse this one. The console had no text chat.
+    ChatRiders(Box<crate::event_riders::RoomRiders>),
 }
 
 pub const LIVE_EVENT_REMOVED: u16 = 0xF000;
@@ -230,6 +234,7 @@ pub const CHAT_LINE: u16 = 0xF001;
 pub const CHAT_LINE_REMOVED: u16 = 0xF002;
 pub const SOCIAL_LINE: u16 = 0xF003;
 pub const SOCIAL_LINE_REMOVED: u16 = 0xF004;
+pub const CHAT_RIDERS: u16 = 0xF005;
 
 impl Notification {
     pub const fn id(&self) -> u16 {
@@ -251,6 +256,7 @@ impl Notification {
             Self::ChatLineRemoved(_) => CHAT_LINE_REMOVED,
             Self::SocialLine(_) => SOCIAL_LINE,
             Self::SocialLineRemoved(_) => SOCIAL_LINE_REMOVED,
+            Self::ChatRiders(_) => CHAT_RIDERS,
         }
     }
 
@@ -265,7 +271,8 @@ impl Notification {
             | Self::ChatLine(_)
             | Self::ChatLineRemoved(_)
             | Self::SocialLine(_)
-            | Self::SocialLineRemoved(_) => Component::LiveEvents,
+            | Self::SocialLineRemoved(_)
+            | Self::ChatRiders(_) => Component::LiveEvents,
             Self::InterestingPlayers(_) => Component::BigWorld,
             Self::ListMembersUpdated(_) => Component::AssociationLists,
             Self::ServerActivity(_) => Component::ActivityFeed,
@@ -296,6 +303,7 @@ impl Notification {
             Self::ChatLineRemoved(_) => "chat_line_removed",
             Self::SocialLine(_) => "social_line",
             Self::SocialLineRemoved(_) => "social_line_removed",
+            Self::ChatRiders(_) => "chat_riders",
         }
     }
 
@@ -304,6 +312,7 @@ impl Notification {
             Self::LiveEventRemoved(_) => Some(crate::extensions::Extension::LiveEventRemoved),
             Self::ChatLine(_) | Self::ChatLineRemoved(_) => Some(crate::extensions::Extension::EventChat),
             Self::SocialLine(_) | Self::SocialLineRemoved(_) => Some(crate::extensions::Extension::GlobalChat),
+            Self::ChatRiders(_) => Some(crate::extensions::Extension::ChatRiders),
             _ => None,
         }
     }
@@ -338,6 +347,7 @@ impl Validate for Notification {
             Self::ChatLineRemoved(line) => line.validate(),
             Self::SocialLine(line) => line.validate(),
             Self::SocialLineRemoved(line) => line.validate(),
+            Self::ChatRiders(riders) => riders.validate(),
             Self::ListMembersUpdated(update) => update.validate(),
             Self::ServerActivity(post) => post.validate(),
             Self::UserAdded(added) => added.validate(),

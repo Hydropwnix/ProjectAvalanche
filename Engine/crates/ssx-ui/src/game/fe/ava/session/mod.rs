@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 
 pub use ssx_net_proto::PlayerStatus;
 
+use crate::game::event_riders::roster::Roster;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionPlayer {
     pub rider: u16,
@@ -55,6 +57,8 @@ pub struct Session {
     pub server: String,
     pub max_players: Option<u16>,
     pub players: Vec<SessionPlayer>,
+    pub roster: Roster,
+    pub roster_from: f64,
     pub muted: BTreeSet<[u8; 8]>,
     pub chat: chat::Chat,
     pub quick: chat::Quick,
@@ -114,6 +118,17 @@ impl Session {
         if players != self.players {
             self.players = players;
             self.list.dirty = true;
+        }
+    }
+
+    pub fn tell_riders(&mut self, now: f64, shown: impl Fn(&str) -> String) {
+        if now < self.roster_from || !self.chat.up || !self.players.iter().any(|p| p.own) {
+            return;
+        }
+        self.roster_from = now + 0.5;
+        let others: Vec<_> = self.players.iter().filter(|p| !p.own).map(|p| (p.key_id, shown(&p.name))).collect();
+        for said in self.roster.step(now, &others) {
+            self.chat.riders(chat::channels::Channel::Server, said, now);
         }
     }
 
