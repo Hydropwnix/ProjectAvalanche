@@ -14,6 +14,8 @@ use super::chase::set_projection;
 use crate::ride::Ride;
 
 const HFOV_DEG: f32 = 70.0;
+const PAD_USED: f32 = 0.3;
+const MOUSE_USED: f32 = 4.0;
 const NEAR: f32 = 0.3;
 const MOUSE_LOOK: f32 = 0.0025;
 const STICK_LOOK: f32 = 2.6;
@@ -66,10 +68,11 @@ pub struct Spectator {
     by: u8,
     pub controls: bool,
     pub view: View,
+    /// The device last used is a pad: the bar shows its buttons.
+    pub pad: bool,
     pub watched: Option<Vec3>,
     pub eye: Option<Vec3>,
     step: i32,
-    rider_view: View,
     orbit: Option<(f32, f32, f32)>,
     /// The rotate camera's distance as drawn: in at once before terrain, out again slowly.
     reach: Option<f32>,
@@ -84,10 +87,10 @@ impl Default for Spectator {
             by: 0,
             controls: false,
             view: View::Follow,
+            pad: false,
             watched: None,
             eye: None,
             step: 0,
-            rider_view: View::Follow,
             orbit: None,
             reach: None,
             free: None,
@@ -111,7 +114,7 @@ impl Spectator {
         self.by = if on { was | by as u8 } else { was & !(by as u8) };
         if (was == 0) != (self.by == 0) {
             let cursor = self.cursor.take();
-            *self = Self { by: self.by, cursor, ..Self::default() };
+            *self = Self { by: self.by, cursor, pad: self.pad, ..Self::default() };
         }
     }
 
@@ -120,9 +123,6 @@ impl Spectator {
     }
 
     pub fn show(&mut self, view: View) {
-        if view != View::Free {
-            self.rider_view = view;
-        }
         if view != self.view {
             match view {
                 View::Follow => {}
@@ -133,11 +133,10 @@ impl Spectator {
         }
     }
 
+    /// The free camera belongs to no rider: only another view leaves it.
     fn step_rider(&mut self, by: i32) {
-        self.step += by;
-        if self.view == View::Free {
-            let back = self.rider_view;
-            self.show(back);
+        if self.view != View::Free {
+            self.step += by;
         }
     }
 }
@@ -168,6 +167,29 @@ struct Moves {
     fast: bool,
 }
 
+/// Whether a pad (true) or the keyboard and mouse (false) were used this frame; a stick or a mouse at rest is neither.
+fn device(
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+    motion: Vec2,
+    wheel: f32,
+    pads: &Query<&Gamepad>,
+) -> Option<bool> {
+    let trigger = |p: &Gamepad, b| p.get(b).unwrap_or(0.0) > PAD_USED;
+    let pad = pads.iter().any(|p| {
+        p.get_just_pressed().next().is_some()
+            || stick(p.left_stick()) != Vec2::ZERO
+            || stick(p.right_stick()) != Vec2::ZERO
+            || trigger(p, GamepadButton::LeftTrigger2)
+            || trigger(p, GamepadButton::RightTrigger2)
+    });
+    let board = keys.get_just_pressed().next().is_some()
+        || mouse.get_just_pressed().next().is_some()
+        || motion.length() > MOUSE_USED
+        || wheel != 0.0;
+    if pad { Some(true) } else { board.then_some(false) }
+}
+
 fn read(
     view: View,
     keys: &ButtonInput<KeyCode>,
@@ -178,15 +200,14 @@ fn read(
 ) -> Moves {
     let pad = |b: GamepadButton| pads.iter().any(|p| p.just_pressed(b));
     let held = |k: KeyCode| f32::from(u8::from(keys.pressed(k)));
-    let free = view == View::Free;
     let aimed = view != View::Follow;
     let next = keys.just_pressed(KeyCode::ArrowRight)
-        || (!free && keys.just_pressed(KeyCode::KeyE))
+        || keys.just_pressed(KeyCode::KeyE)
         || pad(GamepadButton::RightTrigger)
         || pad(GamepadButton::DPadRight)
         || (aimed && mouse.just_pressed(MouseButton::Left));
     let previous = keys.just_pressed(KeyCode::ArrowLeft)
-        || (!free && keys.just_pressed(KeyCode::KeyQ))
+        || keys.just_pressed(KeyCode::KeyQ)
         || pad(GamepadButton::LeftTrigger)
         || pad(GamepadButton::DPadLeft)
         || (aimed && mouse.just_pressed(MouseButton::Right));
@@ -233,6 +254,12 @@ pub fn drive(
     mut cameras: Query<(&mut Transform, &mut Projection), With<FlyCam>>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
+    // (also in the menus, so that the bar starts with the device the watch was picked with)
+    if let Some(pad) = device(&keys, &mouse, motion.delta, scroll.delta.y, &pads)
+        && s.pad != pad
+    {
+        s.pad = pad;
+    }
     let mut cursor = cursor.iter_mut().next();
     let on = s.active() && ride.is_some();
     let aim = on && s.controls && s.view != View::Follow;
@@ -256,9 +283,8 @@ pub fn drive(
         };
         let look = if s.cursor.is_some() { motion.delta } else { Vec2::ZERO };
         let m = read(s.view, &keys, &mouse, look, wheel, &pads);
-        if m.rider != 0 {
-            s.step_rider(m.rider);
-        } else if let Some(v) = m.pick {
+        s.step_rider(m.rider);
+        if let Some(v) = m.pick {
             s.show(v);
         } else if m.cycle {
             let v = s.view.next();
@@ -359,17 +385,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_views_cycle_and_a_rider_step_leaves_the_free_view_for_the_last_rider_view() {
+    fn the_views_cycle_and_a_rider_step_never_leaves_the_free_view() {
         let mut s = Spectator::default();
         s.set(Source::LiveEvent, true);
         assert!(s.active());
         assert_eq!(s.view, View::Follow);
         s.show(View::Rotate);
-        s.show(View::Free);
         s.step_rider(1);
         assert_eq!((s.view, s.take_step(), s.take_step()), (View::Rotate, 1, 0));
+        s.show(View::Free);
         s.step_rider(-1);
-        assert_eq!((s.view, s.take_step()), (View::Rotate, -1));
+        assert_eq!((s.view, s.take_step()), (View::Free, 0));
         assert_eq!(View::Free.next(), View::Follow);
     }
 

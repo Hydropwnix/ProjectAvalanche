@@ -153,7 +153,7 @@ struct Shown {
     settings: ChatSettings,
     banner: String,
     viewing: super::viewing::Viewing,
-    hint: String,
+    guide: Option<super::viewing::Guide>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -724,7 +724,7 @@ fn show(fe: &FrontEnd, env: &mut FeEnv) -> Shown {
         settings,
         banner: s.banner.clone(),
         viewing: s.viewing.clone(),
-        hint: s.hint.clone(),
+        guide: s.guide,
     }
 }
 
@@ -1039,10 +1039,13 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             ] {
                 let _ = cx.set_member(&o, key, Value::str(text));
             }
-            let _ = cx.set_member(&o, "bViewing", Value::Bool(!viewing.title.is_empty()));
             let _ = cx.set_member(&o, "bCard", Value::Bool(viewing.card.is_some()));
-            let _ = cx.set_member(&o, "hint", Value::str(&shown.hint));
-            let _ = cx.set_member(&o, "bHint", Value::Bool(!shown.hint.is_empty()));
+            for (field, key) in super::viewing::GUIDE_LABELS {
+                let _ = cx.set_member(&o, field, Value::str(&loc.text(key)));
+            }
+            for (field, guide) in super::viewing::GUIDES {
+                let _ = cx.set_member(&o, field, Value::Bool(shown.guide == Some(guide)));
+            }
             Some(o)
         }
         DP_QUICK => {

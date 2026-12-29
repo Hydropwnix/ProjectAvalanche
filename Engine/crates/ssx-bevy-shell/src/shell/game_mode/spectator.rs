@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 use ssx_bevy_ui::GameUiRes;
 use ssx_bevy_world::camera::spectator::{Spectator, View};
+use ssx_ui::game::fe::ava::session::viewing::{Camera, Guide};
 
 use crate::shell::game_level::LevelGame;
 
@@ -25,13 +26,12 @@ pub(super) fn controls(
     }
 }
 
-/// The spectator's controls, with the camera in use beside the camera's key.
-pub fn lines(ui: &mut GameUiRes, view: View) -> String {
-    let (name, hint) = match view {
-        View::Follow => ("TXT_AVA_SPECTATE_FOLLOW", "TXT_AVA_SPECTATE_HINT_FOLLOW"),
-        View::Rotate => ("TXT_AVA_SPECTATE_ROTATE", "TXT_AVA_SPECTATE_HINT_ROTATE"),
-        View::Free => ("TXT_AVA_SPECTATE_FREE", "TXT_AVA_SPECTATE_HINT_FREE"),
+/// The bar's controls: the camera's in use, for the device last used.
+pub fn guide(spectator: &Spectator) -> Guide {
+    let camera = match spectator.view {
+        View::Follow => Camera::Follow,
+        View::Rotate => Camera::Rotate,
+        View::Free => Camera::Free,
     };
-    let camera = ui.0.loc.text(name);
-    ui.0.loc.format(hint, &[&camera])
+    Guide { camera, pad: spectator.pad }
 }

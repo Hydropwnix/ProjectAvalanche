@@ -70,7 +70,7 @@ pub(super) fn frame(
         if spectator.on(Source::LiveEvent) {
             info!("level: the Global Event's watching is over: the camera is the rider's again");
             spectator.set(Source::LiveEvent, false);
-            ui.spectate_lines(Some(""), Viewing::default(), "");
+            ui.spectate_lines(Some(""), Viewing::default(), None);
             commands.insert_resource(SpectateTarget::default());
             ride.stream_with_camera = false;
             *state = Watching::default();
@@ -202,9 +202,13 @@ pub(super) fn frame(
         Some(Who::Rider(key)) => Some(key),
         _ => None,
     };
-    let hint = crate::shell::game_mode::spectator::lines(&mut ui, spectator.view);
-    let viewing = viewing(&mut ui.0, who.as_ref().filter(|_| !ended), name, ended);
-    ui.spectate_lines(Some(""), viewing, &hint);
+    let guide = Some(crate::shell::game_mode::spectator::guide(&spectator));
+    let viewing = if spectator.view == View::Free && !ended {
+        Viewing::message(ui.0.loc.text("TXT_AVA_SPECTATE_FREE"))
+    } else {
+        viewing(&mut ui.0, who.as_ref().filter(|_| !ended), name, ended)
+    };
+    ui.spectate_lines(Some(""), viewing, guide);
 }
 
 /// The card of the rider or the ghost watched; the service's answer has the place and the best result of either.

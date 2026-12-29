@@ -13,7 +13,7 @@ use ssx_bevy_shell::shell::live::{LiveLevel, LiveSession};
 use ssx_bevy_ui::GameUiRes;
 use ssx_bevy_world::camera::chase::SpectateTarget;
 use ssx_bevy_world::camera::graph::Inputs;
-use ssx_bevy_world::camera::spectator::{Source, Spectator};
+use ssx_bevy_world::camera::spectator::{Source, Spectator, View};
 use ssx_bevy_world::ride::Ride;
 
 pub fn nearest(riders: &[u16], place: usize, count: usize) -> Vec<u16> {
@@ -297,7 +297,7 @@ pub fn release(
 ) {
     if spectator.on(Source::Session) && (live.is_none() || !rounds.spectator || rounds.mode.is_none()) {
         spectator.set(Source::Session, false);
-        ui.spectate_lines(None, Viewing::default(), "");
+        ui.spectate_lines(None, Viewing::default(), None);
     }
 }
 
@@ -377,14 +377,10 @@ pub fn banner(
 ) {
     let Some(state) = rounds.state.filter(|_| rounds.mode.is_some() && live.level == LiveLevel::Up) else {
         ui.session_banner("");
-        ui.spectate_lines(None, Viewing::default(), "");
+        ui.spectate_lines(None, Viewing::default(), None);
         return;
     };
-    let hint = if rounds.spectator {
-        ssx_bevy_shell::shell::game_mode::spectator::lines(&mut ui, spectator.view)
-    } else {
-        String::new()
-    };
+    let guide = rounds.spectator.then(|| ssx_bevy_shell::shell::game_mode::spectator::guide(&spectator));
     let players = roster.players.values().filter(|p| Some(p.instance) == roster.own.map(|(_, i)| i)).count();
     let glyphs = ui.fe.as_ref().and_then(|f| f.ava.glyphs.clone());
     let name =
@@ -397,6 +393,7 @@ pub fn banner(
     let watched = rounds.watching.and_then(|id| Some((id, name(id)?)));
     let viewing = match watched {
         _ if !rounds.spectator => Viewing::default(),
+        _ if spectator.view == View::Free => Viewing::message(ui.0.loc.text("TXT_AVA_SPECTATE_FREE")),
         Some((id, name)) => viewing(&mut ui, &rounds, &roster, ride.as_deref(), id, name),
         None => Viewing::message(ui.0.loc.text("TXT_AVA_SPECTATE_NONE")),
     };
@@ -423,7 +420,7 @@ pub fn banner(
         _ => String::new(),
     };
     ui.session_banner(&text);
-    ui.spectate_lines(None, viewing, &hint);
+    ui.spectate_lines(None, viewing, guide);
     if rounds.spectator
         && let Some(mode) = rounds.mode
         && let Some(rows) = this_rounds(&roster, &rounds)

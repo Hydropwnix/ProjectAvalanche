@@ -62,9 +62,9 @@ pub struct Session {
     pub list: players::Players,
     pub rounds: Option<ssx_net_proto::Mode>,
     pub banner: String,
-    /// A spectator's: the watched rider's card, and the controls in the bar at the foot of the picture.
+    /// A spectator's: the watched rider's card, and the controls in the bar under it.
     pub viewing: viewing::Viewing,
-    pub hint: String,
+    pub guide: Option<viewing::Guide>,
     pub results_exit: Option<(results::ResultsExit, f64)>,
     pub results_quit: Option<f64>,
     pub launch_notice: Option<String>,

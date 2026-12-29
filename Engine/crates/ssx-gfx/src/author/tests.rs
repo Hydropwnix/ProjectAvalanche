@@ -697,7 +697,11 @@ fn a_views_lone_glyphs_read_and_are_checked() {
     bad(r#"{"target": "mcPrev", "icon""#, r#"{"target": "mcDrop", "icon""#, "components.ButtonCallout");
     bad(r#""icon": "CALLOUT_L1""#, r#""icon": "CALLOUT_LB""#, "is not one of");
     bad(r#"{"target": "mcNext", "icon""#, r#"{"target": "mcPrev", "icon""#, "given twice");
-    bad(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "style": "STYLE_HUD"}"#, "unknown member `style`");
+    bad(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "style": "STYLE_LOUD"}"#, "is not one of");
+    bad(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "shade": 1}"#, "unknown member `shade`");
+    let hud = with.replacen(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "style": "STYLE_HUD"}"#, 1);
+    let styles: Vec<&str> = Layout::parse("b.json", &hud).unwrap().logic.icons.iter().map(|i| i.style).collect();
+    assert_eq!(styles, ["STYLE_NORMAL", "STYLE_HUD"]);
 }
 
 const SCROLL: &str = r##"{

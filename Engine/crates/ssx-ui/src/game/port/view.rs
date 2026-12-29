@@ -220,7 +220,7 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
         let callout = path_from(cx, &this, &i.target);
         if !callout.is_nullish() {
             let icon = constant(cx, "components.ButtonCallout", i.icon);
-            let style = constant(cx, "components.ButtonCallout", "STYLE_NORMAL");
+            let style = constant(cx, "components.ButtonCallout", i.style);
             call_method(cx, &callout, "SetButtonIcon", &[icon, style])?;
         }
     }

@@ -114,6 +114,43 @@ impl Viewing {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Camera {
+    Follow,
+    Rotate,
+    Free,
+}
+
+/// The controls the bar lists: the camera's in use, for the device last used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Guide {
+    pub camera: Camera,
+    pub pad: bool,
+}
+
+/// The view's bars, one per camera and device (`ava_chat.json`), by the field that shows each.
+pub const GUIDES: [(&str, Guide); 6] = [
+    ("bPadFollow", Guide { camera: Camera::Follow, pad: true }),
+    ("bPadRotate", Guide { camera: Camera::Rotate, pad: true }),
+    ("bPadFree", Guide { camera: Camera::Free, pad: true }),
+    ("bKeysFollow", Guide { camera: Camera::Follow, pad: false }),
+    ("bKeysRotate", Guide { camera: Camera::Rotate, pad: false }),
+    ("bKeysFree", Guide { camera: Camera::Free, pad: false }),
+];
+
+pub const GUIDE_LABELS: [(&str, &str); 10] = [
+    ("hintRider", "TXT_AVA_SPECTATE_KEY_RIDER"),
+    ("hintCamFollow", "TXT_AVA_SPECTATE_KEY_CAMERA_FOLLOW"),
+    ("hintCamRotate", "TXT_AVA_SPECTATE_KEY_CAMERA_ROTATE"),
+    ("hintCamFree", "TXT_AVA_SPECTATE_KEY_CAMERA_FREE"),
+    ("hintRotate", "TXT_AVA_SPECTATE_KEY_ROTATE"),
+    ("hintZoom", "TXT_AVA_SPECTATE_KEY_ZOOM"),
+    ("hintFly", "TXT_AVA_SPECTATE_KEY_FLY"),
+    ("hintLook", "TXT_AVA_SPECTATE_KEY_LOOK"),
+    ("hintHeight", "TXT_AVA_SPECTATE_KEY_HEIGHT"),
+    ("hintFast", "TXT_AVA_SPECTATE_KEY_FAST"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +177,23 @@ mod tests {
         assert_eq!(initials("_x9_"), "X9");
         assert_eq!(initials("a"), "A");
         assert_eq!(initials("--"), "");
+    }
+
+    #[test]
+    fn the_view_has_every_bar_and_label() {
+        let text = include_str!("../../../../../../../assets/fe/views/ava_chat.json");
+        let logic = crate::author::Layout::parse("ava_chat.json", text).expect("the layout").logic;
+        for (field, _) in GUIDES {
+            assert_eq!(logic.visibles.iter().filter(|v| v.field == field).count(), 1, "{field}");
+        }
+        for (field, key) in GUIDE_LABELS {
+            assert!(logic.texts.iter().any(|t| t.field == field), "{field}");
+            assert!(include_str!("../../../../../../../assets/fe/strings/eng_us.json").contains(&format!("\"{key}\"")));
+        }
+        let hints = logic.texts.iter().filter(|t| t.field.starts_with("hint"));
+        assert!(hints.clone().count() > 0);
+        for t in hints {
+            assert!(GUIDE_LABELS.iter().any(|(f, _)| *f == t.field), "{}", t.field);
+        }
     }
 }

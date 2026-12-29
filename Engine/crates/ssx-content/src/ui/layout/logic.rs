@@ -46,6 +46,7 @@ pub const ICONS: &[&str] = &[
     "CALLOUT_DPAD_LR",
     "CALLOUT_DPAD_UD",
     "CALLOUT_LAS",
+    "CALLOUT_RAS",
     "CALLOUT_START",
     "CALLOUT_SELECT",
     "CALLOUT_L1",
@@ -235,6 +236,7 @@ pub struct IconDef {
     pub pos: Pos,
     pub target: String,
     pub icon: &'static str,
+    pub style: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -563,11 +565,15 @@ impl Logic {
             let mut io = cx.obj(i, "icon")?;
             let target = target(cx, io.req(cx, "target")?, layout, Want::Import("components.ButtonCallout"))?;
             let icon = cx.choice(io.req(cx, "icon")?, "icon", ICONS)?;
+            let style = match io.opt("style") {
+                Some(s) => cx.choice(s, "icon style", CALLOUT_STYLES)?,
+                None => "STYLE_NORMAL",
+            };
             io.finish(cx)?;
             if logic.icons.iter().any(|x| x.target == target) {
                 return Err(cx.err(i.pos, format!("icon {target:?}: given twice")));
             }
-            logic.icons.push(IconDef { pos: i.pos, target, icon });
+            logic.icons.push(IconDef { pos: i.pos, target, icon, style });
         }
         for i in o.opt("images").map_or(Ok(&[][..]), |a| cx.array(a, "images", limits::BINDINGS))? {
             let mut io = cx.obj(i, "image binding")?;
