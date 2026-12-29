@@ -24,6 +24,7 @@ pub mod online;
 pub mod public_events;
 pub mod session;
 pub mod social;
+pub mod spectate;
 pub mod stats;
 pub mod switch;
 pub mod useridentification;

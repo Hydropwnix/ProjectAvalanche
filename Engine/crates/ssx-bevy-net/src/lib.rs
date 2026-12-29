@@ -67,6 +67,7 @@ pub fn register(app: &mut App) {
             .run_if(live),
     );
     app.add_systems(Update, (chat::keys, spectate::keys).run_if(live));
+    app.init_resource::<ssx_bevy_world::camera::spectator::Spectator>().add_systems(Update, spectate::release);
     // Discord Rich Presence (round drp1): the round as the presence reads it, after the shell's frame
     app.init_resource::<NetRoundStatus>().add_systems(Update, round::sync_status.in_set(NetRoundSync));
     // scripts (net7): a game built without the script host cannot run the server's scripts: their messages are

@@ -78,7 +78,8 @@ impl LiveEvents {
 
     pub fn entered_event(&self) -> Option<EventId> {
         let r = self.record.as_ref()?;
-        (r.joined || self.entered == Some(r.event)).then_some(r.event)
+        // (a watcher is in the event's chat as its riders are, `watch`)
+        (r.joined || self.entered == Some(r.event) || self.watch.on).then_some(r.event)
     }
 
     pub fn join(&mut self, p: &mut Parts<'_>) {
@@ -188,6 +189,7 @@ impl LiveEvents {
             }
             5 => {
                 self.cleanup(p);
+                self.watch = Default::default();
                 self.cache.renew_after_level();
                 self.in_event_level = false;
             }
@@ -211,6 +213,9 @@ pub(super) fn set_pot(v: &mut crate::game::values::UiValues, pool: i64) {
 impl LiveEvents {
     pub fn start_ride(&mut self, p: &mut Parts<'_>) {
         let Some(event) = self.event() else { return };
+        if self.watch.on {
+            return self.watch_start(p);
+        }
         self.cache.no_completion.send::<SubscribeBrackets>(p.online, event, &mut self.notes);
         self.last_call_note = Some(p.notifications.subscribe(lane::LAST_CALL));
         self.over_note = Some(p.notifications.subscribe(lane::OVER));
@@ -606,7 +611,9 @@ impl LiveEvents {
 
 impl LiveEvents {
     pub fn cleanup(&mut self, p: &mut Parts<'_>) {
-        if self.shown
+        if self.watch.on {
+            self.watch_cleanup(p);
+        } else if self.shown
             && let Some(event) = self.event()
         {
             self.cache.no_completion.send::<UnsubscribeBrackets>(p.online, event, &mut self.notes);
@@ -720,6 +727,7 @@ impl LiveEvents {
     }
 
     pub(super) fn poll(&mut self, p: &mut Parts<'_>) {
+        self.watch_poll(p);
         if let Some(Status::Ready(end)) = self.requests.join.map(|r| r.poll(p.online)) {
             self.requests.join = None;
             self.join_answer(p, end);

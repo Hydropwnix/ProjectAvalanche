@@ -30,7 +30,6 @@ use nis::{ActorState, NisStart};
 use noise::CarvingNoise;
 pub use noise::{CameraNoise, load_noise};
 pub use spectate::SpectateTarget;
-#[cfg(feature = "scripts")]
 pub use spectate::spectate_inputs_at;
 
 pub fn load_presets(big_root: &std::path::Path) -> anyhow::Result<CameraPresets> {

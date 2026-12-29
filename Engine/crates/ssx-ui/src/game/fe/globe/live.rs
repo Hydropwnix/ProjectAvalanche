@@ -84,6 +84,13 @@ pub fn select_global_drop(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) -> bool
     let head_to_head = fe.executable.runs_head_to_head() && env.values.bool(ui::IS_HEAD_TO_HEAD_EVENT);
     let status = fe.career.event(drop).map_or(0, |e| e.custom_status);
     let time_state = env.values.int(ui::REMAINING_TIME_STATE);
+    // PORT(choice): the drop of the event the player asked to watch (`event_join::watch`) is taken without its fee
+    // and without the head-to-head way: a watcher enters nothing. The console had no spectator.
+    if fe.event_join.watch.is_some_and(|(_, d)| d == drop) && (1..=3).contains(&time_state) {
+        fe.note("Globe_SelectDrop (0x825EC100) on screen 0x11: the watched event's drop, no fee");
+        fe.play_sound(2);
+        return true;
+    }
     let choice = global_drop(head_to_head, member, cost, bank, status, time_state);
     fe.note(format!("Globe_SelectDrop (0x825EC100) on screen 0x11: {choice:?}"));
     match choice {

@@ -123,8 +123,18 @@ impl Entry {
     }
 }
 
+// PORT(choice): a Global Event's watcher (the port's spectator; the console's game has none) measures the records'
+// distances from where it looks, not from its own rider waiting at the start, and keeps the watched rider's record bound
+// whether seen or not (the priority -1 of the console's own pinned racers).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Watch {
+    pub reference: Vec3,
+    pub record: Option<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spawner {
+    pub watch: Option<Watch>,
     pub entries: Vec<Entry>,
     map: Vec<(Holder, usize)>,
     pool: [usize; ENTRIES],
@@ -156,8 +166,14 @@ enum Candidate {
 }
 
 impl Spawner {
+    /// The step's reference: the local rider's place, or a watcher's ([`Watch`]).
+    pub fn set_reference(&mut self, rider: Vec3) {
+        self.reference = self.watch.map_or(rider, |w| w.reference);
+    }
+
     pub fn new() -> Self {
         Self {
+            watch: None,
             entries: (0..ENTRIES).map(Entry::new).collect(),
             map: Vec::with_capacity(ENTRIES),
             pool: std::array::from_fn(|i| i),

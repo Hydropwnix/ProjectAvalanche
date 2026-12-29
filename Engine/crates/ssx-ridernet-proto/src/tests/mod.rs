@@ -14,6 +14,7 @@ mod public;
 mod samples;
 mod sizes;
 mod social;
+mod spectate;
 mod users;
 
 use std::fmt::Debug;

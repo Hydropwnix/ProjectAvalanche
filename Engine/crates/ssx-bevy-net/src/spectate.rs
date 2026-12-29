@@ -12,6 +12,7 @@ use ssx_bevy_shell::shell::live::{LiveLevel, LiveSession};
 use ssx_bevy_ui::GameUiRes;
 use ssx_bevy_world::camera::chase::SpectateTarget;
 use ssx_bevy_world::camera::graph::Inputs;
+use ssx_bevy_world::camera::spectator::{Source, Spectator};
 use ssx_bevy_world::ride::Ride;
 
 pub fn nearest(riders: &[u16], place: usize, count: usize) -> Vec<u16> {
@@ -216,9 +217,11 @@ pub fn camera_target(
     ride: Option<Res<Ride>>,
     (clock, view, timeline): (Res<ServerClock>, Res<ViewClock>, Res<LocalTimeline>),
     target: Option<ResMut<SpectateTarget>>,
+    mut spectator: ResMut<Spectator>,
     mut commands: Commands,
 ) {
     let watching = rounds.spectator && rounds.mode.is_some();
+    spectator.set(Source::Session, watching);
     let Some(ride) = ride.filter(|_| watching) else {
         if target.is_some_and(|t| t.rider.is_some()) {
             commands.insert_resource(SpectateTarget::default());
@@ -233,34 +236,39 @@ pub fn camera_target(
     let view = rider.zip(now).and_then(|(id, now)| race.live.iter().find(|r| r.id == id)?.pose.view(now));
     let finished = rider.is_some_and(|id| rows.iter().any(|r| r.rider == id && r.state == StandingState::Finished));
     let inputs = view.map(|v| spectate_inputs(&v, finished, ride.back_press));
+    spectator.watched = view.map(|v| v.root);
     commands.insert_resource(SpectateTarget { rider: inputs.and(rider), inputs });
+}
+
+/// Every frame, in a session or not: the spectator's camera and its controls' line end with the watching (a round the
+/// player rides, the session's end).
+pub fn release(
+    live: Option<Res<LiveSession>>,
+    rounds: Res<Rounds>,
+    mut spectator: ResMut<Spectator>,
+    mut ui: ResMut<GameUiRes>,
+) {
+    if spectator.on(Source::Session) && (live.is_none() || !rounds.spectator || rounds.mode.is_none()) {
+        spectator.set(Source::Session, false);
+        ui.spectate_lines(None, "");
+    }
 }
 
 pub fn keys(
     mut rounds: ResMut<Rounds>,
     roster: Res<ClientRoster>,
     ride: Option<Res<Ride>>,
-    (keys, pads): (Res<ButtonInput<KeyCode>>, Query<&Gamepad>),
-    capture: Option<Res<ssx_bevy_shell::shell::game_mode::MenuCapture>>,
-    ui: Res<GameUiRes>,
+    mut spectator: ResMut<Spectator>,
 ) {
-    if !rounds.spectator || ui.text_focused() || ui.chat_held() || capture.is_some_and(|c| c.held()) {
+    // The keys are the spectator camera's (`ssx_bevy_world::camera::spectator::drive`), shared with a Global Event's
+    // watcher: it counts the steps to another rider, this takes them.
+    if !rounds.spectator {
         return;
     }
-    let pressed = |b: GamepadButton| pads.iter().any(|p| p.just_pressed(b));
-    let step: i64 = if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyE])
-        || pressed(GamepadButton::RightTrigger)
-        || pressed(GamepadButton::DPadRight)
-    {
-        1
-    } else if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyQ])
-        || pressed(GamepadButton::LeftTrigger)
-        || pressed(GamepadButton::DPadLeft)
-    {
-        -1
-    } else {
+    let step = i64::from(spectator.take_step());
+    if step == 0 {
         return;
-    };
+    }
     let Some(race) = ride.as_ref().and_then(|r| r.session.bots.as_ref()) else { return };
     let rows = this_rounds(&roster, &rounds).unwrap_or_default();
     let mut order: Vec<u16> = rows.iter().map(|r| r.rider).collect();
@@ -282,10 +290,17 @@ pub fn banner(
     (clock, timeline, fixed): (Res<ServerClock>, Res<LocalTimeline>, Res<Time<Fixed>>),
     ride: Option<Res<Ride>>,
     mut ui: ResMut<GameUiRes>,
+    spectator: Res<Spectator>,
 ) {
     let Some(state) = rounds.state.filter(|_| rounds.mode.is_some() && live.level == LiveLevel::Up) else {
         ui.session_banner("");
+        ui.spectate_lines(None, "");
         return;
+    };
+    let (camera, hint) = if rounds.spectator {
+        ssx_bevy_shell::shell::game_mode::spectator::lines(&mut ui, spectator.view)
+    } else {
+        Default::default()
     };
     let players = roster.players.values().filter(|p| Some(p.instance) == roster.own.map(|(_, i)| i)).count();
     let glyphs = ui.fe.as_ref().and_then(|f| f.ava.glyphs.clone());
@@ -298,8 +313,8 @@ pub fn banner(
         .and_then(|rows| rows.iter().find(|r| Some(r.rider) == own).and_then(|r| r.invalid));
     let text = match state {
         _ if rounds.spectator => match rounds.watching.and_then(name) {
-            Some(n) => ui.0.loc.format("TXT_AVA_ROUND_WATCHING", &[&n]),
-            None => ui.0.loc.text("TXT_AVA_ROUND_WATCHING_NONE"),
+            Some(n) => ui.0.loc.format("TXT_AVA_SPECTATE_WATCHING", &[&n, &camera]),
+            None => ui.0.loc.format("TXT_AVA_SPECTATE_NONE", &[&camera]),
         },
         InstanceState::Lobby if at_start => ui.0.loc.format("TXT_AVA_ROUND_LOBBY", &[&players.to_string()]),
         InstanceState::Loading if at_start => ui.0.loc.text("TXT_AVA_ROUND_LOADING"),
@@ -322,6 +337,7 @@ pub fn banner(
         _ => String::new(),
     };
     ui.session_banner(&text);
+    ui.spectate_lines(None, &hint);
     if rounds.spectator
         && let Some(mode) = rounds.mode
         && let Some(rows) = this_rounds(&roster, &rounds)

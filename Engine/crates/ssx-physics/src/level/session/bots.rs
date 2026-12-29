@@ -506,6 +506,9 @@ pub struct BotRace {
     pub idles: Option<std::sync::Arc<StartIdles>>,
     pub course: Option<crate::event::Course>,
     pub running: bool,
+    /// PORT(choice): a Global Event's watcher plays the event's ghost with no race of its own (`watch_ghosts`): the
+    /// racers run on the step's time, not the race clock's. The console's game has no spectator.
+    pub watcher: bool,
     pub ready_gate: bool,
     pub explore_mode: bool,
     pub forced_wipeout: Option<usize>,
@@ -707,6 +710,7 @@ impl BotRace {
         for b in &mut self.bots {
             let _no_request = b.warp.game_loop();
         }
+        let feed_dt_s = if self.watcher { sim_dt_s } else { feed_dt_s };
         if race_start {
             self.running = true;
             for b in &mut self.bots {
@@ -787,8 +791,27 @@ impl BotRace {
         }
     }
 
+    pub fn watching_ghosts(&self) -> bool {
+        self.watcher
+    }
+
+    /// A watcher's ghost from its recording's start (`on`), or the racers as before any race (`!on`).
+    pub fn watch_ghosts(&mut self, on: bool) {
+        (self.watcher, self.running) = (on, on);
+        if !on {
+            return;
+        }
+        for b in self.bots.iter_mut().filter(|b| b.request.ghost_type == GHOST_TYPE_LIVE_EVENT) {
+            b.clock = BotClock::default();
+            (b.playback, b.pose) = (ssx_assets::ghosts::GhostPlayback::new(), None);
+            b.playback.start();
+            b.playback.activate(&b.replay);
+            (b.removed, b.ended, b.kept) = (false, None, None);
+        }
+    }
+
     pub fn reset(&mut self) {
-        (self.running, self.ready_gate) = (false, false);
+        (self.running, self.ready_gate, self.watcher) = (false, false, false);
         if let Some(sp) = self.spawner.as_mut() {
             sp.teardown();
         }

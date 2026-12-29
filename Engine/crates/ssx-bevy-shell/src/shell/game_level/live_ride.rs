@@ -57,7 +57,7 @@ impl LevelGame {
         }
     }
 
-    fn leader_ghost_asked(&mut self, ride: &mut Ride, ui: &mut GameUi, ghost: ContentId, name: String) {
+    pub(super) fn leader_ghost_asked(&mut self, ride: &mut Ride, ui: &mut GameUi, ghost: ContentId, name: String) {
         let request = leader_ghost_request(ghost.get(), String::new());
         let stored = ride.session.bots.as_ref().and_then(|race| race.storage.find(&request)).cloned();
         if let Some(replay) = stored {
@@ -88,6 +88,10 @@ impl LevelGame {
                 warn!("level: the ride has no race: the Global Event's leader's ghost {} has no racer", ghost.get());
             }
             (None, _) => info!("level: the Global Event's leader's ghost {} did not load: no racer", ghost.get()),
+        }
+        // (a watcher's ghost, `watch`: no start waits for it, so no ping follows it)
+        if ui.live_events.watch.on {
+            return;
         }
         ui.live_leader_ghost_loaded();
     }
@@ -129,6 +133,15 @@ fn player_value(ride: &mut Ride, index: u32, value: u32) {
 
 fn bigworld_rider(ride: &Ride, ui: &mut GameUi) {
     if ui.live_events.bigworld.session().is_none() {
+        return;
+    }
+    // PORT(choice): a watcher (`ssx_ui::game::liveevents::watch`) tells the service where it looks from and sends no
+    // stream; the console's game has no spectator.
+    let watch = &ui.live_events.watch;
+    if watch.on {
+        let position = watch.reference.unwrap_or(ride.state.traj.to_array());
+        let local = ssx_ui::game::liveevents::bigworld::Local { position, posi: Vec::new(), gmpy: Vec::new() };
+        ui.bigworld_rider(Some(local), Some(false));
         return;
     }
     let p = ride.state.traj.to_array();

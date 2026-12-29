@@ -22,13 +22,14 @@ impl BigWorld {
         for key in self.owner.take_gmpy_resets() {
             sp.clear_ring(key);
         }
+        let pinned = sp.watch.and_then(|w| w.record);
         sp.records = (self.owner.records().iter())
             .filter(|r| r.flags & records::FLAG_STREAMED != 0)
             .map(|r| NetRecord {
                 key: r.key,
                 sender: r.sender,
                 flags: r.flags,
-                priority: NOTIFIED_PRIORITY,
+                priority: if pinned == Some(r.key) { -1 } else { NOTIFIED_PRIORITY },
                 racer_type: NOTIFIED_RACER_TYPE,
                 kind: NOTIFIED_KIND,
                 character: r.word,
@@ -133,6 +134,11 @@ impl super::super::LiveEvents {
 
 impl crate::game::GameUi {
     pub fn bigworld_spawner_sync(&mut self, sp: &mut Spawner) {
+        let w = &self.live_events.watch;
+        sp.watch = w
+            .reference
+            .filter(|_| w.on)
+            .map(|at| ssx_physics::session::bots::spawner::Watch { reference: Vec3::from_array(at), record: w.rider });
         self.live_events.spawner_roster(sp);
         self.live_events.bigworld.spawner_sync(sp);
     }

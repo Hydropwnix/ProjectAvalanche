@@ -174,7 +174,10 @@ pub fn calls(
             }
             Call::Join => {
                 fe.note("live events: 0x8242B580, the join");
-                with_parts(fe, rn, values, loc, |p| live.join(p));
+                // PORT(choice): the Events page's "Watch" of this event (`event_join::watch`): the join is a
+                // watcher's, with no entry and no fee. The console had no spectator.
+                let watch = fe.event_join.watch.take().is_some_and(|(e, _)| live.event() == Some(e));
+                with_parts(fe, rn, values, loc, |p| if watch { live.watch_join(p) } else { live.join(p) });
             }
             Call::Enter => {
                 let state = live.enter();

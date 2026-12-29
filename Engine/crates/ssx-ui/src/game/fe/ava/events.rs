@@ -149,6 +149,12 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
             fe.play_sound(if joined { 2 } else { 3 });
             false
         }
+        "A_AvaEventsWatch" => {
+            let event = fe.ava.events.rows.get(fe.ava.events.window.selected()).map(|r| r.entry.event);
+            let watched = event.is_some_and(|e| event_join::watch(fe, env, e));
+            fe.play_sound(if watched { 2 } else { 3 });
+            false
+        }
         "A_AvaEventsBack" => {
             env.nav_events.push(HOME.into());
             false
@@ -218,6 +224,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             };
             set(cx, &o, "status", Value::str(&status));
             set(cx, &o, "bJoin", Value::Bool(selected.is_some() && refusal.is_none()));
+            set(cx, &o, "bWatch", Value::Bool(selected.is_some() && refusal.is_none()));
             set(cx, &o, "bPages", Value::Bool(v.rows.len() > v.window.rows));
             Some(o)
         }

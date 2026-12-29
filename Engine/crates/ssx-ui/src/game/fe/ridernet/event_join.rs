@@ -63,6 +63,8 @@ pub struct Joining {
     asked: Option<bool>,
     pub strip: Strip,
     pub event: Option<EventId>,
+    /// The event the player asked to watch on the Events page and its drop, until the equipment screen's join.
+    pub watch: Option<(EventId, u32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,8 +120,20 @@ pub fn join(fe: &mut FrontEnd, env: &mut FeEnv, event: EventId) -> bool {
     true
 }
 
+// PORT(choice): the Events page's "Watch": the same way to the event's drop screen, the drop then taken without its fee
+// and the equipment screen's join a watcher's (`crate::game::liveevents::watch`). The console had no spectator.
+pub fn watch(fe: &mut FrontEnd, env: &mut FeEnv, event: EventId) -> bool {
+    let Ok(drop) = checked(env, event) else { return false };
+    if !join(fe, env, event) {
+        return false;
+    }
+    fe.event_join.watch = Some((event, drop));
+    true
+}
+
 pub(super) fn go(fe: &mut FrontEnd, env: &mut FeEnv, event: EventId) -> Result<(), Refusal> {
     checked(env, event)?;
+    fe.event_join.watch = None;
     let reserved = env.values.int(RESERVED_DROP_COST);
     if reserved > 0 {
         crate::game::liveevents::fee::credit(&mut fe.profile, env.values, reserved, false, true);

@@ -1,6 +1,7 @@
 pub mod chase;
 pub mod graph;
 pub mod schedules;
+pub mod spectator;
 
 use std::f32::consts::FRAC_PI_2;
 

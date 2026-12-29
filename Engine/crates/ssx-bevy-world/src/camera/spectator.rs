@@ -1,0 +1,384 @@
+// PORT(choice): the spectator's camera. The retail game has no spectator; the port's online modes (a server's round, a
+// RiderNet Global Event) let a player watch the others. Three views: the watched rider's own chase camera (`Follow`),
+// an orbit about the watched rider the spectator turns (`Rotate`), and a flight through the level (`Free`). The chase
+// camera keeps running under the other two (its `SpectateTarget` stays), so a return to `Follow` has no cut to rebuild.
+
+use std::f32::consts::FRAC_PI_2;
+
+use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+
+use super::FlyCam;
+use super::chase::set_projection;
+use crate::ride::Ride;
+
+const HFOV_DEG: f32 = 70.0;
+const NEAR: f32 = 0.3;
+const MOUSE_LOOK: f32 = 0.0025;
+const STICK_LOOK: f32 = 2.6;
+const STICK_DEAD: f32 = 0.2;
+const MAX_PITCH: f32 = FRAC_PI_2 - 0.05;
+const ORBIT_PITCH: (f32, f32) = (-0.1, 1.35);
+const ORBIT_DISTANCE: (f32, f32) = (2.5, 40.0);
+const ORBIT_START: (f32, f32) = (0.3, 8.0);
+const ORBIT_HEIGHT: f32 = 1.0;
+const ZOOM_STEP: f32 = 1.15;
+const STICK_ZOOM: f32 = 1.8;
+const FREE_SPEED: (f32, f32) = (4.0, 400.0);
+const FREE_START_SPEED: f32 = 30.0;
+const FREE_FAST: f32 = 3.0;
+const SPEED_STEP: f32 = 1.2;
+const PIXELS_PER_NOTCH: f32 = 50.0;
+const RADIUS: f32 = 0.6;
+const CLASS_MASK: u32 = 0x1C00;
+const MAX_FRAME: f32 = 0.1;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum View {
+    #[default]
+    Follow,
+    Rotate,
+    Free,
+}
+
+impl View {
+    fn next(self) -> Self {
+        match self {
+            Self::Follow => Self::Rotate,
+            Self::Rotate => Self::Free,
+            Self::Free => Self::Follow,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    Session = 1,
+    LiveEvent = 2,
+}
+
+#[derive(Resource, Debug)]
+pub struct Spectator {
+    by: u8,
+    pub controls: bool,
+    pub view: View,
+    pub watched: Option<Vec3>,
+    pub eye: Option<Vec3>,
+    step: i32,
+    rider_view: View,
+    orbit: Option<(f32, f32, f32)>,
+    free: Option<(Vec3, f32, f32)>,
+    speed: f32,
+    cursor: Option<(CursorGrabMode, bool)>,
+}
+
+impl Default for Spectator {
+    fn default() -> Self {
+        Self {
+            by: 0,
+            controls: false,
+            view: View::Follow,
+            watched: None,
+            eye: None,
+            step: 0,
+            rider_view: View::Follow,
+            orbit: None,
+            free: None,
+            speed: FREE_START_SPEED,
+            cursor: None,
+        }
+    }
+}
+
+impl Spectator {
+    pub fn active(&self) -> bool {
+        self.by != 0
+    }
+
+    pub fn on(&self, by: Source) -> bool {
+        self.by & by as u8 != 0
+    }
+
+    pub fn set(&mut self, by: Source, on: bool) {
+        let was = self.by;
+        self.by = if on { was | by as u8 } else { was & !(by as u8) };
+        if (was == 0) != (self.by == 0) {
+            let cursor = self.cursor.take();
+            *self = Self { by: self.by, cursor, ..Self::default() };
+        }
+    }
+
+    pub fn take_step(&mut self) -> i32 {
+        std::mem::take(&mut self.step)
+    }
+
+    pub fn show(&mut self, view: View) {
+        if view != View::Free {
+            self.rider_view = view;
+        }
+        if view != self.view {
+            match view {
+                View::Follow => {}
+                View::Rotate => self.orbit = None,
+                View::Free => self.free = None,
+            }
+            self.view = view;
+        }
+    }
+
+    fn step_rider(&mut self, by: i32) {
+        self.step += by;
+        if self.view == View::Free {
+            let back = self.rider_view;
+            self.show(back);
+        }
+    }
+}
+
+fn stick(v: Vec2) -> Vec2 {
+    let l = v.length();
+    if l <= STICK_DEAD { Vec2::ZERO } else { v / l * ((l - STICK_DEAD) / (1.0 - STICK_DEAD)).min(1.0) }
+}
+
+fn facing(yaw: f32, pitch: f32) -> Vec3 {
+    let (s, c) = pitch.sin_cos();
+    Vec3::new(c * yaw.cos(), s, c * yaw.sin())
+}
+
+fn angles(dir: Vec3) -> (f32, f32) {
+    (dir.z.atan2(dir.x), dir.y.clamp(-1.0, 1.0).asin())
+}
+
+struct Moves {
+    cycle: bool,
+    pick: Option<View>,
+    rider: i32,
+    look: Vec2,
+    turn: Vec2,
+    walk: Vec3,
+    wheel: f32,
+    zoom: f32,
+    fast: bool,
+}
+
+fn read(
+    view: View,
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+    motion: Vec2,
+    wheel: f32,
+    pads: &Query<&Gamepad>,
+) -> Moves {
+    let pad = |b: GamepadButton| pads.iter().any(|p| p.just_pressed(b));
+    let held = |k: KeyCode| f32::from(u8::from(keys.pressed(k)));
+    let free = view == View::Free;
+    let aimed = view != View::Follow;
+    let next = keys.just_pressed(KeyCode::ArrowRight)
+        || (!free && keys.just_pressed(KeyCode::KeyE))
+        || pad(GamepadButton::RightTrigger)
+        || pad(GamepadButton::DPadRight)
+        || (aimed && mouse.just_pressed(MouseButton::Left));
+    let previous = keys.just_pressed(KeyCode::ArrowLeft)
+        || (!free && keys.just_pressed(KeyCode::KeyQ))
+        || pad(GamepadButton::LeftTrigger)
+        || pad(GamepadButton::DPadLeft)
+        || (aimed && mouse.just_pressed(MouseButton::Right));
+    let pick = [(KeyCode::Digit1, View::Follow), (KeyCode::Digit2, View::Rotate), (KeyCode::Digit3, View::Free)]
+        .into_iter()
+        .find(|(k, _)| keys.just_pressed(*k))
+        .map(|(_, v)| v);
+    let longer = |a: Vec2, b: Vec2| if b.length() > a.length() { b } else { a };
+    let right = pads.iter().map(|p| stick(p.right_stick())).fold(Vec2::ZERO, longer);
+    let left = pads.iter().map(|p| stick(p.left_stick())).fold(Vec2::ZERO, longer);
+    let trigger = |b: GamepadButton| pads.iter().map(|p| p.get(b).unwrap_or(0.0)).fold(0.0, f32::max);
+    let (lt, rt) = (trigger(GamepadButton::LeftTrigger2), trigger(GamepadButton::RightTrigger2));
+    let walk = Vec3::new(
+        held(KeyCode::KeyD) - held(KeyCode::KeyA) + left.x,
+        held(KeyCode::Space) + held(KeyCode::KeyE) - held(KeyCode::ControlLeft) - held(KeyCode::KeyQ) + rt - lt,
+        held(KeyCode::KeyW) - held(KeyCode::KeyS) + left.y,
+    );
+    Moves {
+        cycle: keys.any_just_pressed([KeyCode::KeyC, KeyCode::Tab]) || pad(GamepadButton::North),
+        pick,
+        rider: i32::from(next) - i32::from(previous),
+        look: motion,
+        turn: right,
+        walk: walk.clamp(Vec3::NEG_ONE, Vec3::ONE),
+        wheel,
+        zoom: rt - lt,
+        fast: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+            || pads.iter().any(|p| p.pressed(GamepadButton::South)),
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn drive(
+    mut s: ResMut<Spectator>,
+    ride: Option<Res<Ride>>,
+    time: Res<Time<Real>>,
+    (keys, mouse, motion, scroll): (
+        Res<ButtonInput<KeyCode>>,
+        Res<ButtonInput<MouseButton>>,
+        Res<AccumulatedMouseMotion>,
+        Res<AccumulatedMouseScroll>,
+    ),
+    pads: Query<&Gamepad>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<FlyCam>>,
+    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    let mut cursor = cursor.iter_mut().next();
+    let on = s.active() && ride.is_some();
+    let aim = on && s.controls && s.view != View::Follow;
+    if let Some(c) = cursor.as_mut() {
+        if aim && s.cursor.is_none() {
+            s.cursor = Some((c.grab_mode, c.visible));
+            c.grab_mode = CursorGrabMode::Locked;
+            c.visible = false;
+        } else if !aim && let Some((grab, visible)) = s.cursor.take() {
+            c.grab_mode = grab;
+            c.visible = visible;
+        }
+    }
+    let (true, Some(ride)) = (on, ride) else { return };
+    let Some((mut transform, mut projection)) = cameras.iter_mut().next() else { return };
+    let dt = time.delta_secs().min(MAX_FRAME);
+    if s.controls {
+        let wheel = match scroll.unit {
+            MouseScrollUnit::Line => scroll.delta.y,
+            MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_NOTCH,
+        };
+        let look = if s.cursor.is_some() { motion.delta } else { Vec2::ZERO };
+        let m = read(s.view, &keys, &mouse, look, wheel, &pads);
+        if m.rider != 0 {
+            s.step_rider(m.rider);
+        } else if let Some(v) = m.pick {
+            s.show(v);
+        } else if m.cycle {
+            let v = s.view.next();
+            s.show(v);
+        }
+        match s.view {
+            View::Follow => {}
+            View::Rotate => {
+                if let Some((yaw, pitch, distance)) = s.orbit.as_mut() {
+                    *yaw += m.look.x * MOUSE_LOOK + m.turn.x * STICK_LOOK * dt;
+                    *pitch = (*pitch + m.look.y * MOUSE_LOOK - m.turn.y * STICK_LOOK * dt)
+                        .clamp(ORBIT_PITCH.0, ORBIT_PITCH.1);
+                    *distance = (*distance * ZOOM_STEP.powf(-m.wheel) * STICK_ZOOM.powf(-m.zoom * dt))
+                        .clamp(ORBIT_DISTANCE.0, ORBIT_DISTANCE.1);
+                }
+            }
+            View::Free => {
+                s.speed = (s.speed * SPEED_STEP.powf(m.wheel)).clamp(FREE_SPEED.0, FREE_SPEED.1);
+                let speed = s.speed * if m.fast { FREE_FAST } else { 1.0 };
+                if let Some((eye, yaw, pitch)) = s.free.as_mut() {
+                    *yaw += m.look.x * MOUSE_LOOK + m.turn.x * STICK_LOOK * dt;
+                    *pitch = (*pitch - m.look.y * MOUSE_LOOK + m.turn.y * STICK_LOOK * dt).clamp(-MAX_PITCH, MAX_PITCH);
+                    let forward = facing(*yaw, *pitch);
+                    let side = Vec3::new(-yaw.sin(), 0.0, yaw.cos());
+                    let by = (forward * m.walk.z + side * m.walk.x + Vec3::Y * m.walk.y) * speed * dt;
+                    *eye = moved(&ride, *eye, by);
+                }
+            }
+        }
+    }
+    let far = ride.camera_presets.far_plane;
+    match s.view {
+        View::Follow => {}
+        View::Rotate => {
+            let Some(at) = s.watched else {
+                s.eye = Some(transform.translation);
+                return;
+            };
+            let focus = at + Vec3::Y * ORBIT_HEIGHT;
+            let (yaw, pitch, distance) = *s.orbit.get_or_insert_with(|| {
+                // The orbit opens from where the chase camera stands, so the change of view has no jump in direction.
+                let out = transform.translation - focus;
+                let (yaw, _) = angles(out.normalize_or(Vec3::NEG_X));
+                (yaw, ORBIT_START.0, out.length().clamp(ORBIT_START.1 * 0.75, ORBIT_START.1 * 1.5))
+            });
+            let out = facing(yaw, pitch);
+            let reach = match ride.world().collision.sphere_cast_masked(focus, out, distance, RADIUS, CLASS_MASK) {
+                Some(hit) => hit.t.clamp(1.5, distance),
+                None => distance,
+            };
+            *transform = Transform::from_translation(focus + out * reach).looking_at(focus, Vec3::Y);
+            set_projection(&mut projection, HFOV_DEG, NEAR, far);
+        }
+        View::Free => {
+            let (eye, yaw, pitch) = *s.free.get_or_insert_with(|| {
+                let (yaw, pitch) = angles(transform.forward().as_vec3());
+                (transform.translation, yaw, pitch.clamp(-MAX_PITCH, MAX_PITCH))
+            });
+            *transform = Transform::from_translation(eye).looking_to(facing(yaw, pitch), Vec3::Y);
+            set_projection(&mut projection, HFOV_DEG, NEAR, far);
+        }
+    }
+    s.eye = Some(transform.translation);
+}
+
+fn moved(ride: &Ride, from: Vec3, by: Vec3) -> Vec3 {
+    let length = by.length();
+    if length < 1e-5 {
+        return from;
+    }
+    let collision = &ride.world().collision;
+    let dir = by / length;
+    let Some(hit) = collision.sphere_cast_masked(from, dir, length + RADIUS, RADIUS, CLASS_MASK) else {
+        return from + by;
+    };
+    // Stopped short of the surface, the rest of the move slides along it (one pass; a corner holds the camera).
+    let gone = (hit.t - RADIUS).clamp(0.0, length);
+    let at = from + dir * gone;
+    let rest = by - dir * gone;
+    let slide = rest - hit.normal * rest.dot(hit.normal).min(0.0);
+    let l = slide.length();
+    if l < 1e-5 || collision.sphere_cast_masked(at, slide / l, l + RADIUS, RADIUS, CLASS_MASK).is_some() {
+        return at;
+    }
+    at + slide
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_views_cycle_and_a_rider_step_leaves_the_free_view_for_the_last_rider_view() {
+        let mut s = Spectator::default();
+        s.set(Source::LiveEvent, true);
+        assert!(s.active());
+        assert_eq!(s.view, View::Follow);
+        s.show(View::Rotate);
+        s.show(View::Free);
+        s.step_rider(1);
+        assert_eq!((s.view, s.take_step(), s.take_step()), (View::Rotate, 1, 0));
+        s.step_rider(-1);
+        assert_eq!((s.view, s.take_step()), (View::Rotate, -1));
+        assert_eq!(View::Free.next(), View::Follow);
+    }
+
+    #[test]
+    fn a_new_watch_starts_in_the_follow_view_and_two_sources_keep_it_on() {
+        let mut s = Spectator::default();
+        s.set(Source::Session, true);
+        s.show(View::Free);
+        s.set(Source::LiveEvent, true);
+        assert_eq!(s.view, View::Free);
+        s.set(Source::Session, false);
+        assert!(s.active());
+        s.set(Source::LiveEvent, false);
+        assert!(!s.active());
+        s.set(Source::Session, true);
+        assert_eq!(s.view, View::Follow);
+    }
+
+    #[test]
+    fn the_facing_and_its_angles_agree_and_the_stick_has_a_dead_zone() {
+        let (yaw, pitch) = angles(facing(0.7, -0.4));
+        assert!((yaw - 0.7).abs() < 1e-5 && (pitch + 0.4).abs() < 1e-5);
+        assert_eq!(stick(Vec2::new(0.1, 0.1)), Vec2::ZERO);
+        assert!((stick(Vec2::new(1.0, 0.0)).x - 1.0).abs() < 1e-6);
+    }
+}

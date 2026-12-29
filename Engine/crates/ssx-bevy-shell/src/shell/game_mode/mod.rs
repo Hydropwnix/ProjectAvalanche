@@ -69,6 +69,7 @@ mod relaunch;
 #[cfg(feature = "net")]
 pub mod ridernet_chat;
 mod save;
+pub mod spectator;
 mod stage;
 mod window;
 mod world;
@@ -1298,6 +1299,9 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         .add_systems(Last, exit::settle_writers)
         // the photo camera (modcam1): after the UI's poll of its controls and the chase camera's view
         .add_systems(Update, game_level::photo_frame.after(shell_step).after(ssx_bevy_world::camera::chase::follow))
+        // a spectator's camera (the online modes'): whether its keys reach it this frame
+        .init_resource::<ssx_bevy_world::camera::spectator::Spectator>()
+        .add_systems(Update, spectator::controls.before(ssx_bevy_world::camera::spectator::drive))
         .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end });
     // RiderNet's chat (round rnchat1): its keys after the frame's text input, and the ride's hold while the player writes
     #[cfg(feature = "net")]

@@ -404,6 +404,29 @@
             "width": 620,
             "height": 34
           }
+        },
+        {
+          "instance": "mcHint",
+          "x": 90,
+          "y": 672,
+          "rect": {
+            "width": 1100,
+            "height": 30,
+            "color": "#0617228c"
+          }
+        },
+        {
+          "instance": "txtHint",
+          "x": 100,
+          "y": 676,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#b8f3ff",
+            "align": "center",
+            "width": 1080,
+            "height": 24
+          }
         }
       ]
     }
@@ -420,6 +443,11 @@
         "target": "txtBanner",
         "data": "ava_chat",
         "field": "banner"
+      },
+      {
+        "target": "txtHint",
+        "data": "ava_chat",
+        "field": "hint"
       }
     ],
     "visibles": [
@@ -427,6 +455,11 @@
         "target": "mcBanner",
         "data": "ava_chat",
         "field": "bBanner"
+      },
+      {
+        "target": "mcHint",
+        "data": "ava_chat",
+        "field": "bHint"
       }
     ],
     "feeds": [

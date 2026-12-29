@@ -8,7 +8,6 @@ pub struct SpectateTarget {
     pub inputs: Option<Inputs>,
 }
 
-#[cfg(feature = "scripts")]
 pub fn spectate_inputs_at(position: Vec3, velocity: Vec3, in_air: bool, back_press: bool) -> Inputs {
     Inputs {
         target_pos: position,

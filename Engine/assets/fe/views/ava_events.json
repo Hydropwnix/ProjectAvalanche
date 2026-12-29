@@ -113,6 +113,8 @@
     "on_enter": {"clear_inputs": true},
     "callouts": {"target": "mcCallouts", "buttons": [
       {"icon": "CALLOUT_ADVANCE", "label": "TXT_AVA_EVENTS_JOIN", "shown": {"data": "ava_events", "field": "bJoin"}},
+      {"icon": "CALLOUT_FACE_BUTTON_QUATERNARY", "label": "TXT_AVA_SPECTATE_WATCH",
+        "shown": {"data": "ava_events", "field": "bWatch"}},
       {"icon": "CALLOUT_BACK", "label": "TXT_BACK"},
       {"icon": "CALLOUT_L2", "label": "TXT_AVA_EVENTS_PAGE", "shown": {"data": "ava_events", "field": "bPages"}}
     ]},
@@ -124,6 +126,7 @@
       {"key": "LEFT_TRIGGER", "action": "A_AvaEventsPage", "param": -1, "sound": "menu_highlight"},
       {"key": "RIGHT_TRIGGER", "action": "A_AvaEventsPage", "param": 1, "sound": "menu_highlight"},
       {"key": "ADVANCE", "action": "A_AvaEventsJoin"},
+      {"key": "DIGITAL_THREE", "action": "A_AvaEventsWatch"},
       {"key": "BACK", "action": "A_AvaEventsBack", "sound": "menu_back"}
     ]
   }

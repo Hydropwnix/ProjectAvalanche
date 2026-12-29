@@ -5,6 +5,7 @@
 			{ "viewname": "A_AvaEventsRequestData", "actionname": "A_AvaEventsRequestData", "argumenttype": "float" },
 			{ "viewname": "A_AvaEventsPage", "actionname": "A_AvaEventsPage", "argumenttype": "float" },
 			{ "viewname": "A_AvaEventsJoin", "actionname": "A_AvaEventsJoin" },
+			{ "viewname": "A_AvaEventsWatch", "actionname": "A_AvaEventsWatch" },
 			{ "viewname": "A_AvaEventsBack", "actionname": "A_AvaEventsBack" }
 		],
 	"data":

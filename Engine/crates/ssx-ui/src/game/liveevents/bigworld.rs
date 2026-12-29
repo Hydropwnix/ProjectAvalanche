@@ -841,7 +841,7 @@ impl super::LiveEvents {
         };
         let word = p.values.int(crate::game::fe::setup::CHARACTER_KEY).cast_unsigned();
         let bigd = Bigd::new(word, me.id.get(), me.name.as_str().as_bytes(), self.bigworld.gear);
-        let head_to_head = self.h2h_record(r);
+        let head_to_head = !self.watch.on && self.h2h_record(r);
         self.bigworld.create(r.event, bigd, head_to_head, self.paused, p.notifications);
     }
 }

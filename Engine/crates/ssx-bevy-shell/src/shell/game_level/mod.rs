@@ -34,6 +34,7 @@ mod photo;
 mod prompt_player;
 mod results;
 mod step;
+mod watch;
 
 pub use frame::level_frame;
 pub use pause::pause_frame;
@@ -524,6 +525,10 @@ impl LevelGame {
 pub fn register(app: &mut App) {
     let up = resource_exists::<LevelGame>;
     // a Global Event ride's spawner around the ride's steps, the fixed clock's and the screenshot clock's (`live_ride`)
+    // a Global Event's watcher (`watch`): its camera's rider and its held ride, before the frame's steps and the
+    // spawner's records
+    app.init_resource::<ssx_bevy_world::camera::spectator::Spectator>()
+        .add_systems(Update, watch::frame.before(RideStepSet).before(live_ride::spawner_sync));
     app.add_systems(FixedUpdate, live_ride::spawner_sync.before(RideStepSet).run_if(up))
         .add_systems(FixedUpdate, live_ride::spawner_apply.after(RideStepSet).run_if(up))
         .add_systems(Update, live_ride::spawner_sync.before(RideStepSet).run_if(up))

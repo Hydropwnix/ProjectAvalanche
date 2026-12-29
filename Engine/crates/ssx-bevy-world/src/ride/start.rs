@@ -672,6 +672,7 @@ impl Ride {
             go_step: None,
             stream_start,
             stream_from_start: true,
+            stream_with_camera: false,
             run: 0,
         })
     }

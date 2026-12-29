@@ -343,7 +343,7 @@ impl Session {
         self.recorder.sample(s.traj, s.score.score);
         if let Some(b) = self.bots.as_mut() {
             if let Some(sp) = b.spawner.as_mut() {
-                sp.reference = s.traj;
+                sp.set_reference(s.traj);
             }
             b.update_racers(bots::FADE_STEP_S, &self.event.racers);
         }

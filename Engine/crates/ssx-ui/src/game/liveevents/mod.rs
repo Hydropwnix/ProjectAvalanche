@@ -18,6 +18,7 @@ pub mod roster;
 pub mod run;
 pub mod screen;
 pub mod top_friends;
+pub mod watch;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -244,6 +245,7 @@ pub struct LiveEvents {
     pub bigworld_enabled: bool,
     pub bigworld: bigworld::BigWorld,
     pub removed_ride: Option<EventId>,
+    pub watch: watch::Watch,
     pub messages: Vec<Message>,
     pub notes: Vec<String>,
 }
