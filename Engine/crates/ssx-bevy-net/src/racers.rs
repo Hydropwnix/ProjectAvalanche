@@ -14,7 +14,7 @@ use ssx_bevy_world::ride::Ride;
 use ssx_bevy_world::ride::bots::Bots;
 use ssx_bevy_world::ride::bots::live::LiveLook;
 
-fn now(view: &ViewClock, clock: &ServerClock, timeline: &LocalTimeline, fixed: &Time<Fixed>) -> Option<f64> {
+pub(crate) fn now(view: &ViewClock, clock: &ServerClock, timeline: &LocalTimeline, fixed: &Time<Fixed>) -> Option<f64> {
     view.of(clock.server_now(timeline, fixed)?)
 }
 

@@ -89,16 +89,19 @@ impl crate::game::GameUi {
         }
     }
 
-    // PORT(choice): a spectator's lines: the banner with the watched rider and the camera (also outside a server's
-    // session: a Global Event's watcher has no session), and the controls in a smaller line at the picture's foot. The
-    // retail game has no spectator.
-    pub fn spectate_lines(&mut self, banner: Option<&str>, hint: &str) {
+    // PORT(choice): a spectator's line at the picture's foot: who is watched at its left, then the controls with the
+    // camera in use beside the camera's key (also outside a server's session: a Global Event's watcher has no
+    // session); `banner`, when given, replaces the session's banner. The retail game has no spectator.
+    pub fn spectate_lines(&mut self, banner: Option<&str>, watching: &str, hint: &str) {
         let Some(fe) = self.fe.as_mut() else { return };
         let s = &mut fe.ava.session;
         if let Some(text) = banner
             && s.banner != text
         {
             s.banner = text.to_string();
+        }
+        if s.watching != watching {
+            s.watching = watching.to_string();
         }
         if s.hint != hint {
             s.hint = hint.to_string();

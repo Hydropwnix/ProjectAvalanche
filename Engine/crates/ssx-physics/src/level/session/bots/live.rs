@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use glam::{Quat, Vec3};
-use ssx_assets::ghosts::GhostPose;
+use ssx_assets::ghosts::{GhostPose, trajectory_point};
 
 pub const S02_EXTRAPOLATION_S: f64 = 0.2;
 
@@ -21,13 +21,23 @@ pub const MAX_SAMPLES: usize = 64;
 // arrivals; tuning: the arrival jitter of real links over the internet; the original has no live racers.
 const DELAY_WINDOW: usize = 30;
 
+// PORT(choice): the interpolated racer's playhead gains at most a tenth of real time on its samples and gives up at most
+// a quarter: the wanted delay moves with every late arrival, and a playhead that took it at once would throw the rider
+// back or on by a tick (0.7 m at 20 m/s); tuning: the arrival jitter of real links; the original has no live racers.
+const DELAY_SHRINKS: f64 = 0.1;
+const DELAY_GROWS: f64 = 0.25;
+// PORT(choice): past the newest sample the interpolated racer runs on for a near-tier interval and a lost sample.
+const PLAY_ON_TICKS: f64 = 4.0;
+
 const TICK_HZ: f64 = 30.0;
 const VELOCITY_TICKS_PER_TICK: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LiveMode {
     #[default]
+    /// Where the racer is now, guessed from its newest sample: for the riders it races against.
     Extrapolate,
+    /// Where the racer was a moment ago, body and place of one instant, on the way it really took: for a watcher.
     Interpolate,
 }
 
@@ -67,6 +77,7 @@ pub struct LivePose {
     epoch: Option<u8>,
     delays: VecDeque<f64>,
     correction: Option<Correction>,
+    play: Option<Play>,
     pub mode: LiveMode,
     pub fixed_cap_s: Option<f64>,
     pub cap_intervals: f64,
@@ -80,6 +91,21 @@ struct Correction {
     over: f64,
 }
 
+/// The interpolated racer's delay behind `now`: `delay` at `since`, on its way to `wanted`.
+#[derive(Clone, Copy, Debug)]
+struct Play {
+    delay: f64,
+    wanted: f64,
+    since: f64,
+}
+
+impl Play {
+    fn at(self, now: f64) -> f64 {
+        let ticks = (now - self.since).max(0.0);
+        self.delay + (self.wanted - self.delay).clamp(-DELAY_SHRINKS * ticks, DELAY_GROWS * ticks)
+    }
+}
+
 impl Default for LivePose {
     fn default() -> Self {
         Self {
@@ -87,6 +113,7 @@ impl Default for LivePose {
             epoch: None,
             delays: VecDeque::new(),
             correction: None,
+            play: None,
             mode: LiveMode::default(),
             fixed_cap_s: None,
             cap_intervals: CAP_INTERVALS,
@@ -161,6 +188,9 @@ impl LivePose {
             self.delays.pop_front();
         }
         self.delays.push_back((now - tick).max(0.0));
+        let wanted = self.delay_ticks();
+        let delay = self.play.filter(|_| !snap).map_or(wanted, |p| p.at(now));
+        self.play = Some(Play { delay, wanted, since: now });
         if snap { Push::Snapped } else { Push::Accepted }
     }
 
@@ -199,6 +229,33 @@ impl LivePose {
         let (a, b) = (&self.samples[i - 1], &self.samples[i]);
         let u = ((t - a.tick) / (b.tick - a.tick)) as f32;
         Some(GhostPose::blend(&a.pose, &b.pose, u))
+    }
+
+    /// The way between the samples: the console's own curve for a replay's trajectory (`trajectory_point`), which goes
+    /// by their velocities and bends where a jump or a landing lies between them.
+    fn way_at(&self, t: f64) -> Option<Vec3> {
+        let place = |s: &Sample| Vec3::from_array(s.pose.trajectory_position);
+        let n = self.samples.len();
+        let newest = self.samples.back()?;
+        let i = self.samples.partition_point(|s| s.tick < t);
+        if i == 0 {
+            return self.samples.front().map(place);
+        }
+        if i == n {
+            if newest.rewind {
+                return Some(place(newest));
+            }
+            let past = (t - newest.tick).min(PLAY_ON_TICKS) as f32;
+            return Some(place(newest) + Vec3::from_array(newest.pose.velocity) * VELOCITY_TICKS_PER_TICK * past);
+        }
+        let (a, b) = (&self.samples[i - 1], &self.samples[i]);
+        let span = b.tick - a.tick;
+        let u = ((t - a.tick) / span) as f32;
+        if a.rewind || b.rewind {
+            return Some(place(a).lerp(place(b), u));
+        }
+        let [x, y, z, _] = trajectory_point(&a.pose, 0.0, &b.pose, (span / TICK_HZ) as f32, u);
+        Some(Vec3::new(x, y, z))
     }
 
     pub fn bracket_span(&self, now: f64) -> Option<f64> {
@@ -262,10 +319,13 @@ impl LivePose {
 
     pub fn view(&self, now: f64) -> Option<LiveView> {
         let newest = self.samples.back()?;
-        let late = now - self.delay_ticks();
+        let late = match self.mode {
+            LiveMode::Interpolate => now - self.play.map_or(0.0, |p| p.at(now)),
+            LiveMode::Extrapolate => now - self.delay_ticks(),
+        };
         let pose = self.blend_at(late)?;
         let (root, rotation) = match self.mode {
-            LiveMode::Interpolate => (Vec3::from_array(pose.trajectory_position), pose.trajectory_rotation),
+            LiveMode::Interpolate => (self.way_at(late)?, pose.trajectory_rotation),
             LiveMode::Extrapolate => {
                 let (root, q) = self.drawn(now);
                 (root, q.to_array())

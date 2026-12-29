@@ -25,12 +25,13 @@ pub(super) fn controls(
     }
 }
 
-/// The spectator's two lines: the banner's part for the camera and the controls under it.
-pub fn lines(ui: &mut GameUiRes, view: View) -> (String, String) {
+/// The spectator's controls, with the camera in use beside the camera's key.
+pub fn lines(ui: &mut GameUiRes, view: View) -> String {
     let (name, hint) = match view {
         View::Follow => ("TXT_AVA_SPECTATE_FOLLOW", "TXT_AVA_SPECTATE_HINT_FOLLOW"),
         View::Rotate => ("TXT_AVA_SPECTATE_ROTATE", "TXT_AVA_SPECTATE_HINT_ROTATE"),
         View::Free => ("TXT_AVA_SPECTATE_FREE", "TXT_AVA_SPECTATE_HINT_FREE"),
     };
-    (ui.0.loc.text(name), ui.0.loc.text(hint))
+    let camera = ui.0.loc.text(name);
+    ui.0.loc.format(hint, &[&camera])
 }

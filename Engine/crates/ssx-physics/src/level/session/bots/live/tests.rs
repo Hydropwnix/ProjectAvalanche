@@ -60,8 +60,38 @@ fn the_root_extrapolates_by_its_age_and_holds_past_the_cap() {
     l.fixed_cap_s = Some(S02_EXTRAPOLATION_S);
     assert_eq!(l.cap_ticks(), 6.0);
     assert_eq!(at(&l, 130.0), Some(8.0), "the sample at 2 m, held 6 ticks ahead");
-    l.mode = LiveMode::Interpolate;
-    assert_eq!(at(&l, 103.0), Some(-2.0));
+}
+
+#[test]
+fn a_watched_racer_takes_the_way_it_really_took_without_a_jump() {
+    // a turn of 20 m radius at 20 m/s, a sample every 2 ticks, arriving 1 to 3 ticks late, one in nine lost
+    let truth = |t: f64| Vec3::new((t / 30.0).sin() as f32 * 20.0, 0.0, (t / 30.0).cos() as f32 * 20.0);
+    let speed = |t: f64| Vec3::new((t / 30.0).cos() as f32, 0.0, -(t / 30.0).sin() as f32) / 3.0;
+    let mut l = LivePose { mode: LiveMode::Interpolate, ..LivePose::default() };
+    let mut arrivals: Vec<(f64, f64)> = (0..200u32)
+        .filter(|k| k % 9 != 4)
+        .map(|k| (f64::from(2 * k), f64::from(2 * k) + 1.0 + f64::from(k * 7 % 5) * 0.5))
+        .collect();
+    arrivals.reverse();
+    let (mut last, mut worst_step, mut worst_off) = (None::<Vec3>, 0.0f32, 0.0f32);
+    for f in 0..3000 {
+        let now = f64::from(f) / 8.0;
+        while let Some(&(tick, _)) = arrivals.last().filter(|a| a.1 <= now) {
+            arrivals.pop();
+            l.push(st(tick), flags(0), pose(truth(tick).to_array(), speed(tick).to_array(), 0.0), now);
+        }
+        let Some(root) = l.view(now).map(|v| v.root) else { continue };
+        if now > 60.0 {
+            let step = last.map_or(0.0, |p: Vec3| (root - p).length());
+            worst_step = worst_step.max(step);
+            worst_off = worst_off.max((root.length() - 20.0).abs());
+        }
+        last = Some(root);
+    }
+    // (an even frame is 20 m/s / 240 = 0.083 m)
+    assert!(worst_step < 0.12, "a frame moved the racer {worst_step} m");
+    // (past a lost sample it runs straight on for up to 2 ticks: 1.3 m along a 20 m circle is 0.04 m off it)
+    assert!(worst_off < 0.05, "the racer left its way by {worst_off} m");
 }
 
 #[test]

@@ -218,8 +218,11 @@ pub(super) fn relay(
             if to == *from || !from_rooms.iter().any(|r| to_rooms.contains(r)) || !relay_roles(instances, *to_rider).1 {
                 continue;
             }
-            let tier =
-                if neighbours(*from_rider, *to_rider) { Tier::Near } else { Tier::at(to_at.map(|p| distance(at, p))) };
+            // PORT(choice): a spectator gets every rider at the near tier's rate: its own rider waits at the start, so
+            // the distance from it says nothing about what its camera sees (400 m down the slope the watched rider came
+            // at the far tier's 2.86 Hz), and the server is not told whom it watches. The original has no spectator.
+            let near = neighbours(*from_rider, *to_rider) || instances.is_some_and(|i| i.spectates(*to_rider));
+            let tier = if near { Tier::Near } else { Tier::at(to_at.map(|p| distance(at, p))) };
             let decimator = state.decimators.entry((*from_rider, *to_rider)).or_default();
             if decimator.admit_every(order_of(&relayed.pose), rates.interval(tier)) {
                 sender.send_with_priority::<PoseChannel>(wire.clone(), tier.priority());

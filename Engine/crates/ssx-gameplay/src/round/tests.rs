@@ -161,6 +161,7 @@ fn hostile_reports_are_refused_with_their_rule() {
     send(&mut i, 9, ClientControl::Loaded { round: 0 }, now).unwrap();
     assert_eq!(i.status(9), Some(PlayerStatus::Spectating));
     assert_eq!(i.relay_roles(9), (false, true), "a spectator takes the others' samples, sends none");
+    assert_eq!((i.spectates(9), i.spectates(1), i.spectates(77)), (true, false, false));
     assert_eq!(send(&mut i, 9, ready(0), now).unwrap_err().rule, Refusal::Spectator);
     assert_eq!(send(&mut i, 9, ClientControl::StartAck { round: 0 }, now).unwrap_err().rule, Refusal::Spectator);
     let r = reported(report(ReportKind::Split, Some(0), 1_000, at(1.0)));

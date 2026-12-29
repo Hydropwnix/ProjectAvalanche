@@ -70,6 +70,10 @@ impl Instances {
     pub fn relay_roles(&self, rider: u16) -> (bool, bool) {
         self.of_rider(rider).map_or((false, false), |i| i.instance.relay_roles(rider))
     }
+
+    pub fn spectates(&self, rider: u16) -> bool {
+        self.of_rider(rider).is_some_and(|i| i.instance.spectates(rider))
+    }
 }
 
 #[derive(Component, Clone, Copy, Debug)]

@@ -254,10 +254,14 @@ impl BotVisual {
 /// `Racers_UpdateFade`'s reads of the player's game state and the game mode (`racer_alpha`).
 fn alpha_inputs(ride: &crate::ride::Ride, race: &BotRace) -> RacerAlphaInputs {
     let intro = ride.state.start.as_ref().and_then(|l| l.intro.as_ref());
+    // PORT(choice): a spectator's own ride waits at its start (its race clock 0, its intro's scenes still to come), so
+    // the tests of the player's own state would hide the very riders it watches: they are left out while the camera
+    // is away from the own rider (`stream_with_camera`); the console had no spectator.
+    let away = ride.stream_with_camera;
     RacerAlphaInputs {
-        world_render_disabled: ride.world_hidden,
-        outro_active: intro.is_some_and(|i| i.outro_active()),
-        explore: race.explore_mode,
+        world_render_disabled: !away && ride.world_hidden,
+        outro_active: !away && intro.is_some_and(|i| i.outro_active()),
+        explore: !away && race.explore_mode,
     }
 }
 

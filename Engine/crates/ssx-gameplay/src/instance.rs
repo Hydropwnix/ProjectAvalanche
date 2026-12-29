@@ -245,6 +245,10 @@ impl Instance {
         (sends && m.role == Role::Rider, takes)
     }
 
+    pub fn spectates(&self, rider: u16) -> bool {
+        self.members.get(&rider).is_some_and(|m| m.role == Role::Spectator)
+    }
+
     pub fn control(&mut self, rider: u16, message: &ClientControl, now: u32) -> Result<Accepted, Refused> {
         let name = message.name();
         let Some(m) = self.members.get(&rider) else {

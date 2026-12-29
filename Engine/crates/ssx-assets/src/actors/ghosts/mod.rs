@@ -29,7 +29,7 @@ use crate::vault_db::{Db, Material, fnv1, refs, single, single_text};
 pub use animation::*;
 pub use idle::{GhostIdle, place_trajectory};
 pub use model::*;
-pub use playback::{Feed, GhostPlayback};
+pub use playback::{Feed, GhostPlayback, trajectory_point};
 pub use trail::PlayedBlocks;
 
 pub const GHOST_DIR: &str = "data/common/ghosts";

@@ -152,6 +152,7 @@ struct Shown {
     cards: BTreeMap<EventId, cards::Card>,
     settings: ChatSettings,
     banner: String,
+    watching: String,
     hint: String,
 }
 
@@ -722,6 +723,7 @@ fn show(fe: &FrontEnd, env: &mut FeEnv) -> Shown {
         picked: chat.picked,
         settings,
         banner: s.banner.clone(),
+        watching: s.watching.clone(),
         hint: s.hint.clone(),
     }
 }
@@ -1021,6 +1023,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             let _ = cx.set_member(&o, "height", Value::Number(height));
             let _ = cx.set_member(&o, "banner", Value::str(banner));
             let _ = cx.set_member(&o, "bBanner", Value::Bool(!banner.is_empty()));
+            let _ = cx.set_member(&o, "watching", Value::str(&shown.watching));
             let _ = cx.set_member(&o, "hint", Value::str(&shown.hint));
             let _ = cx.set_member(&o, "bHint", Value::Bool(!shown.hint.is_empty()));
             Some(o)

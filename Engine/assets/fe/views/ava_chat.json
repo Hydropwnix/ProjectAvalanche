@@ -407,24 +407,37 @@
         },
         {
           "instance": "mcHint",
-          "x": 90,
+          "x": 20,
           "y": 672,
           "rect": {
-            "width": 1100,
+            "width": 1240,
             "height": 30,
             "color": "#0617228c"
           }
         },
         {
+          "instance": "txtWatching",
+          "x": 32,
+          "y": 676,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 300,
+            "height": 24
+          }
+        },
+        {
           "instance": "txtHint",
-          "x": 100,
+          "x": 336,
           "y": 676,
           "text": {
             "font": "DIN Engschrift Std",
             "size": 18,
             "color": "#b8f3ff",
-            "align": "center",
-            "width": 1080,
+            "align": "right",
+            "width": 912,
             "height": 24
           }
         }
@@ -443,6 +456,11 @@
         "target": "txtBanner",
         "data": "ava_chat",
         "field": "banner"
+      },
+      {
+        "target": "txtWatching",
+        "data": "ava_chat",
+        "field": "watching"
       },
       {
         "target": "txtHint",

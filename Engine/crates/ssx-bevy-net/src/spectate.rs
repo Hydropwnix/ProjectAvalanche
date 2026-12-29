@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use ssx_net::lightyear::prelude::LocalTimeline;
 use ssx_net::{ClientRoster, ServerClock, ViewClock};
 use ssx_net_proto::{InstanceState, Mode, RiderId, StandingRow, StandingState};
-use ssx_physics::session::bots::live::LiveView;
+use ssx_physics::session::bots::live::{LiveMode, LiveView};
 use ssx_ui::game::session_board::{Entrant, SessionHud, SessionKind, SessionRacer};
 use ssx_ui::game::values::id;
 
@@ -163,6 +163,9 @@ pub fn hud(
 }
 pub fn spectate_inputs(view: &LiveView, finished: bool, back_press: bool) -> Inputs {
     use ssx_formats::ghost::FLAG_IN_AIR;
+    // (the block's velocity word: `PoseBlock::grinding` and `boosting`)
+    const GRINDING: u32 = 0x4000_0000;
+    const BOOSTING: u32 = 0x8000_0000;
     let (root, pose) = (view.root, &view.pose);
     let [x, y, z, w] = view.rotation;
     let rotation = Quat::from_xyzw(x, y, z, w).normalize();
@@ -172,18 +175,16 @@ pub fn spectate_inputs(view: &LiveView, finished: bool, back_press: bool) -> Inp
         target_up: rotation * Vec3::Y,
         velocity,
         // TODO(guess): `FLT_TargetSpeed` is the target's `FLT_PlayerSpeed` (m/s, `update_player_speed`), which a sample
-        // does not carry: the block's `VEC_Velocity` (m per 1/60-s tick) × 60 stands in; the ground ray's normal, the
-        // lean, the wipeout, the boost and the grind (the velocity word's two bits are not unpacked by `GhostPose`) are
-        // the camera's defaults (up, 0, false); settle: the sample's fields the 3P graph reads (what
-        // `QueryTask_Cam_GetTarget` 0x82EB4E58 relays) carried by a later protocol, or the block's grind and boost bits
-        // unpacked.
+        // does not carry: the block's `VEC_Velocity` (m per 1/60-s tick) × 60 stands in; the lean and the wipeout are
+        // the camera's defaults (0, false); settle: the sample's fields the 3P graph reads (what
+        // `QueryTask_Cam_GetTarget` 0x82EB4E58 relays) carried by a later protocol.
         speed: velocity.length() * 60.0,
-        ground_normal: Vec3::Y,
+        ground_normal: Vec3::from_array(pose.ground_normal).try_normalize().unwrap_or(Vec3::Y),
         lean: 0.0,
         airborne: pose.flags & FLAG_IN_AIR != 0,
         wipeout: false,
-        boosting: false,
-        grinding: false,
+        boosting: pose.velocity_code & BOOSTING != 0,
+        grinding: pose.velocity_code & GRINDING != 0,
         dead: false,
         track_finished: finished,
         aggregate_mass: 0.0,
@@ -214,7 +215,7 @@ fn watched(rounds: &Rounds, rows: &[StandingRow], race: &ssx_physics::session::b
 pub fn camera_target(
     mut rounds: ResMut<Rounds>,
     roster: Res<ClientRoster>,
-    ride: Option<Res<Ride>>,
+    ride: Option<ResMut<Ride>>,
     (clock, view, timeline): (Res<ServerClock>, Res<ViewClock>, Res<LocalTimeline>),
     target: Option<ResMut<SpectateTarget>>,
     mut spectator: ResMut<Spectator>,
@@ -222,22 +223,67 @@ pub fn camera_target(
 ) {
     let watching = rounds.spectator && rounds.mode.is_some();
     spectator.set(Source::Session, watching);
-    let Some(ride) = ride.filter(|_| watching) else {
+    let mut ride = ride;
+    // the level's terrain and objects load around the camera while it is away from the player's own rider
+    if let Some(r) = ride.as_mut()
+        && r.stream_with_camera != watching
+        && !spectator.on(Source::LiveEvent)
+    {
+        r.stream_with_camera = watching;
+    }
+    // a watcher sees the riders where they were a moment ago, on the way they took; a racer sees them where they are
+    // by now, guessed ahead from their last samples
+    let mode = if watching { LiveMode::Interpolate } else { LiveMode::Extrapolate };
+    let live = ride.as_mut().and_then(|r| r.session.bots.as_mut()).into_iter().flat_map(|b| &mut b.live);
+    for r in live.filter(|r| r.pose.mode != mode) {
+        r.pose.mode = mode;
+    }
+    let Some(mut ride) = ride.filter(|_| watching) else {
         if target.is_some_and(|t| t.rider.is_some()) {
             commands.insert_resource(SpectateTarget::default());
         }
         return;
     };
+    // the drop's objective message waits for the start that a spectator's ride does not have in this round: not shown
+    use ssx_physics::session::tutorial::HudMessage;
+    if ride.session.tutorial.as_ref().is_some_and(|t| t.message.showing() || t.message.requested == HudMessage::SHOWING)
+        && let Some(t) = ride.session.tutorial.as_mut()
+    {
+        t.message.request(HudMessage::READY, 0.0);
+    }
     let rows = this_rounds(&roster, &rounds).unwrap_or_default();
-    let Some(race) = ride.session.bots.as_ref() else { return };
+    let back_press = ride.back_press;
+    let Some(race) = ride.session.bots.as_mut() else { return };
+    // the racers' gate opens at the own ride's start, which a spectator's ride does not have in this round: open, so
+    // the riders it watches are drawn
+    race.ready_gate = true;
     let rider = watched(&rounds, &rows, race);
     rounds.watching = rider;
-    let now = clock.server_time(f64::from(timeline.tick().0)).and_then(|t| view.of(t));
+    // The camera is drawn between its last two steps, one step behind the network's tick, the rider at the tick and the
+    // frame's part of the next: the camera's step takes the rider one tick on, so both are of the same instant.
+    let now = clock.server_time(f64::from(timeline.tick().0) + 1.0).and_then(|t| view.of(t));
     let view = rider.zip(now).and_then(|(id, now)| race.live.iter().find(|r| r.id == id)?.pose.view(now));
     let finished = rider.is_some_and(|id| rows.iter().any(|r| r.rider == id && r.state == StandingState::Finished));
-    let inputs = view.map(|v| spectate_inputs(&v, finished, ride.back_press));
-    spectator.watched = view.map(|v| v.root);
+    let inputs = view.map(|v| spectate_inputs(&v, finished, back_press));
     commands.insert_resource(SpectateTarget { rider: inputs.and(rider), inputs });
+}
+
+/// Every frame: where the watched rider is drawn in this frame (the racers' view time, between the network's ticks),
+/// for the cameras that turn about it.
+pub fn focus(
+    rounds: Res<Rounds>,
+    ride: Option<Res<Ride>>,
+    (clock, view, timeline, fixed): (Res<ServerClock>, Res<ViewClock>, Res<LocalTimeline>, Res<Time<Fixed>>),
+    mut spectator: ResMut<Spectator>,
+) {
+    if !spectator.on(Source::Session) {
+        return;
+    }
+    let now = super::racers::now(&view, &clock, &timeline, &fixed);
+    let race = ride.as_ref().and_then(|r| r.session.bots.as_ref());
+    spectator.watched = (rounds.watching.zip(now).zip(race))
+        .and_then(|((id, now), race)| race.live.iter().find(|r| r.id == id)?.pose.view(now))
+        .map(|v| v.root);
 }
 
 /// Every frame, in a session or not: the spectator's camera and its controls' line end with the watching (a round the
@@ -250,7 +296,7 @@ pub fn release(
 ) {
     if spectator.on(Source::Session) && (live.is_none() || !rounds.spectator || rounds.mode.is_none()) {
         spectator.set(Source::Session, false);
-        ui.spectate_lines(None, "");
+        ui.spectate_lines(None, "", "");
     }
 }
 
@@ -294,13 +340,13 @@ pub fn banner(
 ) {
     let Some(state) = rounds.state.filter(|_| rounds.mode.is_some() && live.level == LiveLevel::Up) else {
         ui.session_banner("");
-        ui.spectate_lines(None, "");
+        ui.spectate_lines(None, "", "");
         return;
     };
-    let (camera, hint) = if rounds.spectator {
+    let hint = if rounds.spectator {
         ssx_bevy_shell::shell::game_mode::spectator::lines(&mut ui, spectator.view)
     } else {
-        Default::default()
+        String::new()
     };
     let players = roster.players.values().filter(|p| Some(p.instance) == roster.own.map(|(_, i)| i)).count();
     let glyphs = ui.fe.as_ref().and_then(|f| f.ava.glyphs.clone());
@@ -311,11 +357,13 @@ pub fn banner(
     let own = roster.own.map(|(r, _)| r.0);
     let invalid = this_rounds(&roster, &rounds)
         .and_then(|rows| rows.iter().find(|r| Some(r.rider) == own).and_then(|r| r.invalid));
+    let watching = match rounds.watching.and_then(name) {
+        _ if !rounds.spectator => String::new(),
+        Some(n) => ui.0.loc.format("TXT_AVA_SPECTATE_WATCHING", &[&n]),
+        None => ui.0.loc.text("TXT_AVA_SPECTATE_NONE"),
+    };
     let text = match state {
-        _ if rounds.spectator => match rounds.watching.and_then(name) {
-            Some(n) => ui.0.loc.format("TXT_AVA_SPECTATE_WATCHING", &[&n, &camera]),
-            None => ui.0.loc.format("TXT_AVA_SPECTATE_NONE", &[&camera]),
-        },
+        _ if rounds.spectator => String::new(),
         InstanceState::Lobby if at_start => ui.0.loc.format("TXT_AVA_ROUND_LOBBY", &[&players.to_string()]),
         InstanceState::Loading if at_start => ui.0.loc.text("TXT_AVA_ROUND_LOADING"),
         InstanceState::Countdown | InstanceState::Running if at_start => {
@@ -337,7 +385,7 @@ pub fn banner(
         _ => String::new(),
     };
     ui.session_banner(&text);
-    ui.spectate_lines(None, &hint);
+    ui.spectate_lines(None, &watching, &hint);
     if rounds.spectator
         && let Some(mode) = rounds.mode
         && let Some(rows) = this_rounds(&roster, &rounds)

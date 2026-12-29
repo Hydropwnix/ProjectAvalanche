@@ -68,7 +68,7 @@ pub(super) fn frame(
         if spectator.on(Source::LiveEvent) {
             info!("level: the Global Event's watching is over: the camera is the rider's again");
             spectator.set(Source::LiveEvent, false);
-            ui.spectate_lines(Some(""), "");
+            ui.spectate_lines(Some(""), "", "");
             commands.insert_resource(SpectateTarget::default());
             ride.stream_with_camera = false;
             *state = Watching::default();
@@ -200,18 +200,18 @@ pub(super) fn frame(
         Some(Who::Rider(key)) => Some(key),
         _ => None,
     };
-    let (camera, hint) = crate::shell::game_mode::spectator::lines(&mut ui, spectator.view);
+    let hint = crate::shell::game_mode::spectator::lines(&mut ui, spectator.view);
     let loc = &mut ui.0.loc;
     let banner = match (ended, &who, name) {
         (true, ..) => loc.text("TXT_AVA_SPECTATE_ENDED"),
         (false, Some(Who::Ghost(k, _)), Some(n)) => {
             let ghost = loc.format("TXT_AVA_SPECTATE_GHOST", &[&n, &(k + 1).to_string()]);
-            loc.format("TXT_AVA_SPECTATE_WATCHING", &[&ghost, &camera])
+            loc.format("TXT_AVA_SPECTATE_WATCHING", &[&ghost])
         }
-        (false, Some(Who::Rider(_)), Some(n)) => loc.format("TXT_AVA_SPECTATE_WATCHING", &[&n, &camera]),
-        (false, ..) => loc.format("TXT_AVA_SPECTATE_NONE", &[&camera]),
+        (false, Some(Who::Rider(_)), Some(n)) => loc.format("TXT_AVA_SPECTATE_WATCHING", &[&n]),
+        (false, ..) => loc.text("TXT_AVA_SPECTATE_NONE"),
     };
-    ui.spectate_lines(Some(&banner), &hint);
+    ui.spectate_lines(Some(""), &banner, &hint);
 }
 
 impl LevelGame {

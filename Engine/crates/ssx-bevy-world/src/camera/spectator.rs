@@ -22,7 +22,9 @@ const MAX_PITCH: f32 = FRAC_PI_2 - 0.05;
 const ORBIT_PITCH: (f32, f32) = (-0.1, 1.35);
 const ORBIT_DISTANCE: (f32, f32) = (2.5, 40.0);
 const ORBIT_START: (f32, f32) = (0.3, 8.0);
+// (over the trajectory, which is at the hips: the orbit turns about a point clear of the slope and looks at the rider)
 const ORBIT_HEIGHT: f32 = 1.0;
+const ORBIT_AIM: f32 = 0.1;
 const ZOOM_STEP: f32 = 1.15;
 const STICK_ZOOM: f32 = 1.8;
 const FREE_SPEED: (f32, f32) = (4.0, 400.0);
@@ -33,6 +35,7 @@ const PIXELS_PER_NOTCH: f32 = 50.0;
 const RADIUS: f32 = 0.6;
 const CLASS_MASK: u32 = 0x1C00;
 const MAX_FRAME: f32 = 0.1;
+const REACH_RATE: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum View {
@@ -68,6 +71,8 @@ pub struct Spectator {
     step: i32,
     rider_view: View,
     orbit: Option<(f32, f32, f32)>,
+    /// The rotate camera's distance as drawn: in at once before terrain, out again slowly.
+    reach: Option<f32>,
     free: Option<(Vec3, f32, f32)>,
     speed: f32,
     cursor: Option<(CursorGrabMode, bool)>,
@@ -84,6 +89,7 @@ impl Default for Spectator {
             step: 0,
             rider_view: View::Follow,
             orbit: None,
+            reach: None,
             free: None,
             speed: FREE_START_SPEED,
             cursor: None,
@@ -285,10 +291,11 @@ pub fn drive(
     }
     let far = ride.camera_presets.far_plane;
     match s.view {
-        View::Follow => {}
+        View::Follow => s.reach = None,
         View::Rotate => {
             let Some(at) = s.watched else {
                 s.eye = Some(transform.translation);
+                s.reach = None;
                 return;
             };
             let focus = at + Vec3::Y * ORBIT_HEIGHT;
@@ -303,10 +310,17 @@ pub fn drive(
                 Some(hit) => hit.t.clamp(1.5, distance),
                 None => distance,
             };
-            *transform = Transform::from_translation(focus + out * reach).looking_at(focus, Vec3::Y);
+            let reach = match s.reach {
+                Some(r) if r < reach => r + (reach - r) * (1.0 - (-REACH_RATE * dt).exp()),
+                _ => reach,
+            };
+            s.reach = Some(reach);
+            let aim = at + Vec3::Y * ORBIT_AIM;
+            *transform = Transform::from_translation(focus + out * reach).looking_at(aim, Vec3::Y);
             set_projection(&mut projection, HFOV_DEG, NEAR, far);
         }
         View::Free => {
+            s.reach = None;
             let (eye, yaw, pitch) = *s.free.get_or_insert_with(|| {
                 let (yaw, pitch) = angles(transform.forward().as_vec3());
                 (transform.translation, yaw, pitch.clamp(-MAX_PITCH, MAX_PITCH))
