@@ -786,7 +786,7 @@
           "x": 0,
           "y": 0,
           "rect": {
-            "width": 478,
+            "width": 463,
             "height": 32,
             "color": "#061722c0"
           }
@@ -870,13 +870,13 @@
             "size": 18,
             "color": "#e6f7fa",
             "align": "left",
-            "width": 68,
+            "width": 53,
             "height": 24
           }
         },
         {
           "instance": "mcRule3",
-          "x": 378,
+          "x": 363,
           "y": 8,
           "rect": {
             "width": 1,
@@ -887,12 +887,12 @@
         {
           "instance": "mcIcon4",
           "symbol": "Glyph",
-          "x": 420.0,
+          "x": 405.0,
           "y": 16.0
         },
         {
           "instance": "txtLabel3",
-          "x": 422,
+          "x": 407,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",
@@ -913,7 +913,7 @@
           "x": 0,
           "y": 0,
           "rect": {
-            "width": 699,
+            "width": 684,
             "height": 32,
             "color": "#061722c0"
           }
@@ -1061,13 +1061,13 @@
             "size": 18,
             "color": "#e6f7fa",
             "align": "left",
-            "width": 68,
+            "width": 53,
             "height": 24
           }
         },
         {
           "instance": "mcRule5",
-          "x": 599,
+          "x": 584,
           "y": 8,
           "rect": {
             "width": 1,
@@ -1078,12 +1078,12 @@
         {
           "instance": "mcIcon7",
           "symbol": "Glyph",
-          "x": 641.0,
+          "x": 626.0,
           "y": 16.0
         },
         {
           "instance": "txtLabel5",
-          "x": 643,
+          "x": 628,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",
@@ -1104,7 +1104,7 @@
           "x": 0,
           "y": 0,
           "rect": {
-            "width": 739,
+            "width": 724,
             "height": 32,
             "color": "#061722c0"
           }
@@ -1275,13 +1275,13 @@
             "size": 18,
             "color": "#e6f7fa",
             "align": "left",
-            "width": 68,
+            "width": 53,
             "height": 24
           }
         },
         {
           "instance": "mcRule6",
-          "x": 639,
+          "x": 624,
           "y": 8,
           "rect": {
             "width": 1,
@@ -1292,12 +1292,12 @@
         {
           "instance": "mcIcon7",
           "symbol": "Glyph",
-          "x": 681.0,
+          "x": 666.0,
           "y": 16.0
         },
         {
           "instance": "txtLabel6",
-          "x": 683,
+          "x": 668,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",
@@ -1512,7 +1512,7 @@
           "x": 0,
           "y": 0,
           "rect": {
-            "width": 469,
+            "width": 454,
             "height": 32,
             "color": "#061722c0"
           }
@@ -1708,13 +1708,13 @@
             "size": 18,
             "color": "#e6f7fa",
             "align": "left",
-            "width": 68,
+            "width": 53,
             "height": 24
           }
         },
         {
           "instance": "mcRule3",
-          "x": 372,
+          "x": 357,
           "y": 8,
           "rect": {
             "width": 1,
@@ -1724,7 +1724,7 @@
         },
         {
           "instance": "mcCap4",
-          "x": 386,
+          "x": 371,
           "y": 5,
           "rect": {
             "width": 22,
@@ -1734,7 +1734,7 @@
         },
         {
           "instance": "mcCapIn4",
-          "x": 387,
+          "x": 372,
           "y": 6,
           "rect": {
             "width": 20,
@@ -1744,7 +1744,7 @@
         },
         {
           "instance": "txtCap4",
-          "x": 382,
+          "x": 367,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",
@@ -1758,7 +1758,7 @@
         },
         {
           "instance": "txtLabel3",
-          "x": 413,
+          "x": 398,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",
@@ -1779,7 +1779,7 @@
           "x": 0,
           "y": 0,
           "rect": {
-            "width": 707,
+            "width": 692,
             "height": 32,
             "color": "#061722c0"
           }
@@ -2089,13 +2089,13 @@
             "size": 18,
             "color": "#e6f7fa",
             "align": "left",
-            "width": 68,
+            "width": 53,
             "height": 24
           }
         },
         {
           "instance": "mcRule5",
-          "x": 610,
+          "x": 595,
           "y": 8,
           "rect": {
             "width": 1,
@@ -2105,7 +2105,7 @@
         },
         {
           "instance": "mcCap6",
-          "x": 624,
+          "x": 609,
           "y": 5,
           "rect": {
             "width": 22,
@@ -2115,7 +2115,7 @@
         },
         {
           "instance": "mcCapIn6",
-          "x": 625,
+          "x": 610,
           "y": 6,
           "rect": {
             "width": 20,
@@ -2125,7 +2125,7 @@
         },
         {
           "instance": "txtCap6",
-          "x": 620,
+          "x": 605,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",
@@ -2139,7 +2139,7 @@
         },
         {
           "instance": "txtLabel5",
-          "x": 651,
+          "x": 636,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",
@@ -2160,7 +2160,7 @@
           "x": 0,
           "y": 0,
           "rect": {
-            "width": 838,
+            "width": 823,
             "height": 32,
             "color": "#061722c0"
           }
@@ -2629,13 +2629,13 @@
             "size": 18,
             "color": "#e6f7fa",
             "align": "left",
-            "width": 68,
+            "width": 53,
             "height": 24
           }
         },
         {
           "instance": "mcRule6",
-          "x": 746,
+          "x": 731,
           "y": 8,
           "rect": {
             "width": 1,
@@ -2645,7 +2645,7 @@
         },
         {
           "instance": "mcCap10",
-          "x": 755,
+          "x": 740,
           "y": 5,
           "rect": {
             "width": 22,
@@ -2655,7 +2655,7 @@
         },
         {
           "instance": "mcCapIn10",
-          "x": 756,
+          "x": 741,
           "y": 6,
           "rect": {
             "width": 20,
@@ -2665,7 +2665,7 @@
         },
         {
           "instance": "txtCap10",
-          "x": 751,
+          "x": 736,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",
@@ -2679,7 +2679,7 @@
         },
         {
           "instance": "txtLabel6",
-          "x": 782,
+          "x": 767,
           "y": 4,
           "text": {
             "font": "DIN Engschrift Std",

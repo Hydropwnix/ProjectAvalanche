@@ -135,12 +135,12 @@ pub struct Guide {
 
 /// The view's bars, one per camera and device (`ava_chat.json`), by the field that shows each, and its width.
 pub const GUIDES: [(&str, Camera, bool, u16); 6] = [
-    ("bPadFollow", Camera::Follow, true, 478),
-    ("bPadRotate", Camera::Rotate, true, 699),
-    ("bPadFree", Camera::Free, true, 739),
-    ("bKeysFollow", Camera::Follow, false, 469),
-    ("bKeysRotate", Camera::Rotate, false, 707),
-    ("bKeysFree", Camera::Free, false, 838),
+    ("bPadFollow", Camera::Follow, true, 463),
+    ("bPadRotate", Camera::Rotate, true, 684),
+    ("bPadFree", Camera::Free, true, 724),
+    ("bKeysFollow", Camera::Follow, false, 454),
+    ("bKeysRotate", Camera::Rotate, false, 692),
+    ("bKeysFree", Camera::Free, false, 823),
 ];
 
 /// The playback's controls per device: they go on where the camera's bar ends, `Guide::end`.
