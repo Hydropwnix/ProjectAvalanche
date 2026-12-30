@@ -497,6 +497,9 @@ impl GhostLatches {
     }
 }
 
+/// Where the rewind of a watched ghost stops, s.
+const WATCH_START_S: f32 = 1e-3;
+
 #[derive(Clone, Debug, Default)]
 pub struct BotRace {
     pub bots: Vec<Bot>,
@@ -509,6 +512,8 @@ pub struct BotRace {
     /// PORT(choice): a Global Event's watcher plays the event's ghost with no race of its own (`watch_ghosts`): the
     /// racers run on the step's time, not the race clock's. The console's game has no spectator.
     pub watcher: bool,
+    /// The watcher's rate of the recording: 1 as it was ridden, 0 stopped, below 0 backwards.
+    pub watch_rate: f32,
     pub ready_gate: bool,
     pub explore_mode: bool,
     pub forced_wipeout: Option<usize>,
@@ -710,7 +715,7 @@ impl BotRace {
         for b in &mut self.bots {
             let _no_request = b.warp.game_loop();
         }
-        let feed_dt_s = if self.watcher { sim_dt_s } else { feed_dt_s };
+        let feed_dt_s = if self.watcher { sim_dt_s * self.watch_rate } else { feed_dt_s };
         if race_start {
             self.running = true;
             for b in &mut self.bots {
@@ -741,6 +746,11 @@ impl BotRace {
             };
             let before = b.clock.seconds;
             b.clock.advance(speed, feed_dt_s);
+            if self.watcher && feed_dt_s < 0.0 {
+                // (a pose needs two samples: a time past the first one)
+                b.clock.seconds = b.clock.seconds.max(WATCH_START_S);
+                b.play_again();
+            }
             if b.playback.update_at(&b.replay, b.clock.seconds) == ssx_assets::ghosts::Feed::Ended {
                 b.end_playback(before);
                 if b.removed
@@ -797,15 +807,13 @@ impl BotRace {
 
     /// A watcher's ghost from its recording's start (`on`), or the racers as before any race (`!on`).
     pub fn watch_ghosts(&mut self, on: bool) {
-        (self.watcher, self.running) = (on, on);
+        (self.watcher, self.running, self.watch_rate) = (on, on, 1.0);
         if !on {
             return;
         }
         for b in self.bots.iter_mut().filter(|b| b.request.ghost_type == GHOST_TYPE_LIVE_EVENT) {
-            b.clock = BotClock::default();
-            (b.playback, b.pose) = (ssx_assets::ghosts::GhostPlayback::new(), None);
-            b.playback.start();
-            b.playback.activate(&b.replay);
+            (b.clock, b.pose) = (BotClock::default(), None);
+            b.play_again();
             (b.removed, b.ended, b.kept) = (false, None, None);
         }
     }

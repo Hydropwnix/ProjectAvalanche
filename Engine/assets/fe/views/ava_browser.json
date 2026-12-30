@@ -61,6 +61,9 @@
       {"instance": "txtTabs", "x": 124, "y": 186, "text": {"font": "DIN Engschrift Std", "size": 22,
         "color": "#ffffff", "width": 666, "height": 30, "html": true}},
       {"instance": "mcTabNext", "symbol": "Glyph", "x": 798, "y": 188},
+      {"instance": "mcJoinAs", "symbol": "Glyph", "x": 876, "y": 188},
+      {"instance": "txtJoinAs", "x": 890, "y": 186, "text": {"font": "DIN Engschrift Std", "size": 22,
+        "color": "#ffffff", "width": 280, "height": 30}},
       {"instance": "mcHeaderPanel", "symbol": "Panel", "x": 90, "y": 219},
       {"instance": "txtColName", "x": 132, "y": 226, "text": {"font": "DIN Engschrift Std", "size": 20,
         "color": "#1b8299", "width": 220, "height": 30}},
@@ -98,6 +101,7 @@
     ],
     "texts": [
       {"target": "txtTabs", "data": "ava_browser", "field": "tabs", "html": true},
+      {"target": "txtJoinAs", "data": "ava_browser", "field": "joinAs"},
       {"target": "txtColName", "data": "ava_browser", "field": "colName"},
       {"target": "txtColMode", "data": "ava_browser", "field": "colMode"},
       {"target": "txtColDrop", "data": "ava_browser", "field": "colDrop"},
@@ -114,7 +118,8 @@
         "fit": {"items": "playerNames", "more": "playersMore", "separator": ", "}}
     ],
     "visibles": [{"target": "mcDetails", "data": "ava_browser_details", "field": "bShown"}],
-    "icons": [{"target": "mcTabPrev", "icon": "CALLOUT_L1"}, {"target": "mcTabNext", "icon": "CALLOUT_R1"}],
+    "icons": [{"target": "mcTabPrev", "icon": "CALLOUT_L1"}, {"target": "mcTabNext", "icon": "CALLOUT_R1"},
+      {"target": "mcJoinAs", "icon": "CALLOUT_DPAD_LR"}],
     "images": [{"target": "mcDetails.mcIcon", "data": "ava_browser_details", "field": "strIcon"}],
     "menus": [
       {"target": "mcRows", "rows": 7, "cell_width": 736, "cell_height": 34, "spacing": 0, "wrap": false,
@@ -157,10 +162,10 @@
       {"key": "RAS", "action": "A_AvaBrowserSearch", "sound": "button_press_select"},
       {"key": "SELECT", "action": "A_AvaBrowserRefresh", "sound": "button_press_select"},
       {"key": "START", "action": "A_AvaBrowserDirect", "sound": "menu_select"},
-      {"key": "DPAD_LEFT", "take": true},
-      {"key": "DPAD_RIGHT", "take": true},
-      {"key": "LAS_LEFT", "take": true},
-      {"key": "LAS_RIGHT", "take": true}
+      {"key": "DPAD_LEFT", "action": "A_AvaBrowserAs", "sound": "menu_highlight"},
+      {"key": "DPAD_RIGHT", "action": "A_AvaBrowserAs", "sound": "menu_highlight"},
+      {"key": "LAS_LEFT", "action": "A_AvaBrowserAs", "sound": "menu_highlight"},
+      {"key": "LAS_RIGHT", "action": "A_AvaBrowserAs", "sound": "menu_highlight"}
     ]
   }
 }

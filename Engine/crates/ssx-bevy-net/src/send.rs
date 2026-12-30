@@ -29,6 +29,10 @@ impl Sent {
         (self.loaded, self.ready) = (None, None);
     }
 
+    pub(super) fn watching(&mut self) {
+        self.ready = None;
+    }
+
     pub(super) fn left(&self) -> bool {
         self.left
     }
@@ -96,7 +100,7 @@ pub fn control(
         outbox.0.push(ClientControl::StartAck { round });
         sent.acked = Some(round);
     }
-    let started = !rounds_mode || (ride.go_step.is_some() && rounds.go_given.is_some());
+    let started = !rounds.spectator && (!rounds_mode || (ride.go_step.is_some() && rounds.go_given.is_some()));
     if sent.loaded == Some(round) && sent.ready != Some(round) && ride.state.start.is_none() && started {
         let (Some(sample), Some(second)) = (rounds.handover.clone(), rounds.second.clone()) else { return };
         info!(

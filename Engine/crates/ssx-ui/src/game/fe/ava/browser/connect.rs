@@ -50,6 +50,7 @@ pub struct ConnectRequest {
     pub name: String,
     pub password: Zeroizing<Vec<u8>>,
     pub key: Option<ssx_net_proto::keys::ServerKey>,
+    pub watch: bool,
 }
 
 impl fmt::Debug for ConnectRequest {
@@ -57,7 +58,9 @@ impl fmt::Debug for ConnectRequest {
         let key = self
             .key
             .map_or_else(|| "trusted on first use".to_string(), |k| format!("listed key {}", &k.to_hex()[..16]));
-        write!(f, "Connect {{ {} as {:?}, password of {} bytes, {key} }}", self.address, self.name, self.password.len())
+        let to = if self.watch { "watch" } else { "ride" };
+        let bytes = self.password.len();
+        write!(f, "Connect {{ {} as {:?} to {to}, password of {bytes} bytes, {key} }}", self.address, self.name)
     }
 }
 
@@ -148,7 +151,8 @@ fn start(
     env.nav_events.push(CONNECTING.into());
     fe.busy.set_connecting(env, true);
     let sent = !password.is_empty();
-    let req = ConnectRequest { address: address.clone(), name: player_name(fe), password, key };
+    let req =
+        ConnectRequest { address: address.clone(), name: player_name(fe), password, key, watch: fe.ava.browser.watch };
     fe.note(format!("browser: {req:?}"));
     fe.ava.browser.requests.push(NetRequest::Connect(req));
     fe.ava.browser.flow = Flow::Connecting { address, name, password: sent, key };
@@ -195,6 +199,12 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, _param: &ActionP
         "A_AvaBrowserDirect" => ask_keyboard(fe, env, Asked::Address),
         "A_AvaBrowserSearch" => ask_keyboard(fe, env, Asked::Search),
         "A_AvaBrowserFavourite" => favourite(fe, env),
+        // PORT(choice): the D-pad's left and right change between joining to ride and joining to watch, for every way
+        // to a server from here. The original has neither.
+        "A_AvaBrowserAs" => {
+            fe.ava.browser.watch = !fe.ava.browser.watch;
+            fe.publish.push(super::DP.into());
+        }
         _ => {}
     }
 }

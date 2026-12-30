@@ -530,7 +530,11 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         }
         let k = taken.ok_or(why)?;
         if let Some(old) = self.instances.by_id_mut(from) {
+            let watches = old.instance.watches(rider);
             old.instance.leave(rider);
+            if watches {
+                self.instances.list[k].instance.watch(rider, true);
+            }
         }
         let (to, room) = (self.instances.list[k].instance.id(), self.instances.list[k].room);
         let status = self.instances.list[k].instance.status(rider).unwrap_or(Progress::Joined.status());

@@ -312,6 +312,7 @@ pub fn header(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
         (true, super::Tab::Favourites, _) => loc.text("TXT_AVA_BROWSER_EMPTY_FAVOURITES"),
         (true, super::Tab::Recent, _) => loc.text("TXT_AVA_BROWSER_EMPTY_RECENT"),
     };
+    let join_as = if b.watch { "TXT_AVA_BROWSER_AS_SPECTATOR" } else { "TXT_AVA_BROWSER_AS_RIDER" };
     for (k, v) in [
         ("tabs", tabs),
         ("colName", loc.text("TXT_AVA_BROWSER_COL_NAME")),
@@ -320,6 +321,7 @@ pub fn header(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
         ("colPlayers", loc.text("TXT_AVA_BROWSER_COL_PLAYERS")),
         ("colPing", loc.text("TXT_AVA_BROWSER_COL_PING")),
         ("status", status),
+        ("joinAs", loc.text(join_as)),
         ("empty", empty),
         ("pingHelp", loc.text("TXT_AVA_BROWSER_PING_HELP")),
     ] {

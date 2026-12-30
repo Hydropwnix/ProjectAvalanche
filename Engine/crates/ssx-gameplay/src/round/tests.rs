@@ -380,3 +380,74 @@ fn until_none(i: &mut Instance, from: u32, count: u32) {
         assert!(i.tick(now).start.is_none(), "a round formed at tick {now}");
     }
 }
+
+fn load(i: &mut Instance, riders: &[u16], round: u16, now: u32) {
+    for &r in riders {
+        send(i, r, ClientControl::Loaded { round }, now).unwrap_or_else(|e| panic!("rider {r}: {e}"));
+    }
+}
+
+#[test]
+fn a_rider_who_chooses_to_watch_gives_its_run_up_and_rides_again_only_in_a_later_round() {
+    let (mut i, t) = running(Mode::Race);
+    assert!(i.watch(1, true) && i.spectates(1));
+    assert_eq!(i.status(1), Some(PlayerStatus::Spectating));
+    assert_eq!(i.relay_roles(1), (false, true), "it sees the riders and is not seen");
+    for m in [ClientControl::StartAck { round: 0 }, ready(0), reported(report(ReportKind::Split, Some(0), 5_000, 0.0))]
+    {
+        assert!(send(&mut i, 1, m, t + 200).expect("no kick for what was on its way").stale);
+    }
+    i.tick(t + 200);
+    let row = i.standings().iter().find(|r| r.rider == 1).expect("its row stays");
+    assert_eq!(row.state, StandingState::Left);
+    assert_eq!(i.state(), InstanceState::Running, "the others race on");
+    // a round under way takes no rider: neither one that left it nor one that came late
+    i.admit(4).unwrap();
+    assert!(!i.watch(1, false) && i.spectates(1) && !i.watches(1));
+    assert!(!i.watch(4, false) && i.spectates(4));
+    // rider 2 watches from here on; the others' next round
+    assert!(i.watch(2, true));
+    assert!(i.end_round(0, t + 300));
+    until(&mut i, t + 301, 200, InstanceState::Lobby);
+    assert!(!i.spectates(1) && i.spectates(2) && !i.spectates(3) && !i.spectates(4));
+}
+
+#[test]
+fn watchers_neither_make_a_round_nor_hold_it_up() {
+    let mut i = instance(Mode::Race, &["exp_alps_vorassay_drop_3"]);
+    for r in [1, 2, 3] {
+        i.admit(r).unwrap();
+        assert_eq!(i.watch(r, r != 3), r != 3);
+        send(&mut i, r, ClientControl::Appearance(look()), 0).unwrap();
+    }
+    for now in 1..200 {
+        i.tick(now);
+    }
+    assert_eq!(i.state(), InstanceState::Lobby, "one rider of the two a round needs");
+    assert!(i.watch(1, false), "before the round's start a watcher takes its place at once");
+    let (at, _) = until(&mut i, 200, 100, InstanceState::Loading);
+    load(&mut i, &[1, 3], 0, at);
+    let (_, changes) = until(&mut i, at + 1, 5, InstanceState::Countdown);
+    let riders = changes.last().and_then(|c| c.start.clone()).expect("the start").2;
+    assert_eq!(riders, vec![1, 3], "rider 2's level was not waited for");
+    assert!(i.spectates(2));
+}
+
+#[test]
+fn a_freeride_player_changes_between_watching_and_riding_at_will() {
+    let spec = InstanceSpec::new("exp_alps_vorassay_drop_3", Mode::Freeride, Rewinds::On, false, GhostStyle::Character);
+    let mut i = Instance::freeride(1, spec.expect("spec"), 8);
+    i.admit(1).unwrap();
+    assert!(i.watch(1, true), "before its look: it joins to watch");
+    send(&mut i, 1, ClientControl::Appearance(look()), 0).unwrap();
+    load(&mut i, &[1], 0, 1);
+    assert_eq!(i.status(1), Some(PlayerStatus::Spectating));
+    for now in [10, 20] {
+        assert!(i.watch(1, false) && !i.watch(1, false));
+        assert!(!send(&mut i, 1, ready(0), now).expect("it rides").stale);
+        assert_eq!(i.status(1), Some(PlayerStatus::Riding));
+        assert!(i.watch(1, true) && !i.watch(1, true));
+        assert!(send(&mut i, 1, ready(0), now + 1).expect("late, not wrong").stale);
+    }
+    assert!(!i.watch(9, true), "nobody of the instance");
+}

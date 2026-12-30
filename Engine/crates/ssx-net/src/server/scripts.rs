@@ -277,7 +277,7 @@ type Listening = (With<ClientOf>, Without<Kicked>, Without<Leaving>);
 pub(super) fn receive(
     mut links: Query<Reading, Listening>,
     time: Res<Time<Real>>,
-    mut inbox: ResMut<ScriptInbox>,
+    (mut inbox, mut choices): (ResMut<ScriptInbox>, ResMut<super::instance::WatchChoices>),
     mut stats: ResMut<ScriptNetStats>,
     mut commands: Commands,
 ) {
@@ -322,6 +322,10 @@ pub(super) fn receive(
                 if !passed {
                     stats.dropped += 1;
                     link.dropped += 1;
+                    continue;
+                }
+                if let Some(on) = ssx_net_proto::watch::choice(&item) {
+                    choices.0.push((entity, on));
                     continue;
                 }
                 inbox.0.push((link.client, item));

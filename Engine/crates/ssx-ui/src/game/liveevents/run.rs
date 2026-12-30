@@ -33,7 +33,7 @@ pub mod stat {
 
 #[derive(Debug, Default)]
 pub struct Requests {
-    join: Option<Pending<JoinEvent>>,
+    pub(super) join: Option<Pending<JoinEvent>>,
     start: Option<Pending<StartCompeting>>,
     post: Option<Pending<PostResult>>,
     ping: Option<Pending<TimingPing>>,
@@ -92,7 +92,10 @@ impl LiveEvents {
     }
 
     fn join_answer(&mut self, p: &mut Parts<'_>, end: Result<Empty, OnlineError>) {
-        self.messages.push(Message::Busy(false));
+        let switched = std::mem::take(&mut self.switch.joining);
+        if !switched {
+            self.messages.push(Message::Busy(false));
+        }
         let code = match end {
             Ok(_) => {
                 self.joined(p);
@@ -100,13 +103,18 @@ impl LiveEvents {
             }
             Err(e) if status(&e) == 0x000C_0800 => 0,
             Err(e) => {
-                self.create_state = 2;
+                if !switched {
+                    self.create_state = 2;
+                }
                 join_code(status(&e))
             }
         };
         if code == 0 {
             self.notice = false;
             self.entered = self.event();
+        }
+        if switched {
+            return self.switch_joined(p, code == 0);
         }
         self.messages.push(Message::JoinResult(code));
     }
@@ -186,10 +194,12 @@ impl LiveEvents {
             2 => {
                 self.charge = self.charge_latch;
                 self.cleanup(p);
+                self.switch_apply();
             }
             5 => {
                 self.cleanup(p);
                 self.watch = Default::default();
+                self.switch_left();
                 self.cache.renew_after_level();
                 self.in_event_level = false;
             }
@@ -216,6 +226,7 @@ impl LiveEvents {
         if self.watch.on {
             return self.watch_start(p);
         }
+        self.switch.rode = true;
         self.cache.no_completion.send::<SubscribeBrackets>(p.online, event, &mut self.notes);
         self.last_call_note = Some(p.notifications.subscribe(lane::LAST_CALL));
         self.over_note = Some(p.notifications.subscribe(lane::OVER));
@@ -728,6 +739,7 @@ impl LiveEvents {
 
     pub(super) fn poll(&mut self, p: &mut Parts<'_>) {
         self.watch_poll(p);
+        self.switch_poll(p);
         if let Some(Status::Ready(end)) = self.requests.join.map(|r| r.poll(p.online)) {
             self.requests.join = None;
             self.join_answer(p, end);

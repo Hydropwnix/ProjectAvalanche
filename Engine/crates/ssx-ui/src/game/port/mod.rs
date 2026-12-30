@@ -121,6 +121,9 @@ pub const FILES: &[(&str, &str)] = port_files![
     // `pausemenu` view model (`avaphotopause`, `viewmodels/extensions.json`; round modcam1); the console's pause menu
     // has no camera.
     "viewmodels/datadefinitions/avaphotopause.dd",
+    "viewmodels/datadefinitions/avaspectatepause.dd",
+    "popups/ava_spectate_confirm.pop",
+    "popups/ava_spectate_message.pop",
     "viewmodels/datadefinitions/avascreenback.dd",
     // PORT(choice): the prompt is a view of the port's own over the quit's loading screen (`ava_quitback`, no
     // provider, loaded by the overlay's root region `avaquitback` on `ava_quitback_enable` while the way out listens):
@@ -817,7 +820,8 @@ mod tests {
             let net = read_text(&files, &format!("{ROOT}viewmodels/extensions_net.json")).unwrap();
             assert_eq!(parse_extensions("e", &net).unwrap(), [("pausemenu".into(), vec!["avapausemenu".into()])]);
             let base = read_text(&files, &format!("{ROOT}viewmodels/extensions.json")).unwrap();
-            let pause = ("pausemenu".into(), vec!["avamodspause".into(), "avaphotopause".into()]);
+            let pause =
+                ("pausemenu".into(), vec!["avamodspause".into(), "avaphotopause".into(), "avaspectatepause".into()]);
             assert!(parse_extensions("e", &base).unwrap().contains(&pause));
             overlay::Overlay::parse(&read_text(&files, &format!("{ROOT}nav/overlay_net.json")).unwrap()).unwrap();
         }

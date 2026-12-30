@@ -24,6 +24,7 @@ pub mod session;
 pub mod settings_writer;
 #[cfg(feature = "net")]
 pub mod social;
+pub mod spectate;
 
 #[derive(Default)]
 pub struct Ava {
@@ -52,6 +53,7 @@ pub struct Ava {
     pub session: session::Session,
     #[cfg(feature = "net")]
     pub social: social::Social,
+    pub spectate: spectate::Spectate,
     pub credits: Vec<credits::Section>,
     pub third_party: credits::ThirdPartyList,
     pub glyphs: Option<std::collections::BTreeSet<char>>,

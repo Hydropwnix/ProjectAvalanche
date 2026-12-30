@@ -30,6 +30,8 @@ enum Who {
 pub(super) struct Watching {
     who: Option<Who>,
     ghost: Option<ContentId>,
+    /// The drop's objective message, kept for a watcher who rides.
+    message: Option<ssx_physics::objectives::DropMessage>,
 }
 
 struct Seen {
@@ -65,6 +67,7 @@ pub(super) fn frame(
         *state = Watching::default();
         return;
     };
+    ui.0.live_switch();
     let live = &ui.0.live_events;
     if !(live.watch.on && live.in_event_level) {
         if spectator.on(Source::LiveEvent) {
@@ -73,6 +76,16 @@ pub(super) fn frame(
             ui.spectate_lines(Some(""), Viewing::default(), None);
             commands.insert_resource(SpectateTarget::default());
             ride.stream_with_camera = false;
+            ride.start_gate = StartGate::Free;
+            if let Some(m) = state.message.take() {
+                ride.session.event.setup.message = m;
+            }
+            if state.ghost.is_some()
+                && let Some(race) = ride.session.bots.as_mut()
+            {
+                race.remove_leader_ghost();
+                race.watch_ghosts(false);
+            }
             *state = Watching::default();
         }
         return;
@@ -83,7 +96,8 @@ pub(super) fn frame(
     }
     ride.stream_with_camera = true;
     // the drop's objective message waits for the start that a watcher's ride never has: not shown
-    ride.session.event.setup.message = Default::default();
+    let message = std::mem::take(&mut ride.session.event.setup.message);
+    state.message.get_or_insert(message);
     if let Some(t) = ride.session.tutorial.as_mut() {
         t.message.request(ssx_physics::session::tutorial::HudMessage::READY, 0.0);
     }
@@ -129,6 +143,7 @@ pub(super) fn frame(
         _ => None,
     };
     if state.ghost != wanted {
+        spectator.ghost = wanted.map(|_| Default::default());
         if let Some(race) = ride.session.bots.as_mut() {
             race.remove_leader_ghost();
             race.watch_ghosts(false);
@@ -138,6 +153,7 @@ pub(super) fn frame(
             l.watch_ghost(&mut ride, &mut ui.0, id, name.clone().unwrap_or_default());
         }
     }
+    let menu = ui.0.fe.as_ref().is_some_and(|fe| fe.game_pause.paused);
     let ride = &mut *ride;
     let held = ride.state.start.as_ref().and_then(|l| l.intro.as_ref()).is_some_and(|i| i.held());
     let state_of_rider = &mut ride.state;
@@ -157,9 +173,13 @@ pub(super) fn frame(
                 b.request.ghost_type == GHOST_TYPE_LIVE_EVENT && b.request.ghost_id == id.get()
             };
             // (its recording played out: from its start again)
-            if race.bots.iter().any(|b| ghost(b) && (b.removed || !race.watching_ghosts())) {
+            let again = spectator.ghost.get_or_insert_default().take_again();
+            if race.bots.iter().any(|b| ghost(b) && (again || b.removed || !race.watching_ghosts())) {
                 race.watch_ghosts(true);
             }
+            // (the pause menu stops a recording; the riders of the event ride on)
+            let rate = if menu { 0.0 } else { spectator.ghost.map_or(1.0, |p| p.rate()) };
+            race.watch_rate = rate;
             // a start without a ready loop holds the whole ride step, the racers with it: the watched ghost's
             // recording goes on by the frame's time
             if held {
@@ -169,7 +189,7 @@ pub(super) fn frame(
             }
             race.bots.iter().find(|b| ghost(b) && b.pose.is_some()).map(|b| Seen {
                 position: b.position,
-                velocity: b.velocity,
+                velocity: b.velocity * rate,
                 in_air: b.in_air,
                 up: Vec3::Y,
             })

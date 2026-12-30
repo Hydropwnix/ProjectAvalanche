@@ -83,13 +83,13 @@ pub(super) fn feed_step(
     l.fed = ride.steps;
     let Some(e) = ride.last_exec else { return };
     let ui = &mut ui.0;
-    // PORT(choice): a session's ride steps under the pause, and its HUD feed and tutorial step write into held copies
+    // PORT(choice): a session's or a watcher's ride steps under the pause, and its HUD feed and tutorial step write into held copies
     // of the value table, the HUD's messages, the gear slots and the screen fader that the pause's end hands over (each
     // value's last, the messages in order, the held fader when a fade message reached it); the game's pause holds the
     // simulation and with it every write the simulation makes into the UI (0x823D2590: the step +0x22, the scripts
     // +0x1BC, the score manager +0x1DC; in game mode 3 also the live-event manager, 0x823833E8 → 0x82422640), so a ride
     // never steps under it.
-    let held = l.live && l.paused;
+    let held = l.runs_on && l.paused;
     if held && l.sim_hold.is_none() {
         l.sim_hold = Some(SimHold::new(ui));
     }

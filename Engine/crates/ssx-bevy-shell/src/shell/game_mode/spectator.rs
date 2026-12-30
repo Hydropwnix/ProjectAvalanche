@@ -24,6 +24,16 @@ pub(super) fn controls(
     if spectator.controls != on {
         spectator.controls = on;
     }
+    // (the pause menu brings a hidden UI back for good: a way back for a player who forgot the key)
+    if spectator.ui_hidden && ui.fe.as_ref().is_some_and(|fe| fe.game_pause.paused) {
+        spectator.ui_hidden = false;
+    }
+}
+
+// PORT(choice): a spectator can hide the whole UI (H, or the pad's View button) for a clear picture. What needs the
+// player shows all the same: a menu, the results, a popup, the chat while it is written in.
+pub(super) fn hides_ui(spectator: &Spectator, ui: &ssx_ui::game::GameUi) -> bool {
+    spectator.ui_hidden && spectator.controls && !ui.values.bool(ssx_ui::game::fe::pause::POPUP_IS_ACTIVE)
 }
 
 /// The bar's controls: the camera's in use, for the device last used.
@@ -33,5 +43,5 @@ pub fn guide(spectator: &Spectator) -> Guide {
         View::Rotate => Camera::Rotate,
         View::Free => Camera::Free,
     };
-    Guide { camera, pad: spectator.pad }
+    Guide { camera, pad: spectator.pad, ghost: spectator.ghost.map(|p| p.paused) }
 }

@@ -33,6 +33,8 @@ pub struct NetSession {
     server: String,
     state: State,
     pub hologram: bool,
+    /// The player joined to watch: not yet told to the server.
+    pub watch: bool,
     joining: Option<Joining>,
     pinned: Option<std::sync::Mutex<std::sync::mpsc::Receiver<ssx_net_join::browse::Pinned>>>,
 }
@@ -50,6 +52,7 @@ pub struct JoinSpec {
     pub password: Zeroizing<Vec<u8>>,
     pub origin: LiveOrigin,
     pub key: Option<ssx_net_proto::keys::ServerKey>,
+    pub watch: bool,
 }
 
 fn read_password(path: &Path) -> Result<Vec<u8>, String> {
@@ -88,7 +91,14 @@ pub fn spec_of(connect: &NetConnect, name: String) -> Result<JoinSpec, String> {
         None => Vec::new(),
     };
     let name = connect.name.clone().unwrap_or(name);
-    Ok(JoinSpec { address, name, password: Zeroizing::new(password), origin: LiveOrigin::Hub, key: None })
+    Ok(JoinSpec {
+        address,
+        name,
+        password: Zeroizing::new(password),
+        origin: LiveOrigin::Hub,
+        key: None,
+        watch: connect.watch,
+    })
 }
 
 impl NetSession {
@@ -104,11 +114,11 @@ impl NetSession {
         let task = JoinTask::spawn(req, spec.key, with).map_err(|e| format!("the join's thread: {e}"))?;
         info!("network: joining {server}");
         let joining = Some(Joining { slot, progress, options, shown: None });
-        Ok(Self { server, state: State::Joining(task), hologram: false, joining, pinned: None })
+        Ok(Self { server, state: State::Joining(task), hologram: false, watch: spec.watch, joining, pinned: None })
     }
 
     pub fn ended(server: String) -> Self {
-        Self { server, state: State::Ended, hologram: false, joining: None, pinned: None }
+        Self { server, state: State::Ended, hologram: false, watch: false, joining: None, pinned: None }
     }
 
     pub fn client(&self) -> Option<Entity> {

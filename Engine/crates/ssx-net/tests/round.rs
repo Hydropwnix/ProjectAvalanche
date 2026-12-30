@@ -242,3 +242,40 @@ fn reports_the_wire_refuses_end_the_connection() {
     assert_eq!(stats.kick_reasons.iter().copied().collect::<Vec<_>>(), vec![KickReason::MalformedControl; 4]);
     assert!(peers.connected(4), "the fifth rider stays");
 }
+
+#[test]
+fn a_rider_who_asks_to_watch_is_a_spectator_and_an_event_the_server_does_not_know_is_no_offence() {
+    use ssx_net::client::ScriptSend;
+    use ssx_net::server::ScriptInbox;
+    use ssx_net_proto::PlayerStatus;
+    use ssx_net_proto::scripts::{ScriptBody, ScriptItem};
+    let mut peers = round::riders(3, Mode::Race, RULES, None).expect("three riders");
+    let (r, t) = to_the_start(&mut peers, &[0, 1, 2]);
+    until_time(&mut peers, 0, f64::from(t) + JUMP);
+    for c in 0..3 {
+        round::send(&mut peers, c, [ssx_net::harness::ready(r)]);
+    }
+    let push = |peers: &mut ssx_net::harness::Peers, item: &ScriptItem| {
+        let mut out = peers.clients[0].world_mut().resource_mut::<ScriptSend>();
+        out.push(item).expect("room");
+    };
+    let own = round::rider(&peers, 0).expect("a rider number");
+    let status = |p: &mut ssx_net::harness::Peers, c: usize| {
+        let roster = p.clients[c].world().resource::<ssx_net::ClientRoster>();
+        roster.players.get(&ssx_net_proto::RiderId(own)).and_then(|p| p.status)
+    };
+    push(&mut peers, &ssx_net_proto::watch::request(true));
+    let watching = |p: &mut ssx_net::harness::Peers| (0..3).all(|c| status(p, c) == Some(PlayerStatus::Spectating));
+    assert!(peers.steps_for(Duration::from_secs(5), watching), "every game is told");
+    // what the rider had sent before it knew, and a wish to ride in the round it left
+    let late = round::report(&peers, 0, r, ReportKind::Split, Some(0), 1_000);
+    round::send(&mut peers, 0, [ClientControl::Report(Box::new(late))]);
+    push(&mut peers, &ssx_net_proto::watch::request(false));
+    // an older server's sight of the request: an event without a package, handed on to its script host
+    let body = ScriptBody::Event { name: "avalanche:unknown".into(), source: 1, args: vec![1] };
+    push(&mut peers, &ScriptItem { package: None, body });
+    peers.run_until(Duration::from_millis(700), |_| false);
+    assert_eq!(status(&mut peers, 0), Some(PlayerStatus::Spectating), "a round under way takes nobody in");
+    assert_eq!(peers.server.world().resource::<ScriptInbox>().0.len(), 1, "the choice itself is no script's");
+    assert_eq!(peers.server.world().resource::<ServerStats>().kicked, 0);
+}

@@ -217,6 +217,8 @@ pub struct NetConnect {
     /// The name the server shows (the name rule; `None`: the settings' name, which the first start's name prompt asks
     /// for when there is none).
     pub name: Option<String>,
+    /// Joined to watch the others (`--spectate`).
+    pub watch: bool,
 }
 
 /// The network session's entry points (`ssx-bevy-net`, above the shell; pull request #185), which the program hands

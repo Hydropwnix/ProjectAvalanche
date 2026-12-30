@@ -44,6 +44,10 @@ pub struct Watch {
 }
 
 impl Watch {
+    pub(super) fn begun(on: bool) -> Watch {
+        Watch { on, ..Watch::default() }
+    }
+
     /// The place and the best result of the account's rider in the event; none without a completed run (or not told).
     pub fn result_of(&self, account: EntityId) -> Option<(u32, u32)> {
         self.place.filter(|p| p.account == account).map(|p| (p.place, p.score))

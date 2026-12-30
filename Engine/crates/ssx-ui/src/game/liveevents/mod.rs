@@ -17,6 +17,7 @@ pub mod ride_end;
 pub mod roster;
 pub mod run;
 pub mod screen;
+pub mod switch;
 pub mod top_friends;
 pub mod watch;
 
@@ -246,6 +247,7 @@ pub struct LiveEvents {
     pub bigworld: bigworld::BigWorld,
     pub removed_ride: Option<EventId>,
     pub watch: watch::Watch,
+    pub switch: switch::Switch,
     pub messages: Vec<Message>,
     pub notes: Vec<String>,
 }

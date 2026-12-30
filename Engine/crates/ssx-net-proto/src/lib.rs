@@ -25,6 +25,7 @@ pub mod scripts;
 pub mod ticket;
 pub mod title_update;
 mod version;
+pub mod watch;
 
 pub use chat::{ChatRefusal, ClientChat, ServerChat};
 pub use control::{Answer, ClientControl, Followed, GoodbyeReason, Ordered, Placement, ServerControl};

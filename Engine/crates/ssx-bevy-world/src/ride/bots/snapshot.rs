@@ -33,6 +33,9 @@ pub(super) fn snapshot(
         _ => (true, phase.steps.min(1)),
     };
     let ticks = ride.last_exec.map_or(ssx_physics::DT_TICKS, |e| e.dt) * updates as f32;
+    // (a watched ghost's recording at the watcher's rate: stopped, its body stops with it)
+    let ticks = if race.watcher { ticks * race.watch_rate.abs() } else { ticks };
+    let stopped = race.watcher && race.watch_rate == 0.0;
     let posing = fresh || updates > 0;
     let Bots { list, boards, points, nis_db, floats, .. } = &mut *bots;
     let intro = ride.state.start.as_ref().and_then(|l| l.intro.as_ref());
@@ -65,7 +68,7 @@ pub(super) fn snapshot(
         }
         let bound = i == 0 && ghost.is_some();
         let shown = v.racer_alpha(b, race, inputs, bound) > RACER_ALPHA_DRAWN_ABOVE;
-        let snap = if posing {
+        let snap = if posing && !(stopped && v.snapshots[1].is_some()) {
             let nis = ghost.filter(|_| bound).zip(nis_db.as_ref());
             let nis = nis.and_then(|((_, (root, t, (q, p))), (_, db))| {
                 let classic = b.pose.is_some_and(|block| block.classic_rig);

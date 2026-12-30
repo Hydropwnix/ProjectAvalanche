@@ -78,7 +78,7 @@ impl Plugin for NetServerPlugin {
         app.init_resource::<ResourcesNow>();
         app.init_resource::<StandIns>();
         app.init_resource::<ScriptInbox>().init_resource::<ScriptSessions>().init_resource::<ScriptNetStats>();
-        app.init_resource::<ScriptReports>();
+        app.init_resource::<ScriptReports>().init_resource::<instance::WatchChoices>();
         app.init_resource::<WorldInbox>().init_resource::<WorldLog>().init_resource::<world::FreeRooms>();
         app.add_systems(
             PostUpdate,
@@ -106,6 +106,14 @@ impl Plugin for NetServerPlugin {
         app.add_systems(
             PreUpdate,
             instance::receive_client_control.in_set(NetSystems::Receive).after(GuardSystems::Direction),
+        );
+        app.add_systems(
+            PreUpdate,
+            instance::take_watch_choices
+                .in_set(NetSystems::Receive)
+                .after(scripts::receive)
+                .after(instance::receive_client_control)
+                .before(relay::relay),
         );
         app.add_systems(
             PreUpdate,

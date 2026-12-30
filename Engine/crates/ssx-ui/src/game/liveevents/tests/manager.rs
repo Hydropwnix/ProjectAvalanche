@@ -1171,3 +1171,56 @@ fn a_removed_rides_notice_waits_for_the_gameplay_and_its_last_call_ends_no_run()
     assert_eq!(m.removed_ride, None);
     assert!(!m.removed_notice());
 }
+
+fn switched(w: &mut World, m: &mut LiveEvents) {
+    assert!(std::mem::take(&mut m.switch.restart), "the level starts over");
+    w.with(|p| m.race_start(p));
+    w.with(|p| m.gameplay_state(p, 2));
+}
+
+#[test]
+fn a_rider_changes_to_a_watcher_and_back_and_a_watcher_who_rides_pays_the_entry() {
+    use ssx_ridernet_proto::liveevents::EndCompeting;
+    use ssx_ridernet_proto::spectate::{StopWatching, WatchEvent, Watching};
+    let count = |w: &World, path: &str| w.online.sent().iter().filter(|s| s.path == path).count();
+    let state = || Watching { top: Vec::new(), players: 3, riding: 2, ends_at: 5000, rider: None };
+    let mut w = World::new();
+    let mut m = LiveEvents::default();
+    m.select(entry(&record(12, 70, ScoreId::Views, 0, 500, 5000)));
+    (m.in_event_level, m.watch.on) = (true, true);
+    // the service refuses: the fee comes back, the player still watches
+    w.online.fail(path::<JoinEvent>(), refusal(LiveEventsError::EventFull), 0);
+    w.with(|p| m.switch(p, false, 500));
+    assert_eq!(w.profile.credits(), 4000, "the entry fee");
+    w.with(|p| m.switch(p, false, 500));
+    assert_eq!((w.profile.credits(), count(&w, path::<JoinEvent>())), (4000, 1), "asked once");
+    w.frames(&mut m, 1);
+    assert_eq!((w.profile.credits(), m.watch.on, m.switch.restart), (4500, true, false));
+    assert_eq!(m.switch.said.take(), Some("TXT_AVA_SPECTATE_NO_ENTRY"));
+    assert!(!m.messages.iter().any(|x| matches!(x, Message::JoinResult(_) | Message::Busy(_))), "no menu waits for it");
+    // it takes the player: the next start is a rider's, at no ride cost
+    w.online.answer::<JoinEvent>(&Empty {}, 1).expect("scripted");
+    w.with(|p| m.switch(p, false, 500));
+    w.frames(&mut m, 2);
+    assert_eq!(w.profile.credits(), 4000);
+    switched(&mut w, &mut m);
+    assert!(!m.watch.on && !m.charge && count(&w, path::<StopWatching>()) == 1);
+    w.online.answer::<StartCompeting>(&competing(None, None, true), 0).expect("scripted");
+    w.with(|p| m.start_ride(p));
+    w.frames(&mut m, 1);
+    // a rider the service refuses to let watch rides on; one it lets watch starts over as a watcher
+    w.online.fail(path::<WatchEvent>(), refusal(LiveEventsError::InvalidEventId), 0);
+    w.with(|p| m.switch(p, true, 0));
+    w.frames(&mut m, 1);
+    assert_eq!((m.switch.said.take(), m.switch.restart), (Some("TXT_AVA_SPECTATE_REFUSED"), false));
+    w.online.answer::<WatchEvent>(&state(), 1).expect("scripted");
+    w.with(|p| m.switch(p, true, 0));
+    w.frames(&mut m, 2);
+    switched(&mut w, &mut m);
+    assert!(m.watch.on && count(&w, path::<EndCompeting>()) == 1, "its run is over for the service");
+    // back again: its entry is paid, and the ride is the restart's
+    w.with(|p| m.switch(p, false, 500));
+    assert_eq!((w.profile.credits(), count(&w, path::<JoinEvent>())), (4000, 2));
+    switched(&mut w, &mut m);
+    assert!(!m.watch.on && m.charge);
+}

@@ -128,11 +128,18 @@ impl Cycle {
     }
 }
 
+impl Member {
+    /// The player's part in a round that has not begun.
+    fn role_ahead(&self) -> Role {
+        if self.watches { Role::Spectator } else { Role::Rider }
+    }
+}
+
 impl Instance {
     pub fn tick(&mut self, now: u32) -> Changes {
         let Some(mut c) = self.cycle.take() else { return Changes::default() };
         let mut out = std::mem::take(&mut c.carry);
-        let present = self.members.values().filter(|m| m.progress != Progress::Away).count();
+        let present = self.members.values().filter(|m| m.progress != Progress::Away && !m.watches).count();
         let elapsed = now.saturating_sub(c.since);
         let stopping = self.stop_step(&mut c, now, &mut out);
         match self.state {
@@ -157,7 +164,7 @@ impl Instance {
             }
             InstanceState::Loading => {
                 let loaded = |m: &Member| matches!(m.progress, Progress::Loaded(_));
-                let all = self.members.values().filter(|m| m.progress != Progress::Away).all(loaded);
+                let all = self.members.values().filter(|m| m.progress != Progress::Away && !m.watches).all(loaded);
                 let forced = c.forced.take().is_some();
                 let fewest = if forced || c.formed { 1 } else { c.rules.min_players.max(1) };
                 if all || elapsed >= c.rules.load_timeout || forced {
@@ -166,15 +173,16 @@ impl Instance {
                     for (&r, m) in &mut self.members {
                         m.run = Run::default();
                         (m.rerun, m.rerun_waits) = (None, false);
-                        m.role = if loaded(m) { Role::Rider } else { Role::Spectator };
+                        m.role = if loaded(m) && !m.watches { Role::Rider } else { Role::Spectator };
                         if m.role == Role::Rider {
+                            m.gave_up = false;
                             riders.push(r);
                         }
                     }
                     out.roles = true;
                     if riders.len() < usize::from(fewest) {
                         for m in self.members.values_mut() {
-                            m.role = Role::Rider;
+                            m.role = m.role_ahead();
                         }
                         c.gathered = None;
                         self.enter(&mut c, InstanceState::Lobby, now, &mut out);
@@ -239,7 +247,8 @@ impl Instance {
         c.rules_ready = !c.rules_required;
         c.results_at_limit = false;
         for m in self.members.values_mut() {
-            m.role = Role::Rider;
+            m.role = m.role_ahead();
+            m.gave_up &= m.watches;
             m.run = Run::default();
             if let Progress::Loaded(a) | Progress::Ready(a) = m.progress {
                 m.progress = Progress::Dressed(a);

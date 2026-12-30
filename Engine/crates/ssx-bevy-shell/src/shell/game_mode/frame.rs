@@ -208,6 +208,7 @@ pub(super) struct Frame<'w, 's> {
     fade: ResMut<'w, ssx_bevy_ui::fade::ScreenFade>,
     level: Option<ResMut<'w, game_level::LevelGame>>,
     ride: Option<Res<'w, ssx_bevy_world::ride::Ride>>,
+    spectator: Res<'w, ssx_bevy_world::camera::spectator::Spectator>,
     audio: Option<ResMut<'w, FrontEndAudio>>,
     world_check: Res<'w, WorldCheck>,
     exit: MessageWriter<'w, AppExit>,
@@ -513,7 +514,9 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     // the UI draws nothing while the movie manager holds a movie (0x8237E650, 0x823F93F8), nor while the port's photo
     // camera is open over the pause (`game_level::photo`; its PORT(choice) is at `game_level::photo::Bounds::about`)
-    sc.hidden = ui.fe.as_ref().is_some_and(|fe| fe.movie_queued() || fe.ava.photo.is_open());
+    // nor for a spectator who hid it
+    sc.hidden = ui.fe.as_ref().is_some_and(|fe| fe.movie_queued() || fe.ava.photo.is_open())
+        || super::spectator::hides_ui(&f.spectator, &ui);
     // the Project Avalanche intro over the boot, after the update (`intro.rs`)
     // (the viewport's pixels: the render resolution's, or the window's physical size)
     let pixels = f

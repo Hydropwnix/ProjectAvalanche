@@ -210,7 +210,9 @@ pub struct LevelGame {
     live_start_due: bool,
     /// The game is paused (the simulation's +0x22, as of this frame's start).
     paused: bool,
-    /// A network session's pause: the simulation's side of the UI held (`ssx_ui::game::sim_hold`, `step::feed_step`).
+    /// The pause holds the pads alone, and the ride steps on under it: a network session's, a Global Event's watcher's.
+    runs_on: bool,
+    /// Such a pause: the simulation's side of the UI held (`ssx_ui::game::sim_hold`, `step::feed_step`).
     sim_hold: Option<ssx_ui::game::sim_hold::SimHold>,
     /// `--autoplay`, and since when a tutorial popup has been up unanswered.
     autoplay: bool,
@@ -767,6 +769,7 @@ pub fn start(world: &mut World, load: LevelLoad) {
         leader_ghost: live_ride::LeaderGhost::default(),
         live_start_due: false,
         paused: false,
+        runs_on: false,
         sim_hold: None,
         autoplay: opts.autoplay,
         popup_since: None,

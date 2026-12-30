@@ -134,6 +134,7 @@ impl FrontEnd {
             ava::hud_layout::PROVIDER => ava::hud_layout::action(self, env, action, param),
             "avamodspause" => pause::mods(self, env, action),
             "avaphotopause" => ava::photo::action(self, env, action),
+            ava::spectate::PROVIDER => ava::spectate::action(self, env, action),
             #[cfg(feature = "net")]
             "avaserverbrowser" => ava::browser::action(self, env, action, param),
             #[cfg(feature = "net")]
@@ -252,6 +253,7 @@ impl FrontEnd {
             "do_ava_join_yes" | "do_ava_join_no" | "do_ava_join_ok" => {
                 ridernet::event_entry::front::nav_action(self, env, name);
             }
+            ava::spectate::CONFIRM_YES => ava::spectate::choose(self, env),
             level_lost::MESSAGE_OK => level_lost::message_ok(self, env),
             ava::mods::CONFIRM_YES | ava::mods::CONFIRM_NO | ava::mods::MESSAGE_OK => {
                 ava::mods::nav_action(self, name);

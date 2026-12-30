@@ -19,6 +19,9 @@ pub fn items(fe: &FrontEnd) -> Vec<(&'static str, &'static str)> {
     if crate::game::fe::pause::mods_item(fe) {
         items.push(("TXT_AVA_PAUSE_MODS", crate::game::fe::ava::mods::PAUSE_ACTION));
     }
+    if let Some(key) = crate::game::fe::ava::spectate::item(fe) {
+        items.push((key, crate::game::fe::ava::spectate::PAUSE_ACTION));
+    }
     items.push(("TXT_AVA_PAUSE_LEAVE", LEAVE));
     items
 }

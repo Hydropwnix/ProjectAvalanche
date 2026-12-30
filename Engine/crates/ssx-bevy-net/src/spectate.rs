@@ -222,7 +222,7 @@ pub fn camera_target(
     mut spectator: ResMut<Spectator>,
     mut commands: Commands,
 ) {
-    let watching = rounds.spectator && rounds.mode.is_some();
+    let watching = rounds.spectator;
     spectator.set(Source::Session, watching);
     let mut ride = ride;
     // the level's terrain and objects load around the camera while it is away from the player's own rider
@@ -295,7 +295,7 @@ pub fn release(
     mut spectator: ResMut<Spectator>,
     mut ui: ResMut<GameUiRes>,
 ) {
-    if spectator.on(Source::Session) && (live.is_none() || !rounds.spectator || rounds.mode.is_none()) {
+    if spectator.on(Source::Session) && (live.is_none() || !rounds.spectator) {
         spectator.set(Source::Session, false);
         ui.spectate_lines(None, Viewing::default(), None);
     }
@@ -375,11 +375,12 @@ pub fn banner(
     mut ui: ResMut<GameUiRes>,
     spectator: Res<Spectator>,
 ) {
-    let Some(state) = rounds.state.filter(|_| rounds.mode.is_some() && live.level == LiveLevel::Up) else {
+    let state = rounds.mode.and(rounds.state);
+    if live.level != LiveLevel::Up || (state.is_none() && !rounds.spectator) {
         ui.session_banner("");
         ui.spectate_lines(None, Viewing::default(), None);
         return;
-    };
+    }
     let guide = rounds.spectator.then(|| ssx_bevy_shell::shell::game_mode::spectator::guide(&spectator));
     let players = roster.players.values().filter(|p| Some(p.instance) == roster.own.map(|(_, i)| i)).count();
     let glyphs = ui.fe.as_ref().and_then(|f| f.ava.glyphs.clone());
@@ -399,9 +400,9 @@ pub fn banner(
     };
     let text = match state {
         _ if rounds.spectator => String::new(),
-        InstanceState::Lobby if at_start => ui.0.loc.format("TXT_AVA_ROUND_LOBBY", &[&players.to_string()]),
-        InstanceState::Loading if at_start => ui.0.loc.text("TXT_AVA_ROUND_LOADING"),
-        InstanceState::Countdown | InstanceState::Running if at_start => {
+        Some(InstanceState::Lobby) if at_start => ui.0.loc.format("TXT_AVA_ROUND_LOBBY", &[&players.to_string()]),
+        Some(InstanceState::Loading) if at_start => ui.0.loc.text("TXT_AVA_ROUND_LOADING"),
+        Some(InstanceState::Countdown | InstanceState::Running) if at_start => {
             let now = super::round::view_time(&clock, &timeline, &fixed);
             match (rounds.start, now) {
                 (Some(t), Some(now)) if now < f64::from(t) => {
@@ -411,16 +412,21 @@ pub fn banner(
                 _ => ui.0.loc.text("TXT_AVA_ROUND_GO"),
             }
         }
-        InstanceState::Running if invalid.is_some() => {
+        Some(InstanceState::Running) if invalid.is_some() => {
             let why = invalid
                 .map_or_else(String::new, |c| ui.0.loc.text(ssx_ui::game::fe::ava::session::results::check_key(c)));
             ui.0.loc.format("TXT_AVA_ROUND_INVALIDATED", &[&why])
         }
-        InstanceState::Running if finished => ui.0.loc.text("TXT_AVA_ROUND_FINISHED"),
+        Some(InstanceState::Running) if finished => ui.0.loc.text("TXT_AVA_ROUND_FINISHED"),
         _ => String::new(),
     };
     ui.session_banner(&text);
-    ui.spectate_lines(None, viewing, guide);
+    // the results stand where the card is
+    if rounds.results_shown {
+        ui.spectate_lines(None, Viewing::default(), None);
+    } else {
+        ui.spectate_lines(None, viewing, guide);
+    }
     if rounds.spectator
         && let Some(mode) = rounds.mode
         && let Some(rows) = this_rounds(&roster, &rounds)

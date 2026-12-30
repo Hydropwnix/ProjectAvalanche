@@ -2,7 +2,7 @@
   "format": 1,
   "extend": [
     {"view_model": "mainmenu", "providers": ["avamainmenu"]},
-    {"view_model": "pausemenu", "providers": ["avamodspause", "avaphotopause"]},
+    {"view_model": "pausemenu", "providers": ["avamodspause", "avaphotopause", "avaspectatepause"]},
     {"view_model": "quicktrack", "providers": ["avascreenback"]},
     {"view_model": "errorscreen", "providers": ["avascreenback"]}
   ]

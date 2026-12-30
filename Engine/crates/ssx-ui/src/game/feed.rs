@@ -707,6 +707,8 @@ fn ready_loop_objectives(ui: &mut GameUi, loops: u32) {
         Some(fe) => (fe.profile.is_tutorial_drop(drop), fe.network_session),
         None => (ssx_assets::career::Profile::new().is_tutorial_drop(drop), false),
     };
+    // (a Global Event's watcher has no ride to equip for either)
+    let session = session || ui.live_events.watch.on;
     ready_loop_values(&mut ui.values, &mut ui.loc, drop, tutorial, loops, session);
 }
 

@@ -54,3 +54,30 @@ fn the_leaders_racer_takes_its_reserved_place() {
     assert!(race.request_racer(1).is_none());
     assert!(!race.remove_leader_ghost());
 }
+
+#[test]
+fn a_watched_ghost_stops_runs_fast_and_goes_back_to_its_start() {
+    let mut race = race();
+    race.add_leader_ghost(leader_ghost_request(41, "lead".into()), replay(41, 60)).expect("a race without idles");
+    race.watch_ghosts(true);
+    let w = crate::testutil::world(crate::testutil::plane(500.0, 0.0));
+    let mut s = crate::rider::RiderState::spawn(&w, glam::Vec3::Y * 50.0, glam::Vec3::Z).expect("ground");
+    let dt = RECORDER_INTERVAL;
+    let mut run = |race: &mut BotRace, rate: f32, steps: u32| {
+        race.watch_rate = rate;
+        for _ in 0..steps {
+            race.step(&mut s, false, dt, dt, 0.0);
+        }
+        race.bots[1].position.x
+    };
+    let at = run(&mut race, 1.0, 10);
+    assert!((at - 10.0).abs() < 0.1, "{at}");
+    assert!((run(&mut race, 0.0, 10) - at).abs() < 1e-4, "stopped");
+    let fast = run(&mut race, 4.0, 5);
+    assert!((fast - 30.0).abs() < 0.1, "{fast}");
+    let back = run(&mut race, -4.0, 5);
+    assert!((back - 10.0).abs() < 0.1, "{back}");
+    let start = run(&mut race, -4.0, 20);
+    assert!(start < 1.0 && !race.bots[1].removed, "held at the start: {start}");
+    assert!(run(&mut race, 1.0, 10) > 9.0, "and on again");
+}

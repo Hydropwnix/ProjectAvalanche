@@ -14,14 +14,19 @@ pub(super) fn pause_now(l: &mut LevelGame, ride: &mut Ride, ui: &mut GameUi, aud
     let sound = fe.game_pause.audio_event();
     let event_mode = fe.game_mode == 3;
     l.paused = paused;
-    if event_mode {
+    // PORT(choice): a Global Event's watcher has no ride to hold, and what it watches goes on: its camera stays with the
+    // rider under the pause menu, in the view it is in. The pause ends as it began, whatever the player chose in it.
+    if paused {
+        l.runs_on = l.live || (event_mode && ui.live_events.watch.on);
+    }
+    if event_mode && !l.runs_on {
         if paused {
             ui.live_events.pause();
         } else {
             ui.live_events.resume();
         }
     }
-    if l.live {
+    if l.runs_on {
         // TODO(guess): a port choice — the game's pause holds the simulation (0x823D2590, only the score manager's
         // update runs; `Session::pause_begin`), and the original's pause in its online sessions (the live events) is
         // not decoded; a network session cannot hold the others' ride; settle: the live events' pause, if it is ever
@@ -35,7 +40,7 @@ pub(super) fn pause_now(l: &mut LevelGame, ride: &mut Ride, ui: &mut GameUi, aud
     } else {
         ride.resume();
     }
-    if let Some(a) = audio.filter(|_| !l.live && (!paused || sound.is_some())) {
+    if let Some(a) = audio.filter(|_| !l.runs_on && (!paused || sound.is_some())) {
         a.game_pause_event(paused, sound == Some(true));
     }
     info!(

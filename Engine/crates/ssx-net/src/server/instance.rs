@@ -243,6 +243,34 @@ struct Control<'a> {
     now: u32,
 }
 
+/// The players' choices to watch or to ride that came this frame (`ssx_net_proto::watch`).
+#[derive(Resource, Default)]
+pub struct WatchChoices(pub(super) Vec<(Entity, bool)>);
+
+pub(super) fn take_watch_choices(
+    mut choices: ResMut<WatchChoices>,
+    (instances, mut validation): (Option<ResMut<Instances>>, Option<ResMut<ValidationInbox>>),
+    links: Query<(&RiderLink, &PlacedIn), Listening>,
+) {
+    if choices.0.is_empty() {
+        return;
+    }
+    let taken = std::mem::take(&mut choices.0);
+    let Some(mut instances) = instances else { return };
+    for (link, on) in taken {
+        let Ok((rider, placed)) = links.get(link) else { continue };
+        let rider = rider.rider().0;
+        let Some(s) = instances.by_id_mut(placed.0) else { continue };
+        // (a run given up is no longer checked)
+        if s.instance.watch(rider, on)
+            && on
+            && let Some(inbox) = validation.as_deref_mut()
+        {
+            inbox.0.push(Input::Gone { rider });
+        }
+    }
+}
+
 pub(super) fn receive_client_control(
     mut links: Query<ControlLink, Listening>,
     (mut instances, mut validation): (Option<ResMut<Instances>>, Option<ResMut<ValidationInbox>>),

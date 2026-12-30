@@ -115,6 +115,11 @@ pub struct Member {
     pub frozen: bool,
     pub rerun: Option<u32>,
     pub rerun_waits: bool,
+    /// The player chose to watch: a spectator of every round until it chooses to ride.
+    pub watches: bool,
+    /// The player left its place as a rider to watch and has not ridden since: what it sent as a rider before it knew
+    /// is out of date, not out of order.
+    pub gave_up: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -191,6 +196,8 @@ impl Instance {
             frozen: false,
             rerun: None,
             rerun_waits: false,
+            watches: false,
+            gave_up: false,
         };
         self.members.insert(rider, m);
         Ok(())
@@ -257,6 +264,11 @@ impl Instance {
         let progress = m.progress;
         let order = |p: Progress| Refused::new(Refusal::Order, format!("{name} while {}", p.name()));
         let stale = |round: u16| self.cycle.as_ref().is_some_and(|c| c.older(round));
+        let as_rider =
+            matches!(message, ClientControl::Ready { .. } | ClientControl::StartAck { .. } | ClientControl::Report(_));
+        if m.gave_up && as_rider {
+            return Ok(Accepted { stale: true, ..Accepted::default() });
+        }
         let mut started = false;
         let mut rerun_start = None;
         let next = match (progress, message) {
@@ -344,6 +356,7 @@ impl Instance {
 }
 
 pub mod props;
+mod watch;
 mod world;
 pub use world::{AnswerRefusal, MAX_UNANSWERED, MAX_UNANSWERED_FORCED, Placed, Unanswered, WorldRefusal};
 

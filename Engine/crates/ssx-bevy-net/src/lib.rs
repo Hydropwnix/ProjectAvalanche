@@ -13,6 +13,7 @@
 //! - [`errors`]: the error handler that ends the session, never the game, on a network system's error.
 
 mod chat;
+mod choice;
 mod errors;
 mod racers;
 mod round;
@@ -42,6 +43,7 @@ pub fn register(app: &mut App) {
     app.set_error_handler(errors::handler);
     app.add_plugins(ssx_net::NetClientPlugin);
     app.init_resource::<send::Sent>().init_resource::<round::Rounds>().init_resource::<racers::ViewMaps>();
+    app.init_resource::<choice::Choice>();
     app.init_resource::<world::WorldOrders>();
     // while the session lasts (the shell removes `LiveSession` once its end is shown)
     fn live(a: Option<Res<LiveSession>>, b: Option<Res<session::NetSession>>) -> bool {
@@ -54,6 +56,7 @@ pub fn register(app: &mut App) {
             session::connect_granted,
             world::orders,
             world::scene_target,
+            choice::take,
             round::track,
             round::align,
             racers::sync,
@@ -132,6 +135,7 @@ fn start(world: &mut World, spec: Result<session::JoinSpec, (String, String)>) {
     let _ = errors::take();
     world.insert_resource(send::Sent::default());
     world.insert_resource(round::Rounds::default());
+    world.insert_resource(choice::Choice::default());
     let (origin, made) = match spec {
         Ok(spec) => {
             let origin = spec.origin;
@@ -183,6 +187,7 @@ pub fn request(commands: &mut Commands, r: NetRequest) {
                 password: c.password,
                 origin: LiveOrigin::Browser,
                 key: c.key,
+                watch: c.watch,
             };
             start(world, Ok(spec));
         }),
@@ -272,6 +277,7 @@ mod tests {
             password: Zeroizing::new(Vec::new()),
             origin: LiveOrigin::Browser,
             key: None,
+            watch: false,
         };
         start(&mut world, Ok(spec));
         assert!(world.resource::<session::NetSession>().is_ended(), "no join task was started");

@@ -37,6 +37,8 @@ const PIXELS_PER_NOTCH: f32 = 50.0;
 const RADIUS: f32 = 0.6;
 const CLASS_MASK: u32 = 0x1C00;
 const MAX_FRAME: f32 = 0.1;
+/// Fast forward and rewind of a watched ghost, times its own speed.
+const SCRUB: f32 = 4.0;
 const REACH_RATE: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -63,6 +65,27 @@ pub enum Source {
     LiveEvent = 2,
 }
 
+/// A watched ghost's playback, as the spectator's keys have it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Playback {
+    pub paused: bool,
+    /// Fast forward (1) or rewind (-1), while its key is held.
+    scrub: f32,
+    again: bool,
+}
+
+impl Playback {
+    /// The recording's rate: its own speed is 1.
+    pub fn rate(&self) -> f32 {
+        if self.scrub != 0.0 { self.scrub * SCRUB } else { f32::from(u8::from(!self.paused)) }
+    }
+
+    /// The run asked for from its start.
+    pub fn take_again(&mut self) -> bool {
+        std::mem::take(&mut self.again)
+    }
+}
+
 #[derive(Resource, Debug)]
 pub struct Spectator {
     by: u8,
@@ -72,6 +95,10 @@ pub struct Spectator {
     pub pad: bool,
     pub watched: Option<Vec3>,
     pub eye: Option<Vec3>,
+    /// The playback of the ghost watched; none while a rider is.
+    pub ghost: Option<Playback>,
+    /// The player hid the UI, until the same key again or the pause menu.
+    pub ui_hidden: bool,
     step: i32,
     orbit: Option<(f32, f32, f32)>,
     /// The rotate camera's distance as drawn: in at once before terrain, out again slowly.
@@ -90,6 +117,8 @@ impl Default for Spectator {
             pad: false,
             watched: None,
             eye: None,
+            ghost: None,
+            ui_hidden: false,
             step: 0,
             orbit: None,
             reach: None,
@@ -165,6 +194,7 @@ struct Moves {
     wheel: f32,
     zoom: f32,
     fast: bool,
+    hide: bool,
 }
 
 /// Whether a pad (true) or the keyboard and mouse (false) were used this frame; a stick or a mouse at rest is neither.
@@ -236,6 +266,7 @@ fn read(
         zoom: rt - lt,
         fast: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
             || pads.iter().any(|p| p.pressed(GamepadButton::South)),
+        hide: keys.just_pressed(KeyCode::KeyH) || pad(GamepadButton::Select),
     }
 }
 
@@ -284,6 +315,7 @@ pub fn drive(
         let look = if s.cursor.is_some() { motion.delta } else { Vec2::ZERO };
         let m = read(s.view, &keys, &mouse, look, wheel, &pads);
         s.step_rider(m.rider);
+        s.ui_hidden ^= m.hide;
         if let Some(v) = m.pick {
             s.show(v);
         } else if m.cycle {
@@ -314,6 +346,10 @@ pub fn drive(
                 }
             }
         }
+    }
+    let controls = s.controls;
+    if let Some(p) = s.ghost.as_mut() {
+        play(p, controls, &keys, &pads);
     }
     let far = ride.camera_presets.far_plane;
     match s.view {
@@ -356,6 +392,23 @@ pub fn drive(
         }
     }
     s.eye = Some(transform.translation);
+}
+
+fn play(p: &mut Playback, controls: bool, keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>) {
+    p.scrub = 0.0;
+    if !controls {
+        return;
+    }
+    let pressed = |k: KeyCode, b: GamepadButton| keys.just_pressed(k) || pads.iter().any(|p| p.just_pressed(b));
+    let held = |k: KeyCode, b: GamepadButton| keys.pressed(k) || pads.iter().any(|p| p.pressed(b));
+    let on = |held: bool| f32::from(u8::from(held));
+    p.scrub = on(held(KeyCode::KeyL, GamepadButton::DPadUp)) - on(held(KeyCode::KeyJ, GamepadButton::DPadDown));
+    if pressed(KeyCode::KeyK, GamepadButton::West) {
+        p.paused = !p.paused;
+    }
+    if pressed(KeyCode::KeyR, GamepadButton::East) {
+        (p.again, p.paused) = (true, false);
+    }
 }
 
 fn moved(ride: &Ride, from: Vec3, by: Vec3) -> Vec3 {
@@ -412,6 +465,18 @@ mod tests {
         assert!(!s.active());
         s.set(Source::Session, true);
         assert_eq!(s.view, View::Follow);
+    }
+
+    #[test]
+    fn a_ghosts_playback_holds_while_paused_and_scrubs_either_way() {
+        let mut p = Playback::default();
+        assert_eq!(p.rate(), 1.0);
+        p.paused = true;
+        assert_eq!(p.rate(), 0.0);
+        p.scrub = -1.0;
+        assert_eq!(p.rate(), -SCRUB);
+        p.again = true;
+        assert!(p.take_again() && !p.take_again());
     }
 
     #[test]

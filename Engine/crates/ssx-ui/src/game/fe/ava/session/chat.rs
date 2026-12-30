@@ -1043,9 +1043,15 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             for (field, key) in super::viewing::GUIDE_LABELS {
                 let _ = cx.set_member(&o, field, Value::str(&loc.text(key)));
             }
-            for (field, guide) in super::viewing::GUIDES {
-                let _ = cx.set_member(&o, field, Value::Bool(shown.guide == Some(guide)));
+            let guide = shown.guide;
+            for (field, camera, pad) in super::viewing::GUIDES {
+                let _ = cx.set_member(&o, field, Value::Bool(guide.is_some_and(|g| g.shows(camera, pad))));
             }
+            for (field, free, pad) in super::viewing::GHOST_GUIDES {
+                let _ = cx.set_member(&o, field, Value::Bool(guide.is_some_and(|g| g.shows_ghost(free, pad))));
+            }
+            let pause = guide.map_or_else(String::new, |g| loc.text(g.pause_label()));
+            let _ = cx.set_member(&o, "hintPause", Value::str(&pause));
             Some(o)
         }
         DP_QUICK => {
