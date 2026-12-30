@@ -17,6 +17,8 @@ pub const CLOSE: &str = "ava_standings_close";
 pub const RUNS: usize = 3;
 /// The view's rows of players; more of them scroll.
 pub const ROWS: usize = 7;
+/// A row's height in the view: the list stands on the watched rider's card, so fewer rows bring it down.
+const ROW_HEIGHT: f64 = 36.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
@@ -152,11 +154,13 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
         ("listTitle", loc.text("TXT_AVA_SPECTATE_KEY_LIST")),
         ("listTop", loc.text("TXT_AVA_SPECTATE_LIST_TOP")),
         ("listMeasure", loc.text(s.label)),
-        ("listPlayers", loc.format("TXT_AVA_SPECTATE_LIST_PLAYERS", &[&count.to_string()])),
+        ("listPlayers", loc.text("TXT_AVA_SPECTATE_LIST_PLAYERS")),
         ("listPart", part),
     ] {
         let _ = cx.set_member(&o, field, Value::str(&text));
     }
+    let free = ROWS.saturating_sub(count);
+    let _ = cx.set_member(&o, "listDown", Value::Number(free as f64 * ROW_HEIGHT));
     for k in 0..RUNS {
         // (a place nobody has yet keeps its row)
         let empty = Entry { place: (k + 1).to_string(), name: "-".into(), ..Entry::default() };
@@ -227,5 +231,6 @@ mod tests {
                 assert!(logic.visibles.iter().any(|t| t.field == format!("b{prefix}{f}")), "b{prefix}{f}");
             }
         }
+        assert!(logic.drops.iter().any(|d| d.field == "listDown"), "the list stands on the card");
     }
 }

@@ -133,23 +133,18 @@ pub struct Guide {
     pub list: bool,
 }
 
-/// The view's bars, one per camera and device (`ava_chat.json`), by the field that shows each.
-pub const GUIDES: [(&str, Camera, bool); 6] = [
-    ("bPadFollow", Camera::Follow, true),
-    ("bPadRotate", Camera::Rotate, true),
-    ("bPadFree", Camera::Free, true),
-    ("bKeysFollow", Camera::Follow, false),
-    ("bKeysRotate", Camera::Rotate, false),
-    ("bKeysFree", Camera::Free, false),
+/// The view's bars, one per camera and device (`ava_chat.json`), by the field that shows each, and its width.
+pub const GUIDES: [(&str, Camera, bool, u16); 6] = [
+    ("bPadFollow", Camera::Follow, true, 478),
+    ("bPadRotate", Camera::Rotate, true, 699),
+    ("bPadFree", Camera::Free, true, 739),
+    ("bKeysFollow", Camera::Follow, false, 469),
+    ("bKeysRotate", Camera::Rotate, false, 707),
+    ("bKeysFree", Camera::Free, false, 838),
 ];
 
-/// The playback's bars: beside the card, or where it would be in the free camera, which has none; per device.
-pub const GHOST_GUIDES: [(&str, bool, bool); 4] = [
-    ("bPadGhost", false, true),
-    ("bPadGhostFree", true, true),
-    ("bKeysGhost", false, false),
-    ("bKeysGhostFree", true, false),
-];
+/// The playback's controls per device: they go on where the camera's bar ends, `Guide::end`.
+pub const GHOST_GUIDES: [(&str, bool); 2] = [("bPadGhost", true), ("bKeysGhost", false)];
 
 pub const LIST_GUIDES: [(&str, bool); 2] = [("bPadList", true), ("bKeysList", false)];
 
@@ -158,8 +153,13 @@ impl Guide {
         !self.list && (self.camera, self.pad) == (camera, pad)
     }
 
-    pub fn shows_ghost(&self, free: bool, pad: bool) -> bool {
-        !self.list && self.ghost.is_some() && (self.camera == Camera::Free, self.pad) == (free, pad)
+    pub fn shows_ghost(&self, pad: bool) -> bool {
+        !self.list && self.ghost.is_some() && self.pad == pad
+    }
+
+    /// The width of the camera's bar in the view.
+    pub fn end(&self) -> f64 {
+        GUIDES.iter().find(|g| (g.1, g.2) == (self.camera, self.pad)).map_or(0.0, |g| f64::from(g.3))
     }
 
     pub fn pause_label(&self) -> &'static str {
@@ -224,6 +224,14 @@ mod tests {
         for field in GUIDES.map(|g| g.0).into_iter().chain(GHOST_GUIDES.map(|g| g.0)).chain(LIST_GUIDES.map(|g| g.0)) {
             assert_eq!(logic.visibles.iter().filter(|v| v.field == field).count(), 1, "{field}");
         }
+        let layout = crate::author::Layout::parse("ava_chat.json", text).expect("the layout");
+        for (field, _, _, width) in GUIDES {
+            let bar = layout.symbol(&format!("AvaHint{}", &field[1..])).expect("the bar");
+            let back = bar.children.iter().find(|c| c.instance == "mcBack").map(|c| &c.kind);
+            let Some(crate::author::ChildKind::Rect(r)) = back else { panic!("{field}: no back") };
+            assert_eq!(r.width, f32::from(width), "{field}");
+        }
+        assert_eq!(logic.drops.iter().filter(|d| d.field == "ghostAcross" && d.across).count(), 2);
         for (field, key) in GUIDE_LABELS {
             assert!(logic.texts.iter().any(|t| t.field == field), "{field}");
             assert!(include_str!("../../../../../../../assets/fe/strings/eng_us.json").contains(&format!("\"{key}\"")));

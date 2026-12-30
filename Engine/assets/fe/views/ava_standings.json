@@ -596,8 +596,8 @@
         {
           "instance": "mcPanel",
           "symbol": "AvaRunPanel",
-          "x": 760,
-          "y": 200
+          "x": 20,
+          "y": 43
         }
       ]
     }
@@ -1106,6 +1106,13 @@
         "target": "mcPanel.mc_pl6.mcAt",
         "data": "ava_standings",
         "field": "bpl6At"
+      }
+    ],
+    "drops": [
+      {
+        "target": "mcPanel",
+        "data": "ava_standings",
+        "field": "listDown"
       }
     ]
   }

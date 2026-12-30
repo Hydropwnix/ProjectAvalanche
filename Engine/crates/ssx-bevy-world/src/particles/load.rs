@@ -27,6 +27,7 @@ pub(super) fn build(
     let all = scope == Scope::All;
     let mut world = ParticleState {
         spray: None,
+        watched_spray: None,
         bot_sprays: Vec::new(),
         live_sprays: Default::default(),
         streamed_sprays: Vec::new(),

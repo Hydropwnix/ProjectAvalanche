@@ -22,6 +22,7 @@ fn pose(p: [f32; 3]) -> GhostPose {
         landing_impact: 0.0,
         snow_coverage: 0.0,
         snow_coverage_code: 0,
+        depth_below_snow: 0.0,
         velocity_code: 0,
         ground_normal: [0.0; 3],
     }

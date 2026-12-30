@@ -225,7 +225,7 @@ impl LiveVisuals {
     pub(super) fn update_streamed(
         &mut self,
         race: &ssx_physics::session::bots::BotRace,
-        frame: LiveFrame,
+        (frame, part): (LiveFrame, f32),
         draw: &mut RacerDraw,
     ) {
         let LiveFrame { facts, dt_ticks, inputs } = frame;
@@ -233,7 +233,8 @@ impl LiveVisuals {
         for r in &mut self.drawn {
             // PORT(choice): a streamed pose block with a value that is not finite (a hostile or broken sender's) is not
             // drawn; the console posed its entity with whatever the block held.
-            let pose = sp.and_then(|sp| sp.entries.get(usize::from(r.id))).and_then(|e| e.pose()).filter(finite_pose);
+            let entry = sp.and_then(|sp| sp.entries.get(usize::from(r.id)));
+            let pose = entry.and_then(|e| e.drawn_pose(part)).filter(finite_pose);
             let Some(pose) = pose else {
                 draw.hide(&r.visual);
                 (r.trajectory, r.spray, r.root) = (None, None, None);

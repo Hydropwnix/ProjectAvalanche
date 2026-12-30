@@ -8,6 +8,7 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use ssx_physics::session::bots::spawner::Holder;
 
 use super::FlyCam;
 use super::chase::set_projection;
@@ -43,6 +44,8 @@ const SCRUB: f32 = 4.0;
 const LIST_REPEAT: (f32, f32) = (0.4, 0.1);
 const LIST_STICK: f32 = 0.5;
 const REACH_RATE: f32 = 4.0;
+/// Farther than a rider or a ghost in fast forward comes in a step: it was put there.
+const PATH_JUMP: f32 = 12.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum View {
@@ -98,6 +101,9 @@ pub struct Spectator {
     pub pad: bool,
     pub watched: Option<Vec3>,
     pub eye: Option<Vec3>,
+    /// The watched rider's place at the last two steps, and the newest one's number (a Global Event's, whose riders
+    /// go by the ride's steps).
+    path: Option<(u64, Vec3, Vec3)>,
     /// The playback of the ghost watched; none while a rider is.
     pub ghost: Option<Playback>,
     /// The player hid the UI, until the same key again or the pause menu.
@@ -125,6 +131,7 @@ impl Default for Spectator {
             pad: false,
             watched: None,
             eye: None,
+            path: None,
             ghost: None,
             ui_hidden: false,
             list: false,
@@ -157,6 +164,15 @@ impl Spectator {
             let cursor = self.cursor.take();
             *self = Self { by: self.by, cursor, pad: self.pad, ..Self::default() };
         }
+    }
+
+    /// The watched rider's place at the ride's step `steps`.
+    pub fn stepped(&mut self, steps: u64, at: Option<Vec3>) {
+        self.path = at.map(|at| match self.path {
+            Some((s, before, _)) if s == steps => (s, before, at),
+            Some((s, _, last)) if s + 1 == steps && last.distance(at) < PATH_JUMP => (steps, last, at),
+            _ => (steps, at, at),
+        });
     }
 
     pub fn take_step(&mut self) -> i32 {
@@ -463,6 +479,20 @@ pub fn drive(
     s.eye = Some(transform.translation);
 }
 
+/// Every frame, before the camera that turns about it: the watched rider's place between the last two steps, where it
+/// is drawn.
+pub fn focus(mut s: ResMut<Spectator>, ride: Res<Ride>) {
+    let Some((_, before, at)) = s.path else { return };
+    let part = ride.drawn_part();
+    let spawner = ride.session.bots.as_ref().and_then(|b| b.spawner.as_ref());
+    // (a player's record is drawn on its own curve, a ghost between its two steps' places)
+    let record = spawner.and_then(|sp| {
+        let entry = sp.entry_of(Holder::Record(sp.watch?.record?))?;
+        Some(Vec3::from_array(sp.entries.get(entry)?.drawn_pose(part)?.trajectory_position))
+    });
+    s.watched = Some(record.filter(|p| p.is_finite()).unwrap_or(before.lerp(at, part)));
+}
+
 fn play(p: &mut Playback, controls: bool, keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>) {
     p.scrub = 0.0;
     if !controls {
@@ -566,6 +596,24 @@ mod tests {
         assert_eq!(p.rate(), -SCRUB);
         p.again = true;
         assert!(p.take_again() && !p.take_again());
+    }
+
+    #[test]
+    fn the_watched_path_is_of_the_last_two_steps_and_a_jump_or_another_rider_starts_it_again() {
+        let mut s = Spectator::default();
+        let at = |x: f32| Some(Vec3::new(x, 0.0, 0.0));
+        let ends = |s: &Spectator| s.path.map(|(k, a, b)| (k, a.x, b.x));
+        s.stepped(5, at(1.0));
+        assert_eq!(ends(&s), Some((5, 1.0, 1.0)));
+        s.stepped(6, at(2.0));
+        s.stepped(6, at(2.5));
+        assert_eq!(ends(&s), Some((6, 1.0, 2.5)), "the same step again");
+        s.stepped(7, at(90.0));
+        assert_eq!(ends(&s), Some((7, 90.0, 90.0)), "a jump");
+        s.stepped(9, at(91.0));
+        assert_eq!(ends(&s), Some((9, 91.0, 91.0)), "a step missed");
+        s.stepped(10, None);
+        assert_eq!(ends(&s), None);
     }
 
     #[test]

@@ -73,6 +73,7 @@ pub struct GhostPose {
     pub landing_impact: f32,
     pub snow_coverage: f32,
     pub snow_coverage_code: u8,
+    pub depth_below_snow: f32,
 }
 
 impl GhostPose {
@@ -92,6 +93,7 @@ impl GhostPose {
             landing_impact: ghost::unpack_half(b.landing_impact),
             snow_coverage: blend_coverage(b.snow_coverage, b.snow_coverage, 0.0),
             snow_coverage_code: b.snow_coverage,
+            depth_below_snow: ghost::unpack_half(b.depth_below_snow),
         }
     }
 
@@ -129,6 +131,7 @@ impl GhostPose {
             landing_impact: requantize_half((b.landing_impact - a.landing_impact).mul_add(u, a.landing_impact)),
             snow_coverage: blend_coverage(a.snow_coverage_code, b.snow_coverage_code, u),
             snow_coverage_code: 0,
+            depth_below_snow: requantize_half((b.depth_below_snow - a.depth_below_snow).mul_add(u, a.depth_below_snow)),
         };
         (pose, speed)
     }
@@ -286,6 +289,7 @@ mod tests {
             landing_impact: 0.0,
             snow_coverage: 0.0,
             snow_coverage_code: 0,
+            depth_below_snow: 0.0,
         }
     }
 
@@ -439,6 +443,7 @@ mod tests {
             landing_impact: 0.0,
             snow_coverage: 0.0,
             snow_coverage_code: 0,
+            depth_below_snow: 0.0,
         };
         let (a, b) = (pose(FLAG_GROUND_RAY), pose(FLAG_GROUND_RAY | FLAG_BOARD_PARTICLE));
         assert_eq!(GhostPose::blend(&a, &b, 0.49).flags, FLAG_GROUND_RAY);

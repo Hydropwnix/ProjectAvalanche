@@ -28,7 +28,7 @@ enum Who {
     Ghost(ContentId),
 }
 
-#[derive(Default)]
+#[derive(Resource, Default)]
 pub(super) struct Watching {
     who: Option<Who>,
     ghost: Option<ContentId>,
@@ -43,6 +43,62 @@ struct Seen {
     velocity: Vec3,
     in_air: bool,
     up: Vec3,
+}
+
+fn is_ghost(b: &ssx_physics::session::bots::Bot, id: ContentId) -> bool {
+    b.request.ghost_type == GHOST_TYPE_LIVE_EVENT && b.request.ghost_id == id.get()
+}
+
+/// The rider or the ghost watched as the ride's newest step left it.
+fn seen(ride: &Ride, who: &Who) -> Option<Seen> {
+    let race = ride.session.bots.as_ref()?;
+    let seen = match who {
+        Who::Rider(key) => {
+            let sp = race.spawner.as_ref()?;
+            let pose = sp.entries.get(sp.entry_of(Holder::Record(*key))?)?.pose()?;
+            let [x, y, z, w] = pose.trajectory_rotation;
+            Seen {
+                position: Vec3::from_array(pose.trajectory_position),
+                velocity: Vec3::from_array(pose.velocity),
+                in_air: pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0,
+                up: Quat::from_xyzw(x, y, z, w).normalize() * Vec3::Y,
+            }
+        }
+        Who::Ghost(id) => {
+            let b = race.bots.iter().find(|b| is_ghost(b, *id) && b.pose.is_some())?;
+            Seen { position: b.position, velocity: b.velocity * race.watch_rate, in_air: b.in_air, up: Vec3::Y }
+        }
+    };
+    Some(seen).filter(|s| s.position.is_finite() && s.velocity.is_finite())
+}
+
+/// What the cameras go by, as of the ride's newest step.
+fn aim(ride: &Ride, who: Option<&Who>, spectator: &mut Spectator) -> SpectateTarget {
+    let seen = who.and_then(|w| seen(ride, w));
+    spectator.stepped(ride.steps, seen.as_ref().map(|s| s.position));
+    let id = who.map(|w| match w {
+        Who::Rider(key) => (key % u32::from(GHOST_IDS - 1)) as u16,
+        Who::Ghost(id) => GHOST_IDS + (id.get().unsigned_abs() % 5_000) as u16,
+    });
+    let inputs = seen.map(|s| {
+        let mut inputs = spectate_inputs_at(s.position, s.velocity, s.in_air, ride.back_press);
+        inputs.target_up = s.up;
+        inputs
+    });
+    SpectateTarget { rider: inputs.as_ref().and(id), inputs }
+}
+
+/// After each of the ride's steps, before the chase camera's: a frame can hold several steps or none, and the camera
+/// takes the rider of its own step.
+pub(super) fn step(
+    ride: Option<Res<Ride>>,
+    mut spectator: ResMut<Spectator>,
+    watching: Res<Watching>,
+    mut commands: Commands,
+) {
+    if let Some(ride) = ride.filter(|_| spectator.on(Source::LiveEvent)) {
+        commands.insert_resource(aim(&ride, watching.who.as_ref(), &mut spectator));
+    }
 }
 
 fn cycle(list: &[(Who, String)], at: Option<&Who>, step: i32) -> Option<usize> {
@@ -62,7 +118,7 @@ pub(super) fn frame(
     ui: Option<ResMut<GameUiRes>>,
     level: Option<ResMut<LevelGame>>,
     mut spectator: ResMut<Spectator>,
-    mut state: Local<Watching>,
+    mut state: ResMut<Watching>,
     time: Res<Time<Real>>,
     mut commands: Commands,
 ) {
@@ -155,7 +211,6 @@ pub(super) fn frame(
         Some(Who::Rider(key)) => live.bigworld.owner.record(key).map(|r| Vec3::from_array(r.position)),
         _ => None,
     };
-    let back_press = ride.back_press;
     // the ghost asked for when one is watched, and given back when not
     let wanted = match who {
         Some(Who::Ghost(id)) => Some(id),
@@ -175,60 +230,26 @@ pub(super) fn frame(
     let menu = ui.0.fe.as_ref().is_some_and(|fe| fe.game_pause.paused);
     let ride = &mut *ride;
     let held = ride.state.start.as_ref().and_then(|l| l.intro.as_ref()).is_some_and(|i| i.held());
-    let state_of_rider = &mut ride.state;
-    let seen = match (&who, ride.session.bots.as_mut()) {
-        (Some(Who::Rider(key)), Some(race)) => race.spawner.as_ref().and_then(|sp| {
-            let pose = sp.entries.get(sp.entry_of(Holder::Record(*key))?)?.pose()?;
-            let [x, y, z, w] = pose.trajectory_rotation;
-            Some(Seen {
-                position: Vec3::from_array(pose.trajectory_position),
-                velocity: Vec3::from_array(pose.velocity),
-                in_air: pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0,
-                up: Quat::from_xyzw(x, y, z, w).normalize() * Vec3::Y,
-            })
-        }),
-        (Some(Who::Ghost(id)), Some(race)) => {
-            let ghost = |b: &ssx_physics::session::bots::Bot| {
-                b.request.ghost_type == GHOST_TYPE_LIVE_EVENT && b.request.ghost_id == id.get()
-            };
-            // (its recording played out: from its start again)
-            let again = spectator.ghost.get_or_insert_default().take_again();
-            if race.bots.iter().any(|b| ghost(b) && (again || b.removed || !race.watching_ghosts())) {
-                race.watch_ghosts(true);
-            }
-            // (the pause menu stops a recording; the riders of the event ride on)
-            let rate = if menu { 0.0 } else { spectator.ghost.map_or(1.0, |p| p.rate()) };
-            race.watch_rate = rate;
-            // a start without a ready loop holds the whole ride step, the racers with it: the watched ghost's
-            // recording goes on by the frame's time
-            if held {
-                let dt = time.delta_secs().min(0.1);
-                race.step(state_of_rider, false, dt, dt, 0.0);
-                state_of_rider.ghost_impact = None;
-            }
-            race.bots.iter().find(|b| ghost(b) && b.pose.is_some()).map(|b| Seen {
-                position: b.position,
-                velocity: b.velocity * rate,
-                in_air: b.in_air,
-                up: Vec3::Y,
-            })
+    if let (Some(Who::Ghost(id)), Some(race)) = (&who, ride.session.bots.as_mut()) {
+        // (its recording played out: from its start again)
+        let again = spectator.ghost.get_or_insert_default().take_again();
+        if race.bots.iter().any(|b| is_ghost(b, *id) && (again || b.removed || !race.watching_ghosts())) {
+            race.watch_ghosts(true);
         }
-        _ => None,
-    };
-    let seen = seen.filter(|s| s.position.is_finite() && s.velocity.is_finite());
-    let id = match who {
-        Some(Who::Rider(key)) => Some((key % u32::from(GHOST_IDS - 1)) as u16),
-        Some(Who::Ghost(id)) => Some(GHOST_IDS + (id.get().unsigned_abs() % 5_000) as u16),
-        None => None,
-    };
-    let inputs = seen.as_ref().map(|s| {
-        let mut inputs = spectate_inputs_at(s.position, s.velocity, s.in_air, back_press);
-        inputs.target_up = s.up;
-        inputs
-    });
-    let at = seen.as_ref().map(|s| s.position).or(record_at);
-    spectator.watched = at;
-    commands.insert_resource(SpectateTarget { rider: inputs.as_ref().and(id), inputs });
+        // (the pause menu stops a recording; the riders of the event ride on)
+        race.watch_rate = if menu { 0.0 } else { spectator.ghost.map_or(1.0, |p| p.rate()) };
+        // a start without a ready loop holds the whole ride step, the racers with it: the watched ghost's recording
+        // goes on by the frame's time
+        if held {
+            let dt = time.delta_secs().min(0.1);
+            race.step(&mut ride.state, false, dt, dt, 0.0);
+            ride.state.ghost_impact = None;
+        }
+    }
+    spectator.watched = record_at;
+    let target = aim(ride, who.as_ref(), &mut spectator);
+    let at = target.inputs.as_ref().map(|i| i.target_pos).or(record_at);
+    commands.insert_resource(target);
     // where the service and the spawner measure from: the watched rider, or the free camera
     let from = match (spectator.view, spectator.eye, at) {
         (View::Free, Some(eye), _) => eye,

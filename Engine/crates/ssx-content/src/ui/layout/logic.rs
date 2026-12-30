@@ -145,6 +145,7 @@ pub struct Logic {
     pub scrollbars: Vec<ScrollBarDef>,
     pub sd: Option<SdDef>,
     pub sides: Vec<SideDef>,
+    pub drops: Vec<DropDef>,
     pub feeds: Vec<FeedDef>,
 }
 
@@ -156,6 +157,18 @@ pub struct SideDef {
     pub field: String,
     pub left: f32,
     pub right: f32,
+}
+
+/// An instance that stands its data's `field` (a number) below its place in the layout, or right of it (`across`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropDef {
+    pub pos: Pos,
+    pub target: String,
+    pub data: String,
+    pub field: String,
+    pub across: bool,
+    /// Its place in the layout, on that axis.
+    pub from: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -599,6 +612,16 @@ impl Logic {
             so.finish(cx)?;
             let left = layout.resolve_path(&target).map_or(0.0, |c| c.x);
             logic.sides.push(SideDef { pos: s.pos, target, data, field, left, right });
+        }
+        for d in o.opt("drops").map_or(Ok(&[][..]), |a| cx.array(a, "drops", limits::BINDINGS))? {
+            let mut io = cx.obj(d, "drop")?;
+            let target = target(cx, io.req(cx, "target")?, layout, Want::Any)?;
+            let data = known(cx, io.req(cx, "data")?, "drop data", &logic.data)?;
+            let field = cx.name(io.req(cx, "field")?, "field", "", limits::NAME)?.to_string();
+            let across = io.opt("across").map_or(Ok(false), |b| cx.bool(b, "across"))?;
+            io.finish(cx)?;
+            let from = layout.resolve_path(&target).map_or(0.0, |c| if across { c.x } else { c.y });
+            logic.drops.push(DropDef { pos: d.pos, target, data, field, across, from });
         }
         for f in o.opt("feeds").map_or(Ok(&[][..]), |a| cx.array(a, "feeds", limits::MENUS))? {
             let def = read_feed(cx, f, layout, &logic.data, &known)?;

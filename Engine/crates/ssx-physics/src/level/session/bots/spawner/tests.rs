@@ -21,6 +21,7 @@ fn pose_at(at: [f32; 3]) -> GhostPose {
         landing_impact: 0.0,
         snow_coverage: 0.0,
         snow_coverage_code: 0,
+        depth_below_snow: 0.0,
         velocity_code: 0,
         ground_normal: [0.0; 3],
     }
@@ -330,4 +331,76 @@ fn a_global_event_rides_racers_bind_at_their_slots_and_again_after_a_restart() {
     late.slot_made(1);
     late.attach_spawner(objects());
     assert_eq!((held(&late, 0x4000_0001), held(&late, 0x4000_0002)), (Some(0), Some(1)));
+}
+
+/// A rider at 30 m/s along x, its sample taken at `at` seconds.
+fn riding(at: f32) -> ssx_assets::ghosts::GhostPose {
+    let mut p = pose_at([30.0 * at, 0.0, 0.0]);
+    p.velocity = [0.5, 0.0, 0.0];
+    p
+}
+
+fn drawn_x(sp: &Spawner, part: f32) -> f32 {
+    let e = &sp.entries[sp.entry_of(Holder::Record(2)).unwrap()];
+    e.drawn_pose(part).unwrap().trajectory_position[0]
+}
+
+#[test]
+fn a_watcher_sees_an_even_ride_between_the_steps_from_unevenly_stamped_and_late_samples() {
+    let mut sp = roster_spawner(vec![record(2, A)]);
+    sp.watch = Some(Watch { reference: Vec3::ZERO, record: Some(2) });
+    assert!(sp.bind_record(2));
+    let (mut sent, mut at) = (0, Vec::new());
+    for step in 1..=600 {
+        let clock = step as f32 / 30.0;
+        // ten samples a second, stamped up to 30 ms after their place, and every eighth 80 ms late
+        while clock >= sent as f32 * 0.1 + if sent % 8 == 0 { 0.08 } else { 0.0 } {
+            let taken = sent as f32 * 0.1;
+            let stamp = taken + [0.0, 0.03, 0.01, 0.02][sent % 4];
+            sp.push_pose(2, PoseEntry { time: stamp, pose: riding(taken) });
+            sent += 1;
+        }
+        sp.clock = clock;
+        sp.set_ring_times();
+        if step > 300 {
+            at.extend([0.0, 0.5].map(|part| drawn_x(&sp, part)));
+        }
+    }
+    let speeds: Vec<f32> = at.windows(2).map(|w| (w[1] - w[0]) * 60.0).collect();
+    let (least, most) = speeds.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+    assert!(least > 27.0 && most < 33.0, "{least} to {most} m/s");
+}
+
+#[test]
+fn a_rider_of_the_event_still_sees_the_records_at_the_sessions_clock() {
+    let mut sp = roster_spawner(vec![record(2, A)]);
+    assert!(sp.bind_record(2));
+    for k in 0..10 {
+        let t = k as f32 * 0.1;
+        sp.push_pose(2, PoseEntry { time: t, pose: riding(t) });
+    }
+    for clock in [0.42, 0.55] {
+        sp.clock = clock;
+        sp.set_ring_times();
+        assert_eq!(drawn_x(&sp, 0.0), drawn_x(&sp, 1.0));
+        assert!((drawn_x(&sp, 1.0) - 30.0 * clock).abs() < 0.05);
+    }
+}
+
+#[test]
+fn a_watched_record_without_new_samples_stops_soon_after_the_last() {
+    let mut sp = roster_spawner(vec![record(2, A)]);
+    sp.watch = Some(Watch { reference: Vec3::ZERO, record: Some(2) });
+    assert!(sp.bind_record(2));
+    for step in 1..=120 {
+        let t = step as f32 / 30.0;
+        if step <= 60 {
+            sp.push_pose(2, PoseEntry { time: t, pose: riding(t) });
+        }
+        sp.clock = t;
+        sp.set_ring_times();
+    }
+    let x = drawn_x(&sp, 1.0);
+    assert!((60.0..66.0).contains(&x), "{x}");
+    assert_eq!(drawn_x(&sp, 0.0), x);
 }

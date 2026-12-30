@@ -37,6 +37,7 @@ impl Default for PlayerShadowQuery {
 pub fn plugin(app: &mut App) {
     ssx_bevy_render::materials::shadow_query::register(app);
     app.init_resource::<PlayerShadowQuery>()
+        .init_resource::<WatchedPoint>()
         .init_resource::<AdvancedFrames>()
         .add_systems(Update, (spawn_query, set_point, count_frame));
     ssx_bevy_core::level_scope::scoped::<QueryMaterial>(app);
@@ -88,9 +89,20 @@ fn spawn_query(
     commands.insert_resource(QueryMaterial { point, result });
 }
 
-fn set_point(ride: Option<Res<Ride>>, handle: Option<Res<QueryMaterial>>, mut buffers: ResMut<Assets<ShaderBuffer>>) {
+/// Where the rider a spectator watches is, whose spray the query then shades; none while the player rides.
+#[derive(Resource, Default)]
+pub(super) struct WatchedPoint(pub Option<Vec3>);
+
+fn set_point(
+    ride: Option<Res<Ride>>,
+    watched: Res<WatchedPoint>,
+    handle: Option<Res<QueryMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
     let Some(handle) = handle else { return };
-    let point = ride.map_or(Vec4::ZERO, |r| r.render.traj.extend(1.0));
+    // PORT(choice): a spectator's own rider waits at the start; its light on the watched rider's snow made a spray in
+    // the shade white.
+    let point = ride.map_or(Vec4::ZERO, |r| watched.0.unwrap_or(r.render.traj).extend(1.0));
     // PORT(choice): the point is a buffer of its own that the material binds, written in place when it moves (the same
     // 16 bytes, so Bevy's `GpuShaderBuffer` writes the GPU buffer it has and the material stays as it is). As a uniform
     // of the material, every frame of a moving rider changed the material: Bevy made its bind group again (0.08 ms a

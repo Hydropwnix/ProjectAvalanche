@@ -1325,7 +1325,7 @@ fn update(
     }
     // a network session's live racers after the bots, then a Global Event ride's streamed players
     live.update(race, &ride, live::LiveFrame { facts, dt_ticks, inputs }, &mut draw);
-    streamed.update_streamed(race, live::LiveFrame { facts, dt_ticks, inputs }, &mut draw);
+    streamed.update_streamed(race, (live::LiveFrame { facts, dt_ticks, inputs }, frac), &mut draw);
 }
 
 /// A racer's `HUD_GhostList` entry before its name: which bot, where its entity stands, its tint's alpha.

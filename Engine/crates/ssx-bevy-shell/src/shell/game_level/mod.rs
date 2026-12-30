@@ -530,7 +530,9 @@ pub fn register(app: &mut App) {
     // a Global Event's watcher (`watch`): its camera's rider and its held ride, before the frame's steps and the
     // spawner's records
     app.init_resource::<ssx_bevy_world::camera::spectator::Spectator>()
-        .add_systems(Update, watch::frame.before(RideStepSet).before(live_ride::spawner_sync));
+        .init_resource::<watch::Watching>()
+        .add_systems(Update, watch::frame.before(RideStepSet).before(live_ride::spawner_sync))
+        .add_systems(FixedUpdate, watch::step.after(RideStepSet).after(live_ride::spawner_apply));
     app.add_systems(FixedUpdate, live_ride::spawner_sync.before(RideStepSet).run_if(up))
         .add_systems(FixedUpdate, live_ride::spawner_apply.after(RideStepSet).run_if(up))
         .add_systems(Update, live_ride::spawner_sync.before(RideStepSet).run_if(up))

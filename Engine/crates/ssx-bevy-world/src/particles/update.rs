@@ -6,6 +6,7 @@ use ssx_assets::particles::ParticleNode;
 
 use super::load::{load_heli_effects, load_new_textures, load_rider_effects};
 use super::snapshot::Records;
+use super::watched_spray::{self, Rider};
 use super::{ParticleFrame, ParticleLight, ParticleState, ParticleWorld, SUN_DISTANCE, Spray, rider, shadow_query};
 use crate::particles::render::FrameDraws;
 use crate::particles::sim::{Context, Draw, DrawBuffers, EffectInstance, RecordView, Visibility};
@@ -74,7 +75,7 @@ fn driver_records(
     records
 }
 
-fn bot_spray_inputs(pose: &ssx_assets::ghosts::GhostPose) -> SprayInputs {
+pub(super) fn bot_spray_inputs(pose: &ssx_assets::ghosts::GhostPose) -> SprayInputs {
     use ssx_formats::ghost::{FLAG_GROUND_RAY, FLAG_IN_AIR, FLAG_IS_AWESOME};
     SprayInputs {
         is_awesome: pose.flags & FLAG_IS_AWESOME != 0,
@@ -139,6 +140,9 @@ fn live_spray_records(
             out.push(Vec::new());
             continue;
         };
+        if s.rider.is_some() && s.rider.map(Rider::Live) == w.watched_spray {
+            s.inputs = super::live_spray::off();
+        }
         let records = driver_records(&mut s.spray, &s.inputs, clock, &board, precipitation);
         out.push(spray_views(&s.spray, records));
     }
@@ -153,7 +157,7 @@ fn streamed_spray_records(
     precipitation: f32,
 ) -> Vec<Vec<RecordView>> {
     let sp = race.and_then(|r| r.spawner.as_ref());
-    let ParticleState { streamed_sprays, arena, .. } = w;
+    let ParticleState { streamed_sprays, arena, watched_spray, .. } = w;
     let mut out = Vec::with_capacity(streamed_sprays.len());
     for (k, s) in streamed_sprays.iter_mut().enumerate() {
         let entity = spray_entity(sp, k);
@@ -165,10 +169,57 @@ fn streamed_spray_records(
             out.push(Vec::new());
             continue;
         };
-        let records = driver_records(&mut s.spray, &bot_spray_inputs(pose), clock, &board, precipitation);
+        let full = *watched_spray == Some(Rider::Streamed(k));
+        let inputs = if full { super::live_spray::off() } else { bot_spray_inputs(pose) };
+        let records = driver_records(&mut s.spray, &inputs, clock, &board, precipitation);
         out.push(spray_views(&s.spray, records));
     }
     out
+}
+
+/// Every drawn rider with a spray, its board and its pose.
+fn sprayed<'a>(
+    ride: &'a Ride,
+    bots: &'a crate::ride::bots::Bots,
+) -> impl Iterator<Item = (Rider, JointRecord, &'a ssx_assets::ghosts::GhostPose)> {
+    let race = ride.session.bots.as_ref();
+    let sp = race.and_then(|r| r.spawner.as_ref());
+    let recorded = race.filter(|r| r.running).into_iter().flat_map(|race| {
+        bots.boards
+            .iter()
+            .enumerate()
+            .filter_map(|(k, board)| Some((Rider::Bot(k), (*board)?, race.request_racer(k)?.1.pose.as_ref()?)))
+    });
+    let live = bots.live.sprays().map(|(id, board, pose)| (Rider::Live(id), board, pose));
+    let streamed = bots.streamed.sprays().filter_map(move |(id, board, pose)| {
+        spray_entity(sp, usize::from(id)).map(|_| (Rider::Streamed(usize::from(id)), board, pose))
+    });
+    recorded.chain(live).chain(streamed)
+}
+
+/// The watched rider's full spray, in place of the player's, who waits.
+fn watched_records(
+    w: &mut ParticleState,
+    ride: &Ride,
+    src: Sources,
+    clock: f32,
+    precipitation: f32,
+) -> Option<(Vec<RecordView>, Vec3)> {
+    let ParticleState { spray, watched_spray: rider, arena, .. } = w;
+    let spray = spray.as_mut()?;
+    let riders = || src.bots.into_iter().flat_map(|b| sprayed(ride, b));
+    let chosen = src
+        .spectator
+        .and_then(|s| watched_spray::choose(*rider, s, src.camera, riders().map(|(id, board, _)| (id, board.p))));
+    if *rider != chosen {
+        super::live_spray::reset(spray, arena);
+        spray.driver.lod = false;
+        *rider = chosen;
+    }
+    let (_, board, pose) = riders().find(|r| Some(r.0) == chosen)?;
+    let inputs = watched_spray::inputs(pose, &ride.world().collision);
+    let records = driver_records(spray, &inputs, clock, &board, precipitation);
+    Some((spray_views(spray, records), board.p))
 }
 
 fn spray_entity(sp: Option<&ssx_physics::session::bots::spawner::Spawner>, k: usize) -> Option<u32> {
@@ -256,6 +307,7 @@ struct Sources<'a> {
     avalanche: Option<&'a crate::avalanche::AvalancheScene>,
     big_root: Option<&'a ssx_bevy_render::lighting::BigRoot>,
     camera: Vec3,
+    spectator: Option<&'a crate::camera::spectator::Spectator>,
 }
 
 #[cfg(feature = "scripts")]
@@ -280,7 +332,7 @@ fn manager_update(
     #[cfg(feature = "scripts")] scripts: Option<&mut super::scripted::ScriptEffects>,
     dt: f32,
 ) {
-    let Sources { ride, rig, bots: bot_boards, heli, avalanche, big_root, camera: cam_pos } = src;
+    let Sources { ride, rig, bots: bot_boards, heli, avalanche, big_root, camera: cam_pos, .. } = src;
     w.clock += dt;
     let clock = w.clock;
     if let (Some(mut queued), Some(root)) = (geotag_bursts, big_root) {
@@ -306,7 +358,13 @@ fn manager_update(
     let board = rig.and_then(|r| r.anim.posed().1.find("Board"));
     let mut spray_inputs = None;
     let mut spray_recs: Vec<RecordView> = Vec::new();
-    if let (Some(ride), Some(spray), Some(board)) =
+    let watched = ride.and_then(|r| watched_records(w, r, src, clock, weather.precipitation));
+    let watched_at = watched.as_ref().map(|w| w.1);
+    if let (Some(ride), Some(spray), Some((records, _))) = (ride, w.spray.as_mut(), watched) {
+        spray.inputs.step(ride);
+        spray_inputs = Some(spray.inputs.inputs(ride));
+        spray_recs = records;
+    } else if let (Some(ride), Some(spray), Some(board)) =
         (ride, w.spray.as_mut(), joints.as_ref().zip(board).and_then(|(j, b)| j.get(b)))
     {
         let (records, inputs) = spray_records(spray, ride, clock, board, weather.precipitation);
@@ -334,7 +392,8 @@ fn manager_update(
                 bot_recs.push(Vec::new());
                 continue;
             };
-            let inputs = match b.pose.as_ref().filter(|_| race.running) {
+            let lod = w.watched_spray != Some(Rider::Bot(k));
+            let inputs = match b.pose.as_ref().filter(|_| race.running && lod) {
                 Some(pose) => bot_spray_inputs(pose),
                 None => SprayInputs { ao: 1.0, ..SprayInputs::default() },
             };
@@ -484,7 +543,7 @@ fn manager_update(
     });
     // PORT(choice): without a ride (fly camera) there is no focus character; the camera stands in (viewer-only); the
     // game always rides a character.
-    let point = ride.map_or(cam_pos, |r| r.state.traj);
+    let point = watched_at.unwrap_or_else(|| ride.map_or(cam_pos, |r| r.state.traj));
     let records = Records {
         trails: trail_recs,
         spray: spray_recs,
@@ -508,6 +567,20 @@ fn frame_locators(w: &ParticleState, records: &mut Records, src: Sources) {
             if let Some((_, board, _)) = s.rider.and_then(|id| drawn.live.sprays().find(|r| r.0 == id)) {
                 relocate(&s.spray, recs, &board);
             }
+        }
+        // (a watcher's streamed riders are drawn between the steps too)
+        for (k, (s, recs)) in w.streamed_sprays.iter().zip(&mut records.streamed).enumerate() {
+            if let Some((_, board, _)) = drawn.streamed.sprays().find(|r| usize::from(r.0) == k) {
+                relocate(&s.spray, recs, &board);
+            }
+        }
+        let board = match w.watched_spray {
+            Some(Rider::Live(id)) => drawn.live.sprays().find(|r| r.0 == id),
+            Some(Rider::Streamed(k)) => drawn.streamed.sprays().find(|r| usize::from(r.0) == k),
+            Some(Rider::Bot(_)) | None => None,
+        };
+        if let (Some((_, board, _)), Some(spray)) = (board, w.spray.as_ref()) {
+            relocate(spray, &mut records.spray, &board);
         }
     }
     if let (Some(sun), Some(rec)) = (&w.sun, records.sun.as_mut()) {
@@ -550,10 +623,13 @@ pub(super) fn update(
     cameras: Query<(&GlobalTransform, &Projection), With<GamePostCamera>>,
     lighting: Option<Res<ssx_bevy_render::lighting::GameLighting>>,
     avalanche: Option<Res<crate::avalanche::AvalancheScene>>,
-    shadow: Option<Res<shadow_query::PlayerShadowQuery>>,
+    (shadow, mut shaded): (Option<Res<shadow_query::PlayerShadowQuery>>, ResMut<shadow_query::WatchedPoint>),
     bot_boards: Option<Res<crate::ride::bots::Bots>>,
     geotag_bursts: Option<ResMut<ssx_bevy_render::geotags::GeotagBursts>>,
-    heli: Option<Res<crate::ride::helicopter::HeliVisual>>,
+    (heli, spectator): (
+        Option<Res<crate::ride::helicopter::HeliVisual>>,
+        Option<Res<crate::camera::spectator::Spectator>>,
+    ),
     #[cfg(feature = "scripts")] mut scripts: Option<ResMut<super::scripted::ScriptEffects>>,
 ) {
     let Some(mut world) = world else { return };
@@ -595,6 +671,7 @@ pub(super) fn update(
         avalanche: avalanche.as_deref(),
         big_root: big_root.as_deref(),
         camera: view.position,
+        spectator: spectator.as_deref(),
     };
     let updated = match manager_dt(w, ride, time.delta_secs()) {
         Some(dt) => {
@@ -616,6 +693,10 @@ pub(super) fn update(
     }
     let Some(mut frame) = w.snapshots.frame(ride.map(Ride::render_steps)) else { return };
     frame_locators(w, &mut frame.records, src);
+    let watched = w.watched_spray.and_then(|id| sprayed(ride?, src.bots?).find(|r| r.0 == id)).map(|r| r.1.p);
+    if shaded.0 != watched {
+        shaded.0 = watched;
+    }
     let controllers = match ride {
         Some(r) => r.session.controllers.as_ref(),
         None => w.track.offline.as_ref().map(|(c, _)| &**c),
@@ -881,11 +962,11 @@ fn sort_draws(draws: &mut Vec<Draw>, view_from_world: &Mat4) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use ssx_physics::session::bots::spawner::{Row, Spawner};
 
-    fn pose(x: f32) -> ssx_assets::ghosts::GhostPose {
+    pub fn pose(x: f32) -> ssx_assets::ghosts::GhostPose {
         ssx_assets::ghosts::GhostPose {
             trajectory_rotation: [0.0, 0.0, 0.0, 1.0],
             trajectory_position: [x, 0.0, 0.0],
@@ -899,6 +980,7 @@ mod tests {
             landing_impact: 0.0,
             snow_coverage: 0.0,
             snow_coverage_code: 0,
+            depth_below_snow: 0.0,
             velocity_code: 0,
             ground_normal: [0.0; 3],
         }

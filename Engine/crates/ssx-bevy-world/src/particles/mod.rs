@@ -3,6 +3,7 @@ pub mod inputs;
 pub mod light;
 mod live_spray;
 mod load;
+mod watched_spray;
 pub use load::reload_textures;
 pub mod render;
 pub mod rider;
@@ -173,6 +174,8 @@ impl Switches {
 
 pub(crate) struct ParticleState {
     spray: Option<Spray>,
+    /// The rider `spray` is drawn on while the player only watches.
+    watched_spray: Option<watched_spray::Rider>,
     bot_sprays: Vec<Spray>,
     live_sprays: live_spray::LiveSprays,
     streamed_sprays: Vec<StreamedSpray>,

@@ -20,6 +20,14 @@ pub fn publish(cx: &mut Ctx, view: &Value, logic: &Logic, name: &str, value: &Va
         call_method(cx, &view_util, "RepositionIfSD", &[clip.clone(), Value::Bool(!right)])?;
         crate::game::display_class::place_side(cx, &clip, !right)?;
     }
+    for drop in logic.drops.iter().filter(|d| *d.data == *name) {
+        let clip = path_from(cx, view, &drop.target);
+        if !clip.is_nullish() {
+            let by = number(cx, value, &drop.field)?;
+            let axis = if drop.across { "_x" } else { "_y" };
+            cx.set_member(&clip, axis, Value::Number(f64::from(drop.from) + by))?;
+        }
+    }
     for feed in logic.feeds.iter().filter(|f| *f.data == *name) {
         lay_out(cx, view, feed, value)?;
     }

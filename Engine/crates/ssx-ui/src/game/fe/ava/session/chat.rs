@@ -1005,7 +1005,11 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             let rows = Value::Object(cx.new_array(rows));
             let _ = cx.set_member(&o, "lines", rows);
             let _ = cx.set_member(&o, "bPanel", Value::Bool(panel));
-            let _ = cx.set_member(&o, "bBeside", Value::Bool(shown.beside || shown.menu));
+            let _ = cx.set_member(
+                &o,
+                "bBeside",
+                Value::Bool(shown.beside || shown.menu || fe.ava.session.standings.is_some()),
+            );
             let alpha = shown.settings.background.percent().saturating_add(8).min(100);
             let _ = cx.set_member(&o, "panelAlpha", Value::Number(f64::from(alpha)));
             let banner = &shown.banner;
@@ -1044,12 +1048,14 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                 let _ = cx.set_member(&o, field, Value::str(&loc.text(key)));
             }
             let guide = shown.guide;
-            for (field, camera, pad) in super::viewing::GUIDES {
+            for (field, camera, pad, _) in super::viewing::GUIDES {
                 let _ = cx.set_member(&o, field, Value::Bool(guide.is_some_and(|g| g.shows(camera, pad))));
             }
-            for (field, free, pad) in super::viewing::GHOST_GUIDES {
-                let _ = cx.set_member(&o, field, Value::Bool(guide.is_some_and(|g| g.shows_ghost(free, pad))));
+            for (field, pad) in super::viewing::GHOST_GUIDES {
+                let _ = cx.set_member(&o, field, Value::Bool(guide.is_some_and(|g| g.shows_ghost(pad))));
             }
+            let across = guide.map_or(0.0, |g| g.end());
+            let _ = cx.set_member(&o, "ghostAcross", Value::Number(across));
             for (field, pad) in super::viewing::LIST_GUIDES {
                 let _ = cx.set_member(&o, field, Value::Bool(guide.is_some_and(|g| g.list && g.pad == pad)));
             }

@@ -742,6 +742,11 @@ impl Ride {
         matches!(self.clock, Clock::Fixed)
     }
 
+    /// Where the frame is drawn between the last two steps, 0 to 1.
+    pub fn drawn_part(&self) -> f32 {
+        (1.0 - (self.steps as f32 - self.render_time * SIM_HZ)).clamp(0.0, 1.0)
+    }
+
     pub fn seconds(&self) -> f32 {
         self.steps as f32 / SIM_HZ
     }
@@ -1018,7 +1023,13 @@ pub fn register(app: &mut App, hud: bool) {
     app.add_observer(controls::pad_axes_as_read);
     app.init_resource::<PausedFrames>()
         .init_resource::<crate::camera::spectator::Spectator>()
-        .add_systems(Update, crate::camera::spectator::drive.after(crate::camera::chase::follow).run_if(riding))
+        .add_systems(
+            Update,
+            (crate::camera::spectator::focus, crate::camera::spectator::drive)
+                .chain()
+                .after(crate::camera::chase::follow)
+                .run_if(riding),
+        )
         .add_systems(FixedUpdate, fixed_step.in_set(RideStepSet).run_if(riding))
         .add_systems(FixedUpdate, tap_script::steps.after(RideStepSet).run_if(riding))
         .add_systems(FixedUpdate, (pad_script::check, ride_trace::write).after(RideStepSet).run_if(riding))
