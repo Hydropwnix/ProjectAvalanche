@@ -1,18 +1,20 @@
 // PORT(choice): a Global Event's watcher in the level (`ssx_ui::game::liveevents::watch`). The console's game has no
 // spectator. The watcher's own rider waits at the level start, held as a network round holds one; the spectator's
 // camera (`ssx_bevy_world::camera::spectator`) goes to the event's riders, which are the BigWorld session's records, or
-// to one of the event's three best ghosts, played through the level's one leader-ghost racer on a clock of its own.
+// to one of the event's three best ghosts, picked in the spectator's list (`game_mode::spectator::list`) alone, played through the level's one leader-ghost racer on a clock of its own.
 
 use bevy::prelude::*;
 use ssx_physics::session::bots::GHOST_TYPE_LIVE_EVENT;
 use ssx_physics::session::bots::spawner::Holder;
 use ssx_ridernet_proto::EntityId;
 use ssx_ridernet_proto::locker::ContentId;
-use ssx_ui::game::fe::ava::session::viewing::{Measure, Viewing, Who as Watched};
+use ssx_ui::game::fe::ava::session::standings::{Entry, Pick};
+use ssx_ui::game::fe::ava::session::viewing::{Measure, Viewing, Who as Watched, rider_line};
 use ssx_ui::game::liveevents::bigworld::records::FLAG_STREAMED;
 
 use super::LevelGame;
 use crate::shell::game_mode::GameUiRes;
+use crate::shell::game_mode::spectator::Listed;
 use ssx_bevy_world::camera::chase::{SpectateTarget, spectate_inputs_at};
 use ssx_bevy_world::camera::spectator::{Source, Spectator, View};
 use ssx_bevy_world::ride::Ride;
@@ -23,13 +25,15 @@ const GHOST_IDS: u16 = 60_001;
 #[derive(Clone, Debug, PartialEq)]
 enum Who {
     Rider(u32),
-    Ghost(usize, ContentId),
+    Ghost(ContentId),
 }
 
 #[derive(Default)]
 pub(super) struct Watching {
     who: Option<Who>,
     ghost: Option<ContentId>,
+    /// The picked ghost's name: it is watched on when a better run takes its place among the three.
+    ghost_name: String,
     /// The drop's objective message, kept for a watcher who rides.
     message: Option<ssx_physics::objectives::DropMessage>,
 }
@@ -107,31 +111,46 @@ pub(super) fn frame(
             let _ = i.hold_for_round();
         }
     }
-    // the riders the service tells of, in the order of their records' keys, then the best ghosts
-    let mut list: Vec<(Who, String)> = (live.bigworld.owner.records().iter())
+    // the riders the service tells of, in the order of their records' keys
+    let list: Vec<(Who, String)> = (live.bigworld.owner.records().iter())
         .filter(|r| r.flags & FLAG_STREAMED != 0)
         .map(|r| (Who::Rider(r.key), String::from_utf8_lossy(&r.name).into_owned()))
         .collect();
-    for (k, top) in live.watch.top.iter().enumerate() {
-        if let Some(ghost) = top.ghost {
-            let name = top.name.as_ref().map(|n| n.as_str().to_owned()).unwrap_or_default();
-            list.push((Who::Ghost(k, ghost), name));
-        }
-    }
+    let ended = live.watch.ended;
+    let watched = match state.who {
+        Some(Who::Rider(key)) => Some(Pick::Rider(key)),
+        Some(Who::Ghost(id)) => Some(Pick::Run(id.get())),
+        None => None,
+    };
+    let pick = crate::shell::game_mode::spectator::list(&mut spectator, &mut ui.0, |ui| listed(ui, &list, watched));
+    let live = &ui.0.live_events;
     let step = spectator.take_step();
-    let known = state.who.as_ref().is_some_and(|w| list.iter().any(|(l, _)| l == w));
-    let chosen = if step != 0 || !known { cycle(&list, state.who.as_ref(), step) } else { None };
-    if let Some(i) = chosen
-        && state.who.as_ref() != Some(&list[i].0)
-    {
-        info!("level: the watcher's camera goes to {:?} ({})", list[i].0, list[i].1);
-        state.who = Some(list[i].0.clone());
-    } else if list.is_empty() {
+    let known = match &state.who {
+        Some(Who::Ghost(_)) => true,
+        Some(w) => list.iter().any(|(l, _)| l == w),
+        None => false,
+    };
+    let run = |id: i32| live.watch.top.iter().find_map(|t| Some((t.ghost.filter(|g| g.get() == id)?, t)));
+    let chosen = match pick {
+        Some(Pick::Run(id)) => run(id).map(|(ghost, top)| {
+            state.ghost_name = top.name.as_ref().map(|n| n.as_str().to_owned()).unwrap_or_default();
+            Who::Ghost(ghost)
+        }),
+        Some(Pick::Rider(key)) => Some(Who::Rider(key)),
+        None if step != 0 || !known => cycle(&list, state.who.as_ref(), step).map(|i| list[i].0.clone()),
+        None => None,
+    };
+    if chosen.is_some() && chosen != state.who {
+        info!("level: the watcher's camera goes to {chosen:?}");
+        state.who = chosen;
+    } else if !known && chosen.is_none() {
         state.who = None;
     }
     let who = state.who.clone();
-    let name = who.as_ref().and_then(|w| list.iter().find(|(l, _)| l == w)).map(|(_, n)| n.clone());
-    let ended = live.watch.ended;
+    let name = match &who {
+        Some(Who::Ghost(_)) => Some(state.ghost_name.clone()),
+        w => w.as_ref().and_then(|w| list.iter().find(|(l, _)| l == w)).map(|(_, n)| n.clone()),
+    };
     let record_at = match who {
         Some(Who::Rider(key)) => live.bigworld.owner.record(key).map(|r| Vec3::from_array(r.position)),
         _ => None,
@@ -139,7 +158,7 @@ pub(super) fn frame(
     let back_press = ride.back_press;
     // the ghost asked for when one is watched, and given back when not
     let wanted = match who {
-        Some(Who::Ghost(_, id)) => Some(id),
+        Some(Who::Ghost(id)) => Some(id),
         _ => None,
     };
     if state.ghost != wanted {
@@ -168,7 +187,7 @@ pub(super) fn frame(
                 up: Quat::from_xyzw(x, y, z, w).normalize() * Vec3::Y,
             })
         }),
-        (Some(Who::Ghost(_, id)), Some(race)) => {
+        (Some(Who::Ghost(id)), Some(race)) => {
             let ghost = |b: &ssx_physics::session::bots::Bot| {
                 b.request.ghost_type == GHOST_TYPE_LIVE_EVENT && b.request.ghost_id == id.get()
             };
@@ -199,7 +218,7 @@ pub(super) fn frame(
     let seen = seen.filter(|s| s.position.is_finite() && s.velocity.is_finite());
     let id = match who {
         Some(Who::Rider(key)) => Some((key % u32::from(GHOST_IDS - 1)) as u16),
-        Some(Who::Ghost(k, _)) => Some(GHOST_IDS + k as u16),
+        Some(Who::Ghost(id)) => Some(GHOST_IDS + (id.get().unsigned_abs() % 5_000) as u16),
         None => None,
     };
     let inputs = seen.as_ref().map(|s| {
@@ -231,6 +250,46 @@ pub(super) fn frame(
     ui.spectate_lines(Some(""), viewing, guide);
 }
 
+fn rider_name(ui: &ssx_ui::game::GameUi, word: u32) -> Option<String> {
+    let riders = &ui.fe.as_ref()?.career.riders;
+    riders.iter().find(|r| r.key == word).map(|r| r.display_name.clone())
+}
+
+/// The list's rows: the event's three best, and its riders now, each with a place and a result where the service told
+/// them (it does of the three best and of the rider watched).
+fn listed(ui: &mut ssx_ui::game::GameUi, riders: &[(Who, String)], watched: Option<Pick>) -> Listed {
+    let live = &ui.live_events;
+    let measure = live.record.as_ref().map_or(Measure::Time, |r| Measure::of_score(r.score));
+    let best = live.watch.top.clone();
+    let mut players = Vec::new();
+    for (who, name) in riders {
+        let Who::Rider(key) = who else { continue };
+        let live = &ui.live_events;
+        let Some(record) = live.bigworld.owner.record(*key) else { continue };
+        let account = EntityId::new(record.user);
+        let of_best = || (1..).zip(&best).find(|(_, t)| account.is_some() && t.account == account);
+        let standing = (account.and_then(|a| live.watch.result_of(a)))
+            .or_else(|| of_best().and_then(|(place, t)| Some((place, t.score?))));
+        let rider =
+            Watched { name: name.clone(), character: rider_name(ui, record.word), level: record.level, ghost: false };
+        players.push(Entry {
+            pick: Some(Pick::Rider(*key)),
+            place: standing.map_or_else(String::new, |s| s.0.to_string()),
+            name: name.clone(),
+            rider: rider_line(&mut ui.loc, &rider),
+            result: standing.map_or_else(String::new, |s| measure.text(&mut ui.loc, s.1)),
+        });
+    }
+    let top = (1u32..).zip(&best).map(|(place, t)| Entry {
+        pick: t.ghost.map(|g| Pick::Run(g.get())),
+        place: place.to_string(),
+        name: t.name.as_ref().map_or_else(|| "-".into(), |n| n.as_str().to_owned()),
+        rider: if t.ghost.is_none() { ui.loc.text("TXT_AVA_SPECTATE_LIST_NO_RUN") } else { String::new() },
+        result: t.score.map_or_else(String::new, |v| measure.text(&mut ui.loc, v)),
+    });
+    Listed { top: Some(top.collect()), players, measure, watched }
+}
+
 /// The card of the rider or the ghost watched; the service's answer has the place and the best result of either.
 fn viewing(ui: &mut ssx_ui::game::GameUi, who: Option<&Who>, name: Option<String>, ended: bool) -> Viewing {
     let live = &mut ui.live_events;
@@ -247,11 +306,12 @@ fn viewing(ui: &mut ssx_ui::game::GameUi, who: Option<&Who>, name: Option<String
     };
     let standing = match who {
         Who::Rider(_) => account.and_then(|a| live.watch.result_of(a)),
-        Who::Ghost(k, _) => live.watch.top.get(*k).and_then(|t| Some((u32::try_from(k + 1).ok()?, t.score?))),
+        Who::Ghost(id) => {
+            (1..).zip(&live.watch.top).find(|(_, t)| t.ghost == Some(*id)).and_then(|(k, t)| Some((k, t.score?)))
+        }
     };
     let measure = live.record.as_ref().map_or(Measure::Time, |r| Measure::of_score(r.score));
-    let riders = ui.fe.as_ref().map(|fe| &fe.career.riders);
-    let character = riders.and_then(|l| l.iter().find(|r| Some(r.key) == word)).map(|r| r.display_name.clone());
+    let character = word.and_then(|w| rider_name(ui, w));
     let watched = Watched { name, character, level, ghost: matches!(who, Who::Ghost(..)) };
     Viewing::of(&mut ui.loc, &watched, measure, standing.map(|s| s.0), standing.map(|s| s.1))
 }
@@ -271,17 +331,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_camera_steps_through_the_riders_and_ghosts_in_a_ring_and_starts_at_the_first() {
+    fn the_camera_steps_through_the_riders_alone_in_a_ring_also_from_a_picked_ghost() {
         let ghost = ContentId::new(7).expect("an id");
-        let list = vec![
-            (Who::Rider(4), "a".to_string()),
-            (Who::Rider(9), "b".to_string()),
-            (Who::Ghost(0, ghost), "c".to_string()),
-        ];
+        let list = vec![(Who::Rider(4), "a".to_string()), (Who::Rider(9), "b".to_string())];
         assert_eq!(cycle(&list, None, 0), Some(0));
         assert_eq!(cycle(&list, Some(&Who::Rider(4)), 1), Some(1));
-        assert_eq!(cycle(&list, Some(&Who::Rider(4)), -1), Some(2));
-        assert_eq!(cycle(&list, Some(&Who::Ghost(0, ghost)), 1), Some(0));
+        assert_eq!(cycle(&list, Some(&Who::Rider(4)), -1), Some(1));
+        assert_eq!(cycle(&list, Some(&Who::Ghost(ghost)), 1), Some(0));
         assert_eq!(cycle(&list, Some(&Who::Rider(77)), 1), Some(0), "a rider that left: the first");
         assert_eq!(cycle(&[], None, 1), None);
     }

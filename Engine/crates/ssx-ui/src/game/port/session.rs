@@ -106,5 +106,8 @@ impl crate::game::GameUi {
             s.viewing = viewing;
         }
         s.guide = guide;
+        if guide.is_none() {
+            s.standings = None;
+        }
     }
 }

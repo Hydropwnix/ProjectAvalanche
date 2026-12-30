@@ -43,6 +43,8 @@ impl FrontEnd {
             #[cfg(feature = "net")]
             "avachat" => ava::session::chat::activate(self),
             #[cfg(feature = "net")]
+            "avastandings" => ava::session::standings::activate(self, true),
+            #[cfg(feature = "net")]
             "avaquickchat" => ava::session::chat::quick_activate(self),
             "music" => music::activate(self, env),
             "quicktrack" => quicktrack::activate(self, env),
@@ -90,6 +92,8 @@ impl FrontEnd {
             "avaplayers" => ava::session::players::deactivate(self),
             #[cfg(feature = "net")]
             "avachat" => ava::session::chat::deactivate(self),
+            #[cfg(feature = "net")]
+            "avastandings" => ava::session::standings::activate(self, false),
             #[cfg(feature = "net")]
             "avaquickchat" => ava::session::chat::quick_deactivate(self),
             _ => {}

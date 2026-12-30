@@ -327,6 +327,26 @@
     {
       "state": "main",
       "transition": {
+        "event": "ava_standings_open",
+        "targets": [],
+        "actions": [
+          ["loadView", ["avastandings"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_standings_close",
+        "targets": [],
+        "actions": [
+          ["unloadView", ["avastandings"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
         "event": "ava_quickchat_open",
         "targets": [],
         "actions": [

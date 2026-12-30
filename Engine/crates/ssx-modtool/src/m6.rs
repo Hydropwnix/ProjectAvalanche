@@ -9,7 +9,7 @@ use ssx_content::{ContentId, Kind};
 
 use super::check::{push, push_for};
 
-const PORT_VIEWS: [&str; 15] = [
+const PORT_VIEWS: [&str; 16] = [
     "ava_hub",
     "ava_keyboard",
     "ava_maps",
@@ -21,6 +21,7 @@ const PORT_VIEWS: [&str; 15] = [
     "ava_players",
     "ava_chat",
     "ava_chat_entry",
+    "ava_standings",
     "ava_quickchat",
     "ava_modmenu",
     "ava_hudlayout",

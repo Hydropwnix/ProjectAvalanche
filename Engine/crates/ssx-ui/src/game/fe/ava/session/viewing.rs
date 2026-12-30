@@ -61,7 +61,7 @@ impl Measure {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Time => "TXT_AVA_SPECTATE_TIME",
             Self::Score => "TXT_AVA_SPECTATE_SCORE",
@@ -84,7 +84,8 @@ pub fn initials(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).take(2).flat_map(char::to_uppercase).collect()
 }
 
-fn rider_line(loc: &mut Localization, who: &Who) -> String {
+/// The rider's name and level, as far as either is known.
+pub fn rider_line(loc: &mut Localization, who: &Who) -> String {
     match (&who.character, who.level) {
         _ if who.ghost => loc.text("TXT_AVA_SPECTATE_CARD_GHOST"),
         (Some(c), Some(level)) => loc.format("TXT_AVA_SPECTATE_CARD_RIDER", &[c, &level.to_string()]),
@@ -128,6 +129,8 @@ pub struct Guide {
     pub pad: bool,
     /// A ghost is watched: its playback's controls too; `Some(true)`: it is paused.
     pub ghost: Option<bool>,
+    /// The list is open: its own controls in place of the camera's.
+    pub list: bool,
 }
 
 /// The view's bars, one per camera and device (`ava_chat.json`), by the field that shows each.
@@ -148,13 +151,15 @@ pub const GHOST_GUIDES: [(&str, bool, bool); 4] = [
     ("bKeysGhostFree", true, false),
 ];
 
+pub const LIST_GUIDES: [(&str, bool); 2] = [("bPadList", true), ("bKeysList", false)];
+
 impl Guide {
     pub fn shows(&self, camera: Camera, pad: bool) -> bool {
-        (self.camera, self.pad) == (camera, pad)
+        !self.list && (self.camera, self.pad) == (camera, pad)
     }
 
     pub fn shows_ghost(&self, free: bool, pad: bool) -> bool {
-        self.ghost.is_some() && (self.camera == Camera::Free, self.pad) == (free, pad)
+        !self.list && self.ghost.is_some() && (self.camera == Camera::Free, self.pad) == (free, pad)
     }
 
     pub fn pause_label(&self) -> &'static str {
@@ -162,7 +167,7 @@ impl Guide {
     }
 }
 
-pub const GUIDE_LABELS: [(&str, &str); 15] = [
+pub const GUIDE_LABELS: [(&str, &str); 19] = [
     ("hintRider", "TXT_AVA_SPECTATE_KEY_RIDER"),
     ("hintCamFollow", "TXT_AVA_SPECTATE_KEY_CAMERA_FOLLOW"),
     ("hintCamRotate", "TXT_AVA_SPECTATE_KEY_CAMERA_ROTATE"),
@@ -174,6 +179,10 @@ pub const GUIDE_LABELS: [(&str, &str); 15] = [
     ("hintHeight", "TXT_AVA_SPECTATE_KEY_HEIGHT"),
     ("hintFast", "TXT_AVA_SPECTATE_KEY_FAST"),
     ("hintHideUi", "TXT_AVA_SPECTATE_KEY_HIDE_UI"),
+    ("hintList", "TXT_AVA_SPECTATE_KEY_LIST"),
+    ("hintChoose", "TXT_AVA_SPECTATE_KEY_CHOOSE"),
+    ("hintWatch", "TXT_AVA_SPECTATE_KEY_WATCH"),
+    ("hintClose", "TXT_AVA_SPECTATE_KEY_CLOSE"),
     ("hintRewind", "TXT_AVA_SPECTATE_KEY_REWIND"),
     ("hintForward", "TXT_AVA_SPECTATE_KEY_FORWARD"),
     ("hintScrub", "TXT_AVA_SPECTATE_KEY_SCRUB"),
@@ -212,7 +221,7 @@ mod tests {
     fn the_view_has_every_bar_and_label() {
         let text = include_str!("../../../../../../../assets/fe/views/ava_chat.json");
         let logic = crate::author::Layout::parse("ava_chat.json", text).expect("the layout").logic;
-        for field in GUIDES.map(|g| g.0).into_iter().chain(GHOST_GUIDES.map(|g| g.0)) {
+        for field in GUIDES.map(|g| g.0).into_iter().chain(GHOST_GUIDES.map(|g| g.0)).chain(LIST_GUIDES.map(|g| g.0)) {
             assert_eq!(logic.visibles.iter().filter(|v| v.field == field).count(), 1, "{field}");
         }
         for (field, key) in GUIDE_LABELS {

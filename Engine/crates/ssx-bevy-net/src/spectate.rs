@@ -3,12 +3,14 @@ use ssx_net::lightyear::prelude::LocalTimeline;
 use ssx_net::{ClientRoster, ServerClock, ViewClock};
 use ssx_net_proto::{InstanceState, Mode, RiderId, StandingRow, StandingState};
 use ssx_physics::session::bots::live::{LiveMode, LiveView};
+use ssx_ui::game::fe::ava::session::standings::{Entry, Pick};
 use ssx_ui::game::fe::ava::session::viewing::{Measure, Viewing, Who};
 use ssx_ui::game::session_board::{Entrant, SessionHud, SessionKind, SessionRacer};
 use ssx_ui::game::values::id;
 
 use super::round::Rounds;
 use ssx_bevy_shell::shell::game_level::LevelGame;
+use ssx_bevy_shell::shell::game_mode::spectator::Listed;
 use ssx_bevy_shell::shell::live::{LiveLevel, LiveSession};
 use ssx_bevy_ui::GameUiRes;
 use ssx_bevy_world::camera::chase::SpectateTarget;
@@ -306,11 +308,19 @@ pub fn keys(
     roster: Res<ClientRoster>,
     ride: Option<Res<Ride>>,
     mut spectator: ResMut<Spectator>,
+    mut ui: ResMut<GameUiRes>,
 ) {
     // The keys are the spectator camera's (`ssx_bevy_world::camera::spectator::drive`), shared with a Global Event's
     // watcher: it counts the steps to another rider, this takes them.
     if !rounds.spectator {
         return;
+    }
+    let pick = ssx_bevy_shell::shell::game_mode::spectator::list(&mut spectator, &mut ui.0, |ui| {
+        listed(ui, &rounds, &roster, ride.as_deref())
+    });
+    if let Some(Pick::Rider(id)) = pick {
+        info!("network: the spectator picks rider {id}");
+        rounds.watching = u16::try_from(id).ok();
     }
     let step = i64::from(spectator.take_step());
     if step == 0 {
@@ -339,12 +349,26 @@ fn viewing(
     id: u16,
     name: String,
 ) -> Viewing {
-    let key = roster.players.get(&RiderId(id)).and_then(|p| p.appearance).map(|a| a.character);
-    let riders = ui.fe.as_ref().map(|fe| &fe.career.riders);
-    let character = riders.and_then(|l| l.iter().find(|r| Some(r.key) == key)).map(|r| r.display_name.clone());
+    let character = rider_name(&ui.0, roster, id);
     // TODO(guess): a session's protocol does not carry a rider's level, so the card has the rider's name alone; settle:
     // the level beside `Appearance`'s character in a later protocol version.
     let who = Who { name, character, level: None, ghost: false };
+    let (measure, place, result) = standing(rounds, roster, ride, id);
+    Viewing::of(&mut ui.0.loc, &who, measure, place, result)
+}
+
+fn rider_name(ui: &ssx_ui::game::GameUi, roster: &ClientRoster, id: u16) -> Option<String> {
+    let key = roster.players.get(&RiderId(id))?.appearance?.character;
+    ui.fe.as_ref()?.career.riders.iter().find(|r| r.key == key).map(|r| r.display_name.clone())
+}
+
+/// What the round ranks by, the rider's place in it now, and its result once its run is completed.
+fn standing(
+    rounds: &Rounds,
+    roster: &ClientRoster,
+    ride: Option<&Ride>,
+    id: u16,
+) -> (Measure, Option<u32>, Option<u32>) {
     let rows = this_rounds(roster, rounds).unwrap_or_default();
     let row = rows.iter().find(|r| r.rider == id);
     let event = ride.and_then(|r| r.session.event.setup.event_type);
@@ -363,7 +387,30 @@ fn viewing(
         Measure::Score => r.points,
         Measure::Distance => r.descent_mm,
     });
-    Viewing::of(&mut ui.0.loc, &who, measure, place, result)
+    (measure, place, result)
+}
+
+/// The list's rows: the riders on the slope, by their places. A server records no runs to pick.
+fn listed(ui: &mut ssx_ui::game::GameUi, rounds: &Rounds, roster: &ClientRoster, ride: Option<&Ride>) -> Listed {
+    let race = ride.and_then(|r| r.session.bots.as_ref());
+    let ids = race.into_iter().flat_map(|b| &b.live).filter(|r| !r.pose.is_empty()).map(|r| r.id);
+    let mut riders: Vec<_> = ids.map(|id| (id, standing(rounds, roster, ride, id))).collect();
+    riders.sort_by_key(|(id, s)| (s.1.unwrap_or(u32::MAX), *id));
+    let measure = riders.first().map_or(Measure::Time, |r| r.1.0);
+    let glyphs = ui.fe.as_ref().and_then(|f| f.ava.glyphs.clone());
+    let none = ui.loc.text("TXT_N_A");
+    let players = riders.into_iter().filter_map(|(id, (measure, place, result))| {
+        let name = ssx_ui::game::fe::ava::shown(&roster.players.get(&RiderId(id))?.name, glyphs.as_ref());
+        Some(Entry {
+            pick: Some(Pick::Rider(u32::from(id))),
+            place: place.map_or_else(|| "-".into(), |p| p.to_string()),
+            name,
+            rider: rider_name(ui, roster, id).unwrap_or_default(),
+            result: result.map_or_else(|| none.clone(), |v| measure.text(&mut ui.loc, v)),
+        })
+    });
+    let players = players.collect();
+    Listed { top: None, players, measure, watched: rounds.watching.map(|id| Pick::Rider(u32::from(id))) }
 }
 
 pub fn banner(

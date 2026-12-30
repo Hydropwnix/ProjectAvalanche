@@ -81,12 +81,14 @@ pub const FILES: &[PortFile] = port_flow![
     true "viewmodels/avaplayers.vm",
     true "viewmodels/avachat.vm",
     true "viewmodels/avachatentry.vm",
+    true "viewmodels/avastandings.vm",
     true "viewmodels/avaquickchat.vm",
     true "viewmodels/extensions_net.json",
     true "viewmodels/datadefinitions/avaserverbrowser.dd",
     true "viewmodels/datadefinitions/avabrowserfilters.dd",
     true "viewmodels/datadefinitions/avaplayers.dd",
     true "viewmodels/datadefinitions/avachat.dd",
+    true "viewmodels/datadefinitions/avastandings.dd",
     true "viewmodels/datadefinitions/avaquickchat.dd",
     true "viewmodels/datadefinitions/avapausemenu.dd",
     true "popups/ava_connecting.pop",
@@ -103,6 +105,7 @@ pub const FILES: &[PortFile] = port_flow![
     true "views/ava_players.json",
     true "views/ava_chat.json",
     true "views/ava_chat_entry.json",
+    true "views/ava_standings.json",
     true "views/ava_quickchat.json",
 ];
 

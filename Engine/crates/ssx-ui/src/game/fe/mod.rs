@@ -824,6 +824,7 @@ impl FrontEnd {
             ava::browser::update(self, env);
             ava::options::update(self, env);
             ava::session::chat::update(self, env);
+            ava::session::standings::update(self, env);
             ava::session::players::update(self);
         }
         ava::options::saved(self, env);

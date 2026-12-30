@@ -39,6 +39,9 @@ const CLASS_MASK: u32 = 0x1C00;
 const MAX_FRAME: f32 = 0.1;
 /// Fast forward and rewind of a watched ghost, times its own speed.
 const SCRUB: f32 = 4.0;
+/// The list's focus while a direction is held: the wait, then the time per row.
+const LIST_REPEAT: (f32, f32) = (0.4, 0.1);
+const LIST_STICK: f32 = 0.5;
 const REACH_RATE: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -99,6 +102,11 @@ pub struct Spectator {
     pub ghost: Option<Playback>,
     /// The player hid the UI, until the same key again or the pause menu.
     pub ui_hidden: bool,
+    /// The list of runs and players is open: the keys are its own.
+    pub list: bool,
+    list_step: i32,
+    list_choice: bool,
+    list_held: (i32, f32),
     step: i32,
     orbit: Option<(f32, f32, f32)>,
     /// The rotate camera's distance as drawn: in at once before terrain, out again slowly.
@@ -119,6 +127,10 @@ impl Default for Spectator {
             eye: None,
             ghost: None,
             ui_hidden: false,
+            list: false,
+            list_step: 0,
+            list_choice: false,
+            list_held: (0, 0.0),
             step: 0,
             orbit: None,
             reach: None,
@@ -149,6 +161,37 @@ impl Spectator {
 
     pub fn take_step(&mut self) -> i32 {
         std::mem::take(&mut self.step)
+    }
+
+    /// The rows the list's focus moves, and whether its row was chosen.
+    pub fn take_list(&mut self) -> (i32, bool) {
+        (std::mem::take(&mut self.list_step), std::mem::take(&mut self.list_choice))
+    }
+
+    pub fn close_list(&mut self) {
+        self.list = false;
+        self.take_list();
+    }
+
+    /// The rider or run picked in the list: seen at once, also from the free camera, which belongs to no rider.
+    pub fn picked(&mut self) {
+        self.close_list();
+        if self.view == View::Free {
+            self.show(View::Follow);
+        }
+    }
+
+    fn list_way(&mut self, way: i32, dt: f32) {
+        let (was, left) = self.list_held;
+        if way != was {
+            self.list_held = (way, LIST_REPEAT.0);
+            self.list_step += way;
+        } else if way != 0 && left <= dt {
+            self.list_held.1 = LIST_REPEAT.1;
+            self.list_step += way;
+        } else {
+            self.list_held.1 = left - dt;
+        }
     }
 
     pub fn show(&mut self, view: View) {
@@ -256,7 +299,7 @@ fn read(
         held(KeyCode::KeyW) - held(KeyCode::KeyS) + left.y,
     );
     Moves {
-        cycle: keys.any_just_pressed([KeyCode::KeyC, KeyCode::Tab]) || pad(GamepadButton::North),
+        cycle: keys.just_pressed(KeyCode::KeyC) || pad(GamepadButton::North),
         pick,
         rider: i32::from(next) - i32::from(previous),
         look: motion,
@@ -266,7 +309,23 @@ fn read(
         zoom: rt - lt,
         fast: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
             || pads.iter().any(|p| p.pressed(GamepadButton::South)),
-        hide: keys.just_pressed(KeyCode::KeyH) || pad(GamepadButton::Select),
+        hide: keys.just_pressed(KeyCode::KeyH) || pad(GamepadButton::RightThumb),
+    }
+}
+
+/// The list's keys: its focus, a choice, and the way out.
+fn list(s: &mut Spectator, keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>, dt: f32) {
+    let pad = |b: GamepadButton| pads.iter().any(|p| p.just_pressed(b));
+    let held = |b: GamepadButton, up: bool| {
+        pads.iter()
+            .any(|p| p.pressed(b) || if up { p.left_stick().y > LIST_STICK } else { p.left_stick().y < -LIST_STICK })
+    };
+    let down = keys.any_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) || held(GamepadButton::DPadDown, false);
+    let up = keys.any_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) || held(GamepadButton::DPadUp, true);
+    s.list_way(i32::from(down) - i32::from(up), dt);
+    s.list_choice |= keys.just_pressed(KeyCode::Space) || pad(GamepadButton::South);
+    if keys.just_pressed(KeyCode::Backspace) || pad(GamepadButton::East) {
+        s.close_list();
     }
 }
 
@@ -307,7 +366,18 @@ pub fn drive(
     let (true, Some(ride)) = (on, ride) else { return };
     let Some((mut transform, mut projection)) = cameras.iter_mut().next() else { return };
     let dt = time.delta_secs().min(MAX_FRAME);
-    if s.controls {
+    let listed = s.list;
+    if !s.controls {
+        s.close_list();
+    } else if keys.just_pressed(KeyCode::Tab) || pads.iter().any(|p| p.just_pressed(GamepadButton::Select)) {
+        s.close_list();
+        s.list = !listed;
+    } else if listed {
+        list(&mut s, &keys, &pads, dt);
+    }
+    // (also in the frame the list closes in: its keys are no camera's)
+    let controls = s.controls && !listed && !s.list;
+    if controls {
         let wheel = match scroll.unit {
             MouseScrollUnit::Line => scroll.delta.y,
             MouseScrollUnit::Pixel => scroll.delta.y / PIXELS_PER_NOTCH,
@@ -347,7 +417,6 @@ pub fn drive(
             }
         }
     }
-    let controls = s.controls;
     if let Some(p) = s.ghost.as_mut() {
         play(p, controls, &keys, &pads);
     }
@@ -465,6 +534,26 @@ mod tests {
         assert!(!s.active());
         s.set(Source::Session, true);
         assert_eq!(s.view, View::Follow);
+    }
+
+    #[test]
+    fn the_lists_focus_repeats_while_held_and_a_pick_leaves_the_free_view() {
+        let mut s = Spectator::default();
+        s.set(Source::LiveEvent, true);
+        s.show(View::Free);
+        s.list = true;
+        s.list_way(1, 0.1);
+        s.list_way(1, 0.1);
+        assert_eq!(s.take_list(), (1, false));
+        for _ in 0..4 {
+            s.list_way(1, 0.11);
+        }
+        assert_eq!(s.take_list().0, 2);
+        s.list_way(0, 0.1);
+        s.list_way(-1, 0.1);
+        assert_eq!(s.take_list().0, -1);
+        s.picked();
+        assert_eq!((s.list, s.view), (false, View::Follow));
     }
 
     #[test]

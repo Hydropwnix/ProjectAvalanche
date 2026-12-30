@@ -81,6 +81,8 @@ impl FrontEnd {
                 ava::session::players::build(self, cx, loc, d)
             }
             #[cfg(feature = "net")]
+            ava::session::standings::DP => Some(ava::session::standings::build(self, cx, loc)),
+            #[cfg(feature = "net")]
             d if d.starts_with("dp_ava_chat") || d.starts_with("dp_ava_quickchat") => {
                 ava::session::chat::build(self, cx, loc, d)
             }

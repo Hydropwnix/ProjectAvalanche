@@ -52,6 +52,8 @@ pub struct Ava {
     #[cfg(feature = "net")]
     pub session: session::Session,
     #[cfg(feature = "net")]
+    pub standings: session::standings::Shown,
+    #[cfg(feature = "net")]
     pub social: social::Social,
     pub spectate: spectate::Spectate,
     pub credits: Vec<credits::Section>,

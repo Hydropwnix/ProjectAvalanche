@@ -1,0 +1,1112 @@
+{
+  "format": 1,
+  "imports": [],
+  "view": "ava_standings",
+  "layer": "tutorial",
+  "stage": [
+    1280,
+    720
+  ],
+  "frame_rate": 30,
+  "symbols": [
+    {
+      "name": "AvaRunTile",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 28,
+            "height": 28,
+            "color": "#19323b",
+            "cut": 6
+          }
+        },
+        {
+          "instance": "mcDot00",
+          "x": 3,
+          "y": 3,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot01",
+          "x": 8,
+          "y": 3,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot02",
+          "x": 13,
+          "y": 3,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot03",
+          "x": 18,
+          "y": 3,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot10",
+          "x": 3,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot14",
+          "x": 23,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot20",
+          "x": 3,
+          "y": 13,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot24",
+          "x": 23,
+          "y": 13,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot30",
+          "x": 3,
+          "y": 18,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot34",
+          "x": 23,
+          "y": 18,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot40",
+          "x": 3,
+          "y": 23,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot41",
+          "x": 8,
+          "y": 23,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot42",
+          "x": 13,
+          "y": 23,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot43",
+          "x": 18,
+          "y": 23,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "mcDot44",
+          "x": 23,
+          "y": 23,
+          "rect": {
+            "width": 1,
+            "height": 1,
+            "color": "#5cd2f2a0"
+          }
+        },
+        {
+          "instance": "txtTile",
+          "x": -4,
+          "y": 2,
+          "text": {
+            "font": "DIN Mittelschrift Std",
+            "size": 16,
+            "color": "#9ae3f7",
+            "align": "center",
+            "width": 36,
+            "height": 23
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaRunAt",
+      "children": [
+        {
+          "instance": "mcTint",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 36,
+            "color": "#5cd2f224"
+          }
+        },
+        {
+          "instance": "mcEdge",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 3,
+            "height": 36,
+            "color": "#5cd2f2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaRunBar",
+      "children": [
+        {
+          "instance": "mcOn",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 36,
+            "color": "#5cd2f2",
+            "cut": 12
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaRunRow",
+      "children": [
+        {
+          "instance": "mcFill",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 36,
+            "color": "#061722e0"
+          }
+        },
+        {
+          "instance": "mcRule",
+          "x": 12,
+          "y": 35,
+          "rect": {
+            "width": 476,
+            "height": 1,
+            "color": "#ffffff17"
+          }
+        },
+        {
+          "instance": "mcAt",
+          "symbol": "AvaRunAt",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "mcOn",
+          "symbol": "AvaRunBar",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "txtPlace",
+          "x": 12,
+          "y": 3,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 22,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 40,
+            "height": 31,
+            "html": true
+          }
+        },
+        {
+          "instance": "txtName",
+          "x": 94,
+          "y": 3,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 22,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 176,
+            "height": 31,
+            "html": true
+          }
+        },
+        {
+          "instance": "txtRider",
+          "x": 272,
+          "y": 8,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 16,
+            "color": "#93a0ab",
+            "align": "left",
+            "width": 112,
+            "height": 23,
+            "html": true
+          }
+        },
+        {
+          "instance": "txtResult",
+          "x": 376,
+          "y": 3,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 22,
+            "color": "#ffffff",
+            "align": "right",
+            "width": 112,
+            "height": 31,
+            "html": true
+          }
+        },
+        {
+          "instance": "mcTile",
+          "symbol": "AvaRunTile",
+          "x": 56,
+          "y": 4
+        }
+      ]
+    },
+    {
+      "name": "AvaRunHead",
+      "children": [
+        {
+          "instance": "mcHead",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 46,
+            "color": "#061722e0",
+            "cut": 14
+          }
+        },
+        {
+          "instance": "txtTitle",
+          "x": 12,
+          "y": 5,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 28,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 300,
+            "height": 40
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaRunTop",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 28,
+            "color": "#061722e0"
+          }
+        },
+        {
+          "instance": "mcTint",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 28,
+            "color": "#5cd2f21a"
+          }
+        },
+        {
+          "instance": "txtLeft",
+          "x": 12,
+          "y": 3,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 16,
+            "color": "#93a0ab",
+            "align": "left",
+            "width": 240,
+            "height": 23
+          }
+        },
+        {
+          "instance": "txtRight",
+          "x": 328,
+          "y": 3,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 16,
+            "color": "#93a0ab",
+            "align": "right",
+            "width": 160,
+            "height": 23
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaRunHeadLobby",
+      "children": [
+        {
+          "instance": "mcHead",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 46,
+            "color": "#061722e0",
+            "cut": 14
+          }
+        },
+        {
+          "instance": "txtTitle",
+          "x": 12,
+          "y": 5,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 28,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 300,
+            "height": 40
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaRunPlayers",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 28,
+            "color": "#061722e0"
+          }
+        },
+        {
+          "instance": "mcTint",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 500,
+            "height": 28,
+            "color": "#5cd2f21a"
+          }
+        },
+        {
+          "instance": "txtLeft",
+          "x": 12,
+          "y": 3,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 16,
+            "color": "#93a0ab",
+            "align": "left",
+            "width": 240,
+            "height": 23
+          }
+        },
+        {
+          "instance": "txtRight",
+          "x": 328,
+          "y": 3,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 16,
+            "color": "#93a0ab",
+            "align": "right",
+            "width": 160,
+            "height": 23
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaRunPanel",
+      "children": [
+        {
+          "instance": "mcHeadRuns",
+          "symbol": "AvaRunHead",
+          "x": 0,
+          "y": 0
+        },
+        {
+          "instance": "mcTop",
+          "symbol": "AvaRunTop",
+          "x": 0,
+          "y": 46
+        },
+        {
+          "instance": "mc_run0",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 74,
+          "visible": false
+        },
+        {
+          "instance": "mc_run1",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 110,
+          "visible": false
+        },
+        {
+          "instance": "mc_run2",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 146,
+          "visible": false
+        },
+        {
+          "instance": "mcHeadLobby",
+          "symbol": "AvaRunHeadLobby",
+          "x": 0,
+          "y": 136
+        },
+        {
+          "instance": "mcPlayers",
+          "symbol": "AvaRunPlayers",
+          "x": 0,
+          "y": 182
+        },
+        {
+          "instance": "mc_pl0",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 210,
+          "visible": false
+        },
+        {
+          "instance": "mc_pl1",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 246,
+          "visible": false
+        },
+        {
+          "instance": "mc_pl2",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 282,
+          "visible": false
+        },
+        {
+          "instance": "mc_pl3",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 318,
+          "visible": false
+        },
+        {
+          "instance": "mc_pl4",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 354,
+          "visible": false
+        },
+        {
+          "instance": "mc_pl5",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 390,
+          "visible": false
+        },
+        {
+          "instance": "mc_pl6",
+          "symbol": "AvaRunRow",
+          "x": 0,
+          "y": 426,
+          "visible": false
+        }
+      ]
+    },
+    {
+      "name": "AvaStandings",
+      "export": true,
+      "children": [
+        {
+          "instance": "mcPanel",
+          "symbol": "AvaRunPanel",
+          "x": 760,
+          "y": 200
+        }
+      ]
+    }
+  ],
+  "view_symbol": {
+    "symbol": "AvaStandings"
+  },
+  "logic": {
+    "data": [
+      "ava_standings"
+    ],
+    "texts": [
+      {
+        "target": "mcPanel.mcHeadRuns.txtTitle",
+        "data": "ava_standings",
+        "field": "listTitle"
+      },
+      {
+        "target": "mcPanel.mcTop.txtLeft",
+        "data": "ava_standings",
+        "field": "listTop"
+      },
+      {
+        "target": "mcPanel.mcTop.txtRight",
+        "data": "ava_standings",
+        "field": "listMeasure"
+      },
+      {
+        "target": "mcPanel.mc_run0.txtPlace",
+        "data": "ava_standings",
+        "field": "run0Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run0.txtRider",
+        "data": "ava_standings",
+        "field": "run0Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run0.txtResult",
+        "data": "ava_standings",
+        "field": "run0Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run0.txtName",
+        "data": "ava_standings",
+        "field": "run0Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_run0.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "run0Tile"
+      },
+      {
+        "target": "mcPanel.mc_run1.txtPlace",
+        "data": "ava_standings",
+        "field": "run1Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run1.txtRider",
+        "data": "ava_standings",
+        "field": "run1Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run1.txtResult",
+        "data": "ava_standings",
+        "field": "run1Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run1.txtName",
+        "data": "ava_standings",
+        "field": "run1Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_run1.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "run1Tile"
+      },
+      {
+        "target": "mcPanel.mc_run2.txtPlace",
+        "data": "ava_standings",
+        "field": "run2Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run2.txtRider",
+        "data": "ava_standings",
+        "field": "run2Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run2.txtResult",
+        "data": "ava_standings",
+        "field": "run2Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_run2.txtName",
+        "data": "ava_standings",
+        "field": "run2Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_run2.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "run2Tile"
+      },
+      {
+        "target": "mcPanel.mcHeadLobby.txtTitle",
+        "data": "ava_standings",
+        "field": "listTitle"
+      },
+      {
+        "target": "mcPanel.mcPlayers.txtLeft",
+        "data": "ava_standings",
+        "field": "listPlayers"
+      },
+      {
+        "target": "mcPanel.mcPlayers.txtRight",
+        "data": "ava_standings",
+        "field": "listPart"
+      },
+      {
+        "target": "mcPanel.mc_pl0.txtPlace",
+        "data": "ava_standings",
+        "field": "pl0Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl0.txtRider",
+        "data": "ava_standings",
+        "field": "pl0Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl0.txtResult",
+        "data": "ava_standings",
+        "field": "pl0Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl0.txtName",
+        "data": "ava_standings",
+        "field": "pl0Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_pl0.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "pl0Tile"
+      },
+      {
+        "target": "mcPanel.mc_pl1.txtPlace",
+        "data": "ava_standings",
+        "field": "pl1Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl1.txtRider",
+        "data": "ava_standings",
+        "field": "pl1Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl1.txtResult",
+        "data": "ava_standings",
+        "field": "pl1Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl1.txtName",
+        "data": "ava_standings",
+        "field": "pl1Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_pl1.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "pl1Tile"
+      },
+      {
+        "target": "mcPanel.mc_pl2.txtPlace",
+        "data": "ava_standings",
+        "field": "pl2Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl2.txtRider",
+        "data": "ava_standings",
+        "field": "pl2Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl2.txtResult",
+        "data": "ava_standings",
+        "field": "pl2Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl2.txtName",
+        "data": "ava_standings",
+        "field": "pl2Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_pl2.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "pl2Tile"
+      },
+      {
+        "target": "mcPanel.mc_pl3.txtPlace",
+        "data": "ava_standings",
+        "field": "pl3Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl3.txtRider",
+        "data": "ava_standings",
+        "field": "pl3Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl3.txtResult",
+        "data": "ava_standings",
+        "field": "pl3Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl3.txtName",
+        "data": "ava_standings",
+        "field": "pl3Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_pl3.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "pl3Tile"
+      },
+      {
+        "target": "mcPanel.mc_pl4.txtPlace",
+        "data": "ava_standings",
+        "field": "pl4Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl4.txtRider",
+        "data": "ava_standings",
+        "field": "pl4Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl4.txtResult",
+        "data": "ava_standings",
+        "field": "pl4Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl4.txtName",
+        "data": "ava_standings",
+        "field": "pl4Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_pl4.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "pl4Tile"
+      },
+      {
+        "target": "mcPanel.mc_pl5.txtPlace",
+        "data": "ava_standings",
+        "field": "pl5Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl5.txtRider",
+        "data": "ava_standings",
+        "field": "pl5Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl5.txtResult",
+        "data": "ava_standings",
+        "field": "pl5Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl5.txtName",
+        "data": "ava_standings",
+        "field": "pl5Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_pl5.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "pl5Tile"
+      },
+      {
+        "target": "mcPanel.mc_pl6.txtPlace",
+        "data": "ava_standings",
+        "field": "pl6Place",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl6.txtRider",
+        "data": "ava_standings",
+        "field": "pl6Rider",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl6.txtResult",
+        "data": "ava_standings",
+        "field": "pl6Result",
+        "html": true
+      },
+      {
+        "target": "mcPanel.mc_pl6.txtName",
+        "data": "ava_standings",
+        "field": "pl6Name",
+        "html": true,
+        "fit": "shrink"
+      },
+      {
+        "target": "mcPanel.mc_pl6.mcTile.txtTile",
+        "data": "ava_standings",
+        "field": "pl6Tile"
+      }
+    ],
+    "visibles": [
+      {
+        "target": "mcPanel.mcHeadRuns",
+        "data": "ava_standings",
+        "field": "bRuns"
+      },
+      {
+        "target": "mcPanel.mcTop",
+        "data": "ava_standings",
+        "field": "bRuns"
+      },
+      {
+        "target": "mcPanel.mc_run0",
+        "data": "ava_standings",
+        "field": "brun0"
+      },
+      {
+        "target": "mcPanel.mc_run0.mcOn",
+        "data": "ava_standings",
+        "field": "brun0On"
+      },
+      {
+        "target": "mcPanel.mc_run0.mcAt",
+        "data": "ava_standings",
+        "field": "brun0At"
+      },
+      {
+        "target": "mcPanel.mc_run1",
+        "data": "ava_standings",
+        "field": "brun1"
+      },
+      {
+        "target": "mcPanel.mc_run1.mcOn",
+        "data": "ava_standings",
+        "field": "brun1On"
+      },
+      {
+        "target": "mcPanel.mc_run1.mcAt",
+        "data": "ava_standings",
+        "field": "brun1At"
+      },
+      {
+        "target": "mcPanel.mc_run2",
+        "data": "ava_standings",
+        "field": "brun2"
+      },
+      {
+        "target": "mcPanel.mc_run2.mcOn",
+        "data": "ava_standings",
+        "field": "brun2On"
+      },
+      {
+        "target": "mcPanel.mc_run2.mcAt",
+        "data": "ava_standings",
+        "field": "brun2At"
+      },
+      {
+        "target": "mcPanel.mcHeadLobby",
+        "data": "ava_standings",
+        "field": "bLobby"
+      },
+      {
+        "target": "mcPanel.mc_pl0",
+        "data": "ava_standings",
+        "field": "bpl0"
+      },
+      {
+        "target": "mcPanel.mc_pl0.mcOn",
+        "data": "ava_standings",
+        "field": "bpl0On"
+      },
+      {
+        "target": "mcPanel.mc_pl0.mcAt",
+        "data": "ava_standings",
+        "field": "bpl0At"
+      },
+      {
+        "target": "mcPanel.mc_pl1",
+        "data": "ava_standings",
+        "field": "bpl1"
+      },
+      {
+        "target": "mcPanel.mc_pl1.mcOn",
+        "data": "ava_standings",
+        "field": "bpl1On"
+      },
+      {
+        "target": "mcPanel.mc_pl1.mcAt",
+        "data": "ava_standings",
+        "field": "bpl1At"
+      },
+      {
+        "target": "mcPanel.mc_pl2",
+        "data": "ava_standings",
+        "field": "bpl2"
+      },
+      {
+        "target": "mcPanel.mc_pl2.mcOn",
+        "data": "ava_standings",
+        "field": "bpl2On"
+      },
+      {
+        "target": "mcPanel.mc_pl2.mcAt",
+        "data": "ava_standings",
+        "field": "bpl2At"
+      },
+      {
+        "target": "mcPanel.mc_pl3",
+        "data": "ava_standings",
+        "field": "bpl3"
+      },
+      {
+        "target": "mcPanel.mc_pl3.mcOn",
+        "data": "ava_standings",
+        "field": "bpl3On"
+      },
+      {
+        "target": "mcPanel.mc_pl3.mcAt",
+        "data": "ava_standings",
+        "field": "bpl3At"
+      },
+      {
+        "target": "mcPanel.mc_pl4",
+        "data": "ava_standings",
+        "field": "bpl4"
+      },
+      {
+        "target": "mcPanel.mc_pl4.mcOn",
+        "data": "ava_standings",
+        "field": "bpl4On"
+      },
+      {
+        "target": "mcPanel.mc_pl4.mcAt",
+        "data": "ava_standings",
+        "field": "bpl4At"
+      },
+      {
+        "target": "mcPanel.mc_pl5",
+        "data": "ava_standings",
+        "field": "bpl5"
+      },
+      {
+        "target": "mcPanel.mc_pl5.mcOn",
+        "data": "ava_standings",
+        "field": "bpl5On"
+      },
+      {
+        "target": "mcPanel.mc_pl5.mcAt",
+        "data": "ava_standings",
+        "field": "bpl5At"
+      },
+      {
+        "target": "mcPanel.mc_pl6",
+        "data": "ava_standings",
+        "field": "bpl6"
+      },
+      {
+        "target": "mcPanel.mc_pl6.mcOn",
+        "data": "ava_standings",
+        "field": "bpl6On"
+      },
+      {
+        "target": "mcPanel.mc_pl6.mcAt",
+        "data": "ava_standings",
+        "field": "bpl6At"
+      }
+    ]
+  }
+}

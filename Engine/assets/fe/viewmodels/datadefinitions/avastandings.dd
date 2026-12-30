@@ -1,0 +1,9 @@
+{
+	"actions":
+		[
+		],
+	"data":
+		[
+			{ "viewname": "ava_standings", "type": "object", "dpname": "dp_ava_standings" }
+		]
+}
