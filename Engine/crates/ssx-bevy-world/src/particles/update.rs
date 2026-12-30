@@ -177,7 +177,6 @@ fn streamed_spray_records(
     out
 }
 
-/// Every drawn rider with a spray, its board and its pose.
 fn sprayed<'a>(
     ride: &'a Ride,
     bots: &'a crate::ride::bots::Bots,
@@ -197,7 +196,6 @@ fn sprayed<'a>(
     recorded.chain(live).chain(streamed)
 }
 
-/// The watched rider's full spray, in place of the player's, who waits.
 fn watched_records(
     w: &mut ParticleState,
     ride: &Ride,
@@ -568,7 +566,6 @@ fn frame_locators(w: &ParticleState, records: &mut Records, src: Sources) {
                 relocate(&s.spray, recs, &board);
             }
         }
-        // (a watcher's streamed riders are drawn between the steps too)
         for (k, (s, recs)) in w.streamed_sprays.iter().zip(&mut records.streamed).enumerate() {
             if let Some((_, board, _)) = drawn.streamed.sprays().find(|r| usize::from(r.0) == k) {
                 relocate(&s.spray, recs, &board);

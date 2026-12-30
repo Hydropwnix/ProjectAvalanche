@@ -25,7 +25,6 @@ const MAX_PITCH: f32 = FRAC_PI_2 - 0.05;
 const ORBIT_PITCH: (f32, f32) = (-0.1, 1.35);
 const ORBIT_DISTANCE: (f32, f32) = (2.5, 40.0);
 const ORBIT_START: (f32, f32) = (0.3, 8.0);
-// (over the trajectory, which is at the hips: the orbit turns about a point clear of the slope and looks at the rider)
 const ORBIT_HEIGHT: f32 = 1.0;
 const ORBIT_AIM: f32 = 0.1;
 const ZOOM_STEP: f32 = 1.15;
@@ -38,13 +37,10 @@ const PIXELS_PER_NOTCH: f32 = 50.0;
 const RADIUS: f32 = 0.6;
 const CLASS_MASK: u32 = 0x1C00;
 const MAX_FRAME: f32 = 0.1;
-/// Fast forward and rewind of a watched ghost, times its own speed.
 const SCRUB: f32 = 4.0;
-/// The list's focus while a direction is held: the wait, then the time per row.
 const LIST_REPEAT: (f32, f32) = (0.4, 0.1);
 const LIST_STICK: f32 = 0.5;
 const REACH_RATE: f32 = 4.0;
-/// Farther than a rider or a ghost in fast forward comes in a step: it was put there.
 const PATH_JUMP: f32 = 12.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -71,22 +67,18 @@ pub enum Source {
     LiveEvent = 2,
 }
 
-/// A watched ghost's playback, as the spectator's keys have it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Playback {
     pub paused: bool,
-    /// Fast forward (1) or rewind (-1), while its key is held.
     scrub: f32,
     again: bool,
 }
 
 impl Playback {
-    /// The recording's rate: its own speed is 1.
     pub fn rate(&self) -> f32 {
         if self.scrub != 0.0 { self.scrub * SCRUB } else { f32::from(u8::from(!self.paused)) }
     }
 
-    /// The run asked for from its start.
     pub fn take_again(&mut self) -> bool {
         std::mem::take(&mut self.again)
     }
@@ -97,25 +89,18 @@ pub struct Spectator {
     by: u8,
     pub controls: bool,
     pub view: View,
-    /// The device last used is a pad: the bar shows its buttons.
     pub pad: bool,
     pub watched: Option<Vec3>,
     pub eye: Option<Vec3>,
-    /// The watched rider's place at the last two steps, and the newest one's number (a Global Event's, whose riders
-    /// go by the ride's steps).
     path: Option<(u64, Vec3, Vec3)>,
-    /// The playback of the ghost watched; none while a rider is.
     pub ghost: Option<Playback>,
-    /// The player hid the UI, until the same key again or the pause menu.
     pub ui_hidden: bool,
-    /// The list of runs and players is open: the keys are its own.
     pub list: bool,
     list_step: i32,
     list_choice: bool,
     list_held: (i32, f32),
     step: i32,
     orbit: Option<(f32, f32, f32)>,
-    /// The rotate camera's distance as drawn: in at once before terrain, out again slowly.
     reach: Option<f32>,
     free: Option<(Vec3, f32, f32)>,
     speed: f32,
@@ -166,7 +151,6 @@ impl Spectator {
         }
     }
 
-    /// The watched rider's place at the ride's step `steps`.
     pub fn stepped(&mut self, steps: u64, at: Option<Vec3>) {
         self.path = at.map(|at| match self.path {
             Some((s, before, _)) if s == steps => (s, before, at),
@@ -179,7 +163,6 @@ impl Spectator {
         std::mem::take(&mut self.step)
     }
 
-    /// The rows the list's focus moves, and whether its row was chosen.
     pub fn take_list(&mut self) -> (i32, bool) {
         (std::mem::take(&mut self.list_step), std::mem::take(&mut self.list_choice))
     }
@@ -189,7 +172,6 @@ impl Spectator {
         self.take_list();
     }
 
-    /// The rider or run picked in the list: seen at once, also from the free camera, which belongs to no rider.
     pub fn picked(&mut self) {
         self.close_list();
         if self.view == View::Free {
@@ -221,7 +203,6 @@ impl Spectator {
         }
     }
 
-    /// The free camera belongs to no rider: only another view leaves it.
     fn step_rider(&mut self, by: i32) {
         if self.view != View::Free {
             self.step += by;
@@ -256,7 +237,6 @@ struct Moves {
     hide: bool,
 }
 
-/// Whether a pad (true) or the keyboard and mouse (false) were used this frame; a stick or a mouse at rest is neither.
 fn device(
     keys: &ButtonInput<KeyCode>,
     mouse: &ButtonInput<MouseButton>,
@@ -329,7 +309,6 @@ fn read(
     }
 }
 
-/// The list's keys: its focus, a choice, and the way out.
 fn list(s: &mut Spectator, keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>, dt: f32) {
     let pad = |b: GamepadButton| pads.iter().any(|p| p.just_pressed(b));
     let held = |b: GamepadButton, up: bool| {
@@ -360,7 +339,6 @@ pub fn drive(
     mut cameras: Query<(&mut Transform, &mut Projection), With<FlyCam>>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
-    // (also in the menus, so that the bar starts with the device the watch was picked with)
     if let Some(pad) = device(&keys, &mouse, motion.delta, scroll.delta.y, &pads)
         && s.pad != pad
     {
@@ -391,7 +369,6 @@ pub fn drive(
     } else if listed {
         list(&mut s, &keys, &pads, dt);
     }
-    // (also in the frame the list closes in: its keys are no camera's)
     let controls = s.controls && !listed && !s.list;
     if controls {
         let wheel = match scroll.unit {
@@ -447,7 +424,6 @@ pub fn drive(
             };
             let focus = at + Vec3::Y * ORBIT_HEIGHT;
             let (yaw, pitch, distance) = *s.orbit.get_or_insert_with(|| {
-                // The orbit opens from where the chase camera stands, so the change of view has no jump in direction.
                 let out = transform.translation - focus;
                 let (yaw, _) = angles(out.normalize_or(Vec3::NEG_X));
                 (yaw, ORBIT_START.0, out.length().clamp(ORBIT_START.1 * 0.75, ORBIT_START.1 * 1.5))
@@ -479,13 +455,10 @@ pub fn drive(
     s.eye = Some(transform.translation);
 }
 
-/// Every frame, before the camera that turns about it: the watched rider's place between the last two steps, where it
-/// is drawn.
 pub fn focus(mut s: ResMut<Spectator>, ride: Res<Ride>) {
     let Some((_, before, at)) = s.path else { return };
     let part = ride.drawn_part();
     let spawner = ride.session.bots.as_ref().and_then(|b| b.spawner.as_ref());
-    // (a player's record is drawn on its own curve, a ghost between its two steps' places)
     let record = spawner.and_then(|sp| {
         let entry = sp.entry_of(Holder::Record(sp.watch?.record?))?;
         Some(Vec3::from_array(sp.entries.get(entry)?.drawn_pose(part)?.trajectory_position))
@@ -520,7 +493,6 @@ fn moved(ride: &Ride, from: Vec3, by: Vec3) -> Vec3 {
     let Some(hit) = collision.sphere_cast_masked(from, dir, length + RADIUS, RADIUS, CLASS_MASK) else {
         return from + by;
     };
-    // Stopped short of the surface, the rest of the move slides along it (one pass; a corner holds the camera).
     let gone = (hit.t - RADIUS).clamp(0.0, length);
     let at = from + dir * gone;
     let rest = by - dir * gone;

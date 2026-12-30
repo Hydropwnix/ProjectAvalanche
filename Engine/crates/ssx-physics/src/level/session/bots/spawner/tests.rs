@@ -333,7 +333,6 @@ fn a_global_event_rides_racers_bind_at_their_slots_and_again_after_a_restart() {
     assert_eq!((held(&late, 0x4000_0001), held(&late, 0x4000_0002)), (Some(0), Some(1)));
 }
 
-/// A rider at 30 m/s along x, its sample taken at `at` seconds.
 fn riding(at: f32) -> ssx_assets::ghosts::GhostPose {
     let mut p = pose_at([30.0 * at, 0.0, 0.0]);
     p.velocity = [0.5, 0.0, 0.0];
@@ -353,7 +352,6 @@ fn a_watcher_sees_an_even_ride_between_the_steps_from_unevenly_stamped_and_late_
     let (mut sent, mut at) = (0, Vec::new());
     for step in 1..=600 {
         let clock = step as f32 / 30.0;
-        // ten samples a second, stamped up to 30 ms after their place, and every eighth 80 ms late
         while clock >= sent as f32 * 0.1 + if sent % 8 == 0 { 0.08 } else { 0.0 } {
             let taken = sent as f32 * 0.1;
             let stamp = taken + [0.0, 0.03, 0.01, 0.02][sent % 4];

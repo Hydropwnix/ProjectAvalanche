@@ -618,7 +618,6 @@ pub struct BigWorld {
     last_round: Vec<(ssx_ridernet_proto::EntityId, u32)>,
     pub local: Option<Local>,
     pub gear: u8,
-    /// The own rider's level, from 1 (0: not known).
     pub level: u8,
     pub enable: Option<bool>,
     pub taken: Vec<records::Taken>,

@@ -32,9 +32,7 @@ enum Who {
 pub(super) struct Watching {
     who: Option<Who>,
     ghost: Option<ContentId>,
-    /// The picked ghost's name: it is watched on when a better run takes its place among the three.
     ghost_name: String,
-    /// The drop's objective message, kept for a watcher who rides.
     message: Option<ssx_physics::objectives::DropMessage>,
 }
 
@@ -49,7 +47,6 @@ fn is_ghost(b: &ssx_physics::session::bots::Bot, id: ContentId) -> bool {
     b.request.ghost_type == GHOST_TYPE_LIVE_EVENT && b.request.ghost_id == id.get()
 }
 
-/// The rider or the ghost watched as the ride's newest step left it.
 fn seen(ride: &Ride, who: &Who) -> Option<Seen> {
     let race = ride.session.bots.as_ref()?;
     let seen = match who {
@@ -72,7 +69,6 @@ fn seen(ride: &Ride, who: &Who) -> Option<Seen> {
     Some(seen).filter(|s| s.position.is_finite() && s.velocity.is_finite())
 }
 
-/// What the cameras go by, as of the ride's newest step.
 fn aim(ride: &Ride, who: Option<&Who>, spectator: &mut Spectator) -> SpectateTarget {
     let seen = who.and_then(|w| seen(ride, w));
     spectator.stepped(ride.steps, seen.as_ref().map(|s| s.position));
@@ -88,8 +84,6 @@ fn aim(ride: &Ride, who: Option<&Who>, spectator: &mut Spectator) -> SpectateTar
     SpectateTarget { rider: inputs.as_ref().and(id), inputs }
 }
 
-/// After each of the ride's steps, before the chase camera's: a frame can hold several steps or none, and the camera
-/// takes the rider of its own step.
 pub(super) fn step(
     ride: Option<Res<Ride>>,
     mut spectator: ResMut<Spectator>,
@@ -155,7 +149,6 @@ pub(super) fn frame(
         spectator.set(Source::LiveEvent, true);
     }
     ride.stream_with_camera = true;
-    // the drop's objective message waits for the start that a watcher's ride never has: not shown
     let message = std::mem::take(&mut ride.session.event.setup.message);
     state.message.get_or_insert(message);
     if let Some(t) = ride.session.tutorial.as_mut() {
@@ -167,7 +160,6 @@ pub(super) fn frame(
             let _ = i.hold_for_round();
         }
     }
-    // the riders the service tells of, in the order of their records' keys
     let list: Vec<(Who, String)> = (live.bigworld.owner.records().iter())
         .filter(|r| r.flags & FLAG_STREAMED != 0)
         .map(|r| (Who::Rider(r.key), String::from_utf8_lossy(&r.name).into_owned()))
@@ -211,7 +203,6 @@ pub(super) fn frame(
         Some(Who::Rider(key)) => live.bigworld.owner.record(key).map(|r| Vec3::from_array(r.position)),
         _ => None,
     };
-    // the ghost asked for when one is watched, and given back when not
     let wanted = match who {
         Some(Who::Ghost(id)) => Some(id),
         _ => None,
@@ -231,15 +222,11 @@ pub(super) fn frame(
     let ride = &mut *ride;
     let held = ride.state.start.as_ref().and_then(|l| l.intro.as_ref()).is_some_and(|i| i.held());
     if let (Some(Who::Ghost(id)), Some(race)) = (&who, ride.session.bots.as_mut()) {
-        // (its recording played out: from its start again)
         let again = spectator.ghost.get_or_insert_default().take_again();
         if race.bots.iter().any(|b| is_ghost(b, *id) && (again || b.removed || !race.watching_ghosts())) {
             race.watch_ghosts(true);
         }
-        // (the pause menu stops a recording; the riders of the event ride on)
         race.watch_rate = if menu { 0.0 } else { spectator.ghost.map_or(1.0, |p| p.rate()) };
-        // a start without a ready loop holds the whole ride step, the racers with it: the watched ghost's recording
-        // goes on by the frame's time
         if held {
             let dt = time.delta_secs().min(0.1);
             race.step(&mut ride.state, false, dt, dt, 0.0);
@@ -250,7 +237,6 @@ pub(super) fn frame(
     let target = aim(ride, who.as_ref(), &mut spectator);
     let at = target.inputs.as_ref().map(|i| i.target_pos).or(record_at);
     commands.insert_resource(target);
-    // where the service and the spawner measure from: the watched rider, or the free camera
     let from = match (spectator.view, spectator.eye, at) {
         (View::Free, Some(eye), _) => eye,
         (_, _, Some(at)) => at,
@@ -276,8 +262,6 @@ fn rider_name(ui: &ssx_ui::game::GameUi, word: u32) -> Option<String> {
     riders.iter().find(|r| r.key == word).map(|r| r.display_name.clone())
 }
 
-/// The list's rows: the event's three best, and its riders now, each with a place and a result where the service told
-/// them (it does of the three best and of the rider watched).
 fn listed(ui: &mut ssx_ui::game::GameUi, riders: &[(Who, String)], watched: Option<Pick>) -> Listed {
     let live = &ui.live_events;
     let measure = live.record.as_ref().map_or(Measure::Time, |r| Measure::of_score(r.score));
@@ -311,7 +295,6 @@ fn listed(ui: &mut ssx_ui::game::GameUi, riders: &[(Who, String)], watched: Opti
     Listed { top: Some(top.collect()), players, measure, watched }
 }
 
-/// The card of the rider or the ghost watched; the service's answer has the place and the best result of either.
 fn viewing(ui: &mut ssx_ui::game::GameUi, who: Option<&Who>, name: Option<String>, ended: bool) -> Viewing {
     let live = &mut ui.live_events;
     let record = match who {
@@ -339,7 +322,6 @@ fn viewing(ui: &mut ssx_ui::game::GameUi, who: Option<&Who>, name: Option<String
 
 impl LevelGame {
     fn watch_ghost(&mut self, ride: &mut Ride, ui: &mut ssx_ui::game::GameUi, ghost: ContentId, name: String) {
-        // (one of the level's own requests is the leader's hologram: the watched ghost takes its place)
         if let Some(race) = ride.session.bots.as_mut() {
             race.reserve_leader_ghost();
         }

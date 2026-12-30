@@ -35,9 +35,7 @@ const VELOCITY_TICKS_PER_TICK: f32 = 2.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LiveMode {
     #[default]
-    /// Where the racer is now, guessed from its newest sample: for the riders it races against.
     Extrapolate,
-    /// Where the racer was a moment ago, body and place of one instant, on the way it really took: for a watcher.
     Interpolate,
 }
 
@@ -91,7 +89,6 @@ struct Correction {
     over: f64,
 }
 
-/// The interpolated racer's delay behind `now`: `delay` at `since`, on its way to `wanted`.
 #[derive(Clone, Copy, Debug)]
 struct Play {
     delay: f64,
@@ -231,8 +228,6 @@ impl LivePose {
         Some(GhostPose::blend(&a.pose, &b.pose, u))
     }
 
-    /// The way between the samples: the console's own curve for a replay's trajectory (`trajectory_point`), which goes
-    /// by their velocities and bends where a jump or a landing lies between them.
     fn way_at(&self, t: f64) -> Option<Vec3> {
         let place = |s: &Sample| Vec3::from_array(s.pose.trajectory_position);
         let n = self.samples.len();

@@ -210,9 +210,7 @@ pub struct LevelGame {
     live_start_due: bool,
     /// The game is paused (the simulation's +0x22, as of this frame's start).
     paused: bool,
-    /// The pause holds the pads alone, and the ride steps on under it: a network session's, a Global Event's watcher's.
     runs_on: bool,
-    /// Such a pause: the simulation's side of the UI held (`ssx_ui::game::sim_hold`, `step::feed_step`).
     sim_hold: Option<ssx_ui::game::sim_hold::SimHold>,
     /// `--autoplay`, and since when a tutorial popup has been up unanswered.
     autoplay: bool,
@@ -527,8 +525,6 @@ impl LevelGame {
 pub fn register(app: &mut App) {
     let up = resource_exists::<LevelGame>;
     // a Global Event ride's spawner around the ride's steps, the fixed clock's and the screenshot clock's (`live_ride`)
-    // a Global Event's watcher (`watch`): its camera's rider and its held ride, before the frame's steps and the
-    // spawner's records
     app.init_resource::<ssx_bevy_world::camera::spectator::Spectator>()
         .init_resource::<watch::Watching>()
         .add_systems(Update, watch::frame.before(RideStepSet).before(live_ride::spawner_sync))

@@ -17,16 +17,12 @@ use crate::game::fe::pause;
 #[derive(Debug, Default)]
 pub struct Switch {
     asked: Option<Pending<WatchEvent>>,
-    /// The join on its way is a watcher's who rides, and the fee it paid.
     pub(super) joining: bool,
     fee: i32,
-    /// The level's next start: a watcher's, or a rider's.
     to: Option<bool>,
     pub(super) restart: bool,
     pub(super) said: Option<&'static str>,
-    /// The player rode in this level: another ride of it is a restart's.
     pub(super) rode: bool,
-    /// The service answered this start of the level (`LiveEvents::ready` goes again with the event's next table).
     begun: bool,
 }
 
@@ -69,7 +65,6 @@ impl LiveEvents {
         }
     }
 
-    /// The event was entered: its entry is paid.
     pub(super) fn has_entered(&self) -> bool {
         self.record.as_ref().is_some_and(|r| r.joined || self.entered == Some(r.event))
     }
@@ -103,17 +98,14 @@ impl LiveEvents {
         self.switch.said = Some("TXT_AVA_SPECTATE_NO_ENTRY");
     }
 
-    /// The level's cleanup is done: what its next start is.
     pub(super) fn switch_apply(&mut self) {
         if let Some(on) = self.switch.to.take() {
             self.watch = Watch::begun(on);
             self.switch.begun = false;
-            // (a watcher's first ride of the level is no restart: it costs what a ride from the menus costs)
             self.charge &= !on && self.switch.rode;
         }
     }
 
-    /// The level is left: a join still on its way ends as it is answered.
     pub(super) fn switch_left(&mut self) {
         let s = &mut self.switch;
         *s = Switch { joining: s.joining, fee: s.fee, ..Switch::default() };
@@ -121,7 +113,6 @@ impl LiveEvents {
 }
 
 impl crate::game::GameUi {
-    /// Every frame of a level: the pause menu's Spectate or Ride of a Global Event, and the player's pick.
     pub fn live_switch(&mut self) {
         let Some(fe) = self.fe.as_mut().filter(|f| !f.network_session) else { return };
         let live = &mut self.live_events;
@@ -151,7 +142,6 @@ impl crate::game::GameUi {
         live.switch.begun |= live.ready;
         fe.ava.spectate.watching = live.watch.on;
         let open = live.switch.begun && !live.switch.busy() && !live.watch.ended;
-        // (in the event's last minute the game starts no ride of it over, and no other begins)
         let part = match (open, live.watch.on) {
             (true, false) => Part::Rider { run: !live.ended },
             (true, true) if choice != GlobalDrop::CustomPending && pause::restart_allowed(fe, &self.values) => {

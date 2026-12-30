@@ -129,7 +129,6 @@ impl Cycle {
 }
 
 impl Member {
-    /// The player's part in a round that has not begun.
     fn role_ahead(&self) -> Role {
         if self.watches { Role::Spectator } else { Role::Rider }
     }

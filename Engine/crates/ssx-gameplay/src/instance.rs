@@ -115,10 +115,7 @@ pub struct Member {
     pub frozen: bool,
     pub rerun: Option<u32>,
     pub rerun_waits: bool,
-    /// The player chose to watch: a spectator of every round until it chooses to ride.
     pub watches: bool,
-    /// The player left its place as a rider to watch and has not ridden since: what it sent as a rider before it knew
-    /// is out of date, not out of order.
     pub gave_up: bool,
 }
 

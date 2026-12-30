@@ -107,8 +107,6 @@ impl Bot {
         !self.removed && self.kept.is_none()
     }
 
-    /// The recording from its first samples: the playback only ever goes forward through them, so a time before the
-    /// last one is reached from the start.
     pub(super) fn play_again(&mut self) {
         self.playback = ssx_assets::ghosts::GhostPlayback::new();
         self.playback.start();

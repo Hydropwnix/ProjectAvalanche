@@ -96,11 +96,8 @@ pub struct Entry {
     pub fade: RacerEntry,
     pub off_screen_s: f32,
     pub ring: GhostRing<PoseEntry>,
-    /// The ring's time at the step before: a watcher's frames are drawn between the two.
     before: f32,
-    /// How far behind the session's clock a watcher sees the record: as late as its newest samples came.
     late: f32,
-    /// What a watcher added to the newest sample's time ([`Entry::even_time`]).
     shift: f32,
 }
 
@@ -109,28 +106,18 @@ pub struct Entry {
 // record run on straight and jump back. The watcher sees it later by what its samples were late, at most this much, and
 // that delay changes slowly, as a direct session's does (`live::DELAY_SHRINKS`); tuning: the lateness on real links.
 const LATE_MOST_S: f32 = 0.6;
-/// Kept between the drawn time and the newest sample.
 const LATE_SPARE_S: f32 = 0.04;
-/// The lateness forgotten in a step without a late sample.
 const LATE_FORGOTTEN_S: f32 = 0.0007;
-/// The part of its error the record's time takes back in a step, and the most, in parts of the step.
 const TIME_GAIN: f32 = 0.05;
 const TIME_SLEWS: (f32, f32) = (-0.25, 0.1);
-/// Past this error the time is set, not brought there.
 const TIME_SET_S: f32 = 0.75;
-/// How far a watched record runs on past its newest sample.
 const RUN_ON_S: f32 = 0.15;
 
-/// The most a sample's time is moved: a little over the sender's step, whose place it holds, not its frame's.
 const SHIFT_MOST_S: f32 = 0.04;
-/// The part of the shift that stays from sample to sample.
 const SHIFT_KEPT: f32 = 0.9;
 const SHIFT_MIN_SPEED: f32 = 3.0;
 
 impl Entry {
-    /// A sample's time for a watcher. A sender stamps the place of its last step with the time of its frame, so a
-    /// rider at an even speed came at 25 % more in one interval and less in the next: the time goes by the way between
-    /// the samples and their speeds, and back to the stamps' over the next ones. None: no newer sample.
     fn even_time(&mut self, sample: &PoseEntry) -> Option<f32> {
         let Some(newest) = self.ring.len().checked_sub(1).and_then(|k| self.ring.get(k)) else {
             self.shift = 0.0;
@@ -140,7 +127,6 @@ impl Entry {
         if stamped.is_nan() || stamped <= 0.0 {
             return None;
         }
-        // (`VEC_Velocity`: metres per 1/60 s)
         let speed = |p: &GhostPose| Vec3::from_array(p.velocity).length() * 60.0;
         let way = Vec3::from_array(sample.pose.trajectory_position)
             .distance(Vec3::from_array(newest.pose.trajectory_position));
@@ -154,7 +140,6 @@ impl Entry {
         Some(time)
     }
 
-    /// A step of the record's time for a watcher, `clock` the session's: even steps, whenever the frame came.
     fn watch_step(&mut self, clock: f32) {
         let step = super::FADE_STEP_S;
         let Some(newest) = self.ring.len().checked_sub(1).and_then(|k| self.ring.get(k)).map(|e| e.time) else {
@@ -171,7 +156,6 @@ impl Entry {
         self.before = if set { self.ring.time } else { was.min(self.ring.time) };
     }
 
-    /// The record as drawn: a watcher's between its last two steps (`part` 0 to 1), another's as of the step.
     pub fn drawn_pose(&self, part: f32) -> Option<GhostPose> {
         self.ring.pose_at(self.before + (self.ring.time - self.before) * part)
     }
@@ -246,7 +230,6 @@ enum Candidate {
 }
 
 impl Spawner {
-    /// The step's reference: the local rider's place, or a watcher's ([`Watch`]).
     pub fn set_reference(&mut self, rider: Vec3) {
         self.reference = self.watch.map_or(rider, |w| w.reference);
     }

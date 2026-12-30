@@ -33,7 +33,6 @@ pub(super) fn snapshot(
         _ => (true, phase.steps.min(1)),
     };
     let ticks = ride.last_exec.map_or(ssx_physics::DT_TICKS, |e| e.dt) * updates as f32;
-    // (a watched ghost's recording at the watcher's rate: stopped, its body stops with it)
     let ticks = if race.watcher { ticks * race.watch_rate.abs() } else { ticks };
     let stopped = race.watcher && race.watch_rate == 0.0;
     let posing = fresh || updates > 0;

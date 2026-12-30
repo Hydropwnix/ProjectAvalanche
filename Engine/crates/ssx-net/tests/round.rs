@@ -267,11 +267,9 @@ fn a_rider_who_asks_to_watch_is_a_spectator_and_an_event_the_server_does_not_kno
     push(&mut peers, &ssx_net_proto::watch::request(true));
     let watching = |p: &mut ssx_net::harness::Peers| (0..3).all(|c| status(p, c) == Some(PlayerStatus::Spectating));
     assert!(peers.steps_for(Duration::from_secs(5), watching), "every game is told");
-    // what the rider had sent before it knew, and a wish to ride in the round it left
     let late = round::report(&peers, 0, r, ReportKind::Split, Some(0), 1_000);
     round::send(&mut peers, 0, [ClientControl::Report(Box::new(late))]);
     push(&mut peers, &ssx_net_proto::watch::request(false));
-    // an older server's sight of the request: an event without a package, handed on to its script host
     let body = ScriptBody::Event { name: "avalanche:unknown".into(), source: 1, args: vec![1] };
     push(&mut peers, &ScriptItem { package: None, body });
     peers.run_until(Duration::from_millis(700), |_| false);

@@ -309,7 +309,6 @@ fn items(fe: &FrontEnd) -> Vec<(&'static str, bool, &'static str)> {
     let full = drop != FIRST_TUTORIAL;
     let objective = fe.career.event(drop).is_some_and(|e| !e.hud_title.is_empty());
     let mut items = vec![("TXT_PAUSE_MENU_HEADING", true, "Resume")];
-    // (a watcher has no ride to start over)
     if full && !fe.ava.spectate.watching {
         let key = if fe.pause.restart_enabled { "TXT_PAUSE_MENU_RESTART" } else { "TXT_PAUSE_MENU_RESTART_DISABLED" };
         items.push((key, fe.pause.restart_enabled, "RestartStage"));

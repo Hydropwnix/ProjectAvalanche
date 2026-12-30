@@ -7,19 +7,18 @@ pub const CONFIRM: &str = "ava_spectate_confirm";
 pub const CONFIRM_YES: &str = "do_ava_spectate_yes";
 pub const MESSAGE: &str = "ava_spectate_message";
 
-/// What the player is in the ride under way, as the pause menu offers the other.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Part {
-    /// Nothing to choose: no ride with others, or a round under way that the player came too late for.
     #[default]
     None,
-    /// A rider; `run`: a run counts now, which watching gives up.
-    Rider { run: bool },
-    /// A watcher by choice; `next`: a round is under way, so it rides from the next one on.
-    Watcher { next: bool },
+    Rider {
+        run: bool,
+    },
+    Watcher {
+        next: bool,
+    },
 }
 
-/// What riding costs a watcher.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Entry {
     #[default]
@@ -30,7 +29,6 @@ pub enum Entry {
 
 #[derive(Debug, Default)]
 pub struct Spectate {
-    /// The level is a Global Event's that the player watches: it has no ride to start over.
     pub watching: bool,
     part: Part,
     entry: Entry,
@@ -42,13 +40,11 @@ impl Spectate {
         self.part
     }
 
-    /// The player's choice from the pause menu: to watch, or to ride.
     pub fn take_wish(&mut self) -> Option<bool> {
         self.wish.take()
     }
 }
 
-/// Every frame of a ride with others: what the player is.
 pub fn offer(fe: &mut FrontEnd, part: Part, entry: Entry) {
     let s = &mut fe.ava.spectate;
     if (s.part, s.entry) != (part, entry) {
@@ -92,12 +88,10 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str) {
     env.nav_events.push(popup.into());
 }
 
-/// The other part chosen (at once, or by the question's Yes): the menu closes as by Resume.
 pub fn choose(fe: &mut FrontEnd, env: &mut FeEnv) {
     let watch = match fe.ava.spectate.part {
         Part::Rider { .. } => Some(true),
         Part::Watcher { .. } => Some(false),
-        // (the round began or ended while the question stood)
         Part::None => None,
     };
     if let Some(watch) = watch {
@@ -107,7 +101,6 @@ pub fn choose(fe: &mut FrontEnd, env: &mut FeEnv) {
     crate::game::fe::pause::action(fe, env, "A_GameResume");
 }
 
-/// A line to the player in the ride (the chat's notices).
 pub fn say(fe: &mut FrontEnd, text: String) {
     fe.note(format!("spectate: {text}"));
     #[cfg(feature = "net")]

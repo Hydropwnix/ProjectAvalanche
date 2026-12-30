@@ -22,7 +22,6 @@ pub struct WatchEvent;
 impl crate::Endpoint for WatchEvent {
     const PATH: &'static str = "/v1/liveevents/watchEvent";
     const MAX_REQUEST_BYTES: usize = 64;
-    // (a rider is at most 96 bytes: a 16-byte name, three numbers; the watched one 72)
     const MAX_RESPONSE_BYTES: usize = 1_024;
     // PORT(choice): 10 000 ms, the timeout the game passes with every RiderNet command (0x2710 at its send sites).
     const TIMEOUT_MS: u32 = 10_000;

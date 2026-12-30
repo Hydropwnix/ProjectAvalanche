@@ -166,7 +166,6 @@ pub fn hud(
 }
 pub fn spectate_inputs(view: &LiveView, finished: bool, back_press: bool) -> Inputs {
     use ssx_formats::ghost::FLAG_IN_AIR;
-    // (the block's velocity word: `PoseBlock::grinding` and `boosting`)
     const GRINDING: u32 = 0x4000_0000;
     const BOOSTING: u32 = 0x8000_0000;
     let (root, pose) = (view.root, &view.pose);
@@ -227,15 +226,12 @@ pub fn camera_target(
     let watching = rounds.spectator;
     spectator.set(Source::Session, watching);
     let mut ride = ride;
-    // the level's terrain and objects load around the camera while it is away from the player's own rider
     if let Some(r) = ride.as_mut()
         && r.stream_with_camera != watching
         && !spectator.on(Source::LiveEvent)
     {
         r.stream_with_camera = watching;
     }
-    // a watcher sees the riders where they were a moment ago, on the way they took; a racer sees them where they are
-    // by now, guessed ahead from their last samples
     let mode = if watching { LiveMode::Interpolate } else { LiveMode::Extrapolate };
     let live = ride.as_mut().and_then(|r| r.session.bots.as_mut()).into_iter().flat_map(|b| &mut b.live);
     for r in live.filter(|r| r.pose.mode != mode) {
@@ -247,7 +243,6 @@ pub fn camera_target(
         }
         return;
     };
-    // the drop's objective message waits for the start that a spectator's ride does not have in this round: not shown
     use ssx_physics::session::tutorial::HudMessage;
     if ride.session.tutorial.as_ref().is_some_and(|t| t.message.showing() || t.message.requested == HudMessage::SHOWING)
         && let Some(t) = ride.session.tutorial.as_mut()
@@ -257,13 +252,9 @@ pub fn camera_target(
     let rows = this_rounds(&roster, &rounds).unwrap_or_default();
     let back_press = ride.back_press;
     let Some(race) = ride.session.bots.as_mut() else { return };
-    // the racers' gate opens at the own ride's start, which a spectator's ride does not have in this round: open, so
-    // the riders it watches are drawn
     race.ready_gate = true;
     let rider = watched(&rounds, &rows, race);
     rounds.watching = rider;
-    // The camera is drawn between its last two steps, one step behind the network's tick, the rider at the tick and the
-    // frame's part of the next: the camera's step takes the rider one tick on, so both are of the same instant.
     let now = clock.server_time(f64::from(timeline.tick().0) + 1.0).and_then(|t| view.of(t));
     let view = rider.zip(now).and_then(|(id, now)| race.live.iter().find(|r| r.id == id)?.pose.view(now));
     let finished = rider.is_some_and(|id| rows.iter().any(|r| r.rider == id && r.state == StandingState::Finished));
@@ -271,8 +262,6 @@ pub fn camera_target(
     commands.insert_resource(SpectateTarget { rider: inputs.and(rider), inputs });
 }
 
-/// Every frame: where the watched rider is drawn in this frame (the racers' view time, between the network's ticks),
-/// for the cameras that turn about it.
 pub fn focus(
     rounds: Res<Rounds>,
     ride: Option<Res<Ride>>,
@@ -289,8 +278,6 @@ pub fn focus(
         .map(|v| v.root);
 }
 
-/// Every frame, in a session or not: the spectator's camera and its controls' line end with the watching (a round the
-/// player rides, the session's end).
 pub fn release(
     live: Option<Res<LiveSession>>,
     rounds: Res<Rounds>,
@@ -310,8 +297,6 @@ pub fn keys(
     mut spectator: ResMut<Spectator>,
     mut ui: ResMut<GameUiRes>,
 ) {
-    // The keys are the spectator camera's (`ssx_bevy_world::camera::spectator::drive`), shared with a Global Event's
-    // watcher: it counts the steps to another rider, this takes them.
     if !rounds.spectator {
         return;
     }
@@ -340,7 +325,6 @@ pub fn keys(
     rounds.watching = Some(next);
 }
 
-/// The watched rider's card: its place among the round's riders now, and its result once its run is completed.
 fn viewing(
     ui: &mut GameUiRes,
     rounds: &Rounds,
@@ -362,7 +346,6 @@ fn rider_name(ui: &ssx_ui::game::GameUi, roster: &ClientRoster, id: u16) -> Opti
     ui.fe.as_ref()?.career.riders.iter().find(|r| r.key == key).map(|r| r.display_name.clone())
 }
 
-/// What the round ranks by, the rider's place in it now, and its result once its run is completed.
 fn standing(
     rounds: &Rounds,
     roster: &ClientRoster,
@@ -390,7 +373,6 @@ fn standing(
     (measure, place, result)
 }
 
-/// The list's rows: the riders on the slope, by their places. A server records no runs to pick.
 fn listed(ui: &mut ssx_ui::game::GameUi, rounds: &Rounds, roster: &ClientRoster, ride: Option<&Ride>) -> Listed {
     let race = ride.and_then(|r| r.session.bots.as_ref());
     let ids = race.into_iter().flat_map(|b| &b.live).filter(|r| !r.pose.is_empty()).map(|r| r.id);
@@ -468,7 +450,6 @@ pub fn banner(
         _ => String::new(),
     };
     ui.session_banner(&text);
-    // the results stand where the card is
     if rounds.results_shown {
         ui.spectate_lines(None, Viewing::default(), None);
     } else {

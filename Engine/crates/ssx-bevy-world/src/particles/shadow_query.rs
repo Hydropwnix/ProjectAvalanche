@@ -89,7 +89,6 @@ fn spawn_query(
     commands.insert_resource(QueryMaterial { point, result });
 }
 
-/// Where the rider a spectator watches is, whose spray the query then shades; none while the player rides.
 #[derive(Resource, Default)]
 pub(super) struct WatchedPoint(pub Option<Vec3>);
 

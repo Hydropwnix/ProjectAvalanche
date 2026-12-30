@@ -160,7 +160,6 @@ pub struct SideDef {
     pub both_right: bool,
 }
 
-/// An instance that stands its data's `field` (a number) below its place in the layout, or right of it (`across`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DropDef {
     pub pos: Pos,
@@ -168,7 +167,6 @@ pub struct DropDef {
     pub data: String,
     pub field: String,
     pub across: bool,
-    /// Its place in the layout, on that axis.
     pub from: f32,
 }
 

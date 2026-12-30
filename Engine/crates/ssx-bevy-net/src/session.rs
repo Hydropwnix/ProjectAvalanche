@@ -33,7 +33,6 @@ pub struct NetSession {
     server: String,
     state: State,
     pub hologram: bool,
-    /// The player joined to watch: not yet told to the server.
     pub watch: bool,
     joining: Option<Joining>,
     pinned: Option<std::sync::Mutex<std::sync::mpsc::Receiver<ssx_net_join::browse::Pinned>>>,

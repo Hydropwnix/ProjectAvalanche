@@ -16,14 +16,12 @@ use ssx_bevy_ui::GameUiRes;
 // has no spectator.
 const ANSWER: Duration = Duration::from_secs(3);
 
-/// The player's own choice to watch, as told to the server.
 #[derive(Resource, Default)]
 pub struct Choice {
     watches: bool,
     asked: Option<Instant>,
 }
 
-/// What the pause menu offers a player of this status.
 fn part(watches: bool, status: Option<PlayerStatus>, round: Option<InstanceState>) -> Part {
     use InstanceState::{Countdown, Results, Running};
     match status {
@@ -38,7 +36,6 @@ fn part(watches: bool, status: Option<PlayerStatus>, round: Option<InstanceState
     }
 }
 
-/// Every frame of the session, before the round: the choice told to the server, its answer awaited.
 pub fn take(
     mut session: ResMut<NetSession>,
     live: Res<LiveSession>,

@@ -1188,7 +1188,6 @@ fn a_rider_changes_to_a_watcher_and_back_and_a_watcher_who_rides_pays_the_entry(
     let mut m = LiveEvents::default();
     m.select(entry(&record(12, 70, ScoreId::Views, 0, 500, 5000)));
     (m.in_event_level, m.watch.on) = (true, true);
-    // the service refuses: the fee comes back, the player still watches
     w.online.fail(path::<JoinEvent>(), refusal(LiveEventsError::EventFull), 0);
     w.with(|p| m.switch(p, false, 500));
     assert_eq!(w.profile.credits(), 4000, "the entry fee");
@@ -1198,7 +1197,6 @@ fn a_rider_changes_to_a_watcher_and_back_and_a_watcher_who_rides_pays_the_entry(
     assert_eq!((w.profile.credits(), m.watch.on, m.switch.restart), (4500, true, false));
     assert_eq!(m.switch.said.take(), Some("TXT_AVA_SPECTATE_NO_ENTRY"));
     assert!(!m.messages.iter().any(|x| matches!(x, Message::JoinResult(_) | Message::Busy(_))), "no menu waits for it");
-    // it takes the player: the next start is a rider's, at no ride cost
     w.online.answer::<JoinEvent>(&Empty {}, 1).expect("scripted");
     w.with(|p| m.switch(p, false, 500));
     w.frames(&mut m, 2);
@@ -1208,7 +1206,6 @@ fn a_rider_changes_to_a_watcher_and_back_and_a_watcher_who_rides_pays_the_entry(
     w.online.answer::<StartCompeting>(&competing(None, None, true), 0).expect("scripted");
     w.with(|p| m.start_ride(p));
     w.frames(&mut m, 1);
-    // a rider the service refuses to let watch rides on; one it lets watch starts over as a watcher
     w.online.fail(path::<WatchEvent>(), refusal(LiveEventsError::InvalidEventId), 0);
     w.with(|p| m.switch(p, true, 0));
     w.frames(&mut m, 1);
@@ -1218,7 +1215,6 @@ fn a_rider_changes_to_a_watcher_and_back_and_a_watcher_who_rides_pays_the_entry(
     w.frames(&mut m, 2);
     switched(&mut w, &mut m);
     assert!(m.watch.on && count(&w, path::<EndCompeting>()) == 1, "its run is over for the service");
-    // back again: its entry is paid, and the ride is the restart's
     w.with(|p| m.switch(p, false, 500));
     assert_eq!((w.profile.credits(), count(&w, path::<JoinEvent>())), (4000, 2));
     switched(&mut w, &mut m);

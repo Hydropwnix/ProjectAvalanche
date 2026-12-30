@@ -243,7 +243,6 @@ struct Control<'a> {
     now: u32,
 }
 
-/// The players' choices to watch or to ride that came this frame (`ssx_net_proto::watch`).
 #[derive(Resource, Default)]
 pub struct WatchChoices(pub(super) Vec<(Entity, bool)>);
 
@@ -261,7 +260,6 @@ pub(super) fn take_watch_choices(
         let Ok((rider, placed)) = links.get(link) else { continue };
         let rider = rider.rider().0;
         let Some(s) = instances.by_id_mut(placed.0) else { continue };
-        // (a run given up is no longer checked)
         if s.instance.watch(rider, on)
             && on
             && let Some(inbox) = validation.as_deref_mut()

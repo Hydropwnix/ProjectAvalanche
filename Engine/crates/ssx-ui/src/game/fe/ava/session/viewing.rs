@@ -10,7 +10,6 @@ use crate::game::loc::Localization;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Viewing {
-    /// The title over the card, or, without a card, why nobody is watched.
     pub title: String,
     pub card: Option<Card>,
 }
@@ -25,18 +24,14 @@ pub struct Card {
     pub result: String,
 }
 
-/// Who is watched, as far as the game was told.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Who {
     pub name: String,
-    /// The rider's display name.
     pub character: Option<String>,
-    /// From 1.
     pub level: Option<u8>,
     pub ghost: bool,
 }
 
-/// What the event ranks by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Measure {
     Time,
@@ -69,7 +64,6 @@ impl Measure {
         }
     }
 
-    /// `value`: milliseconds, points or millimetres.
     pub fn text(self, loc: &mut Localization, value: u32) -> String {
         match self {
             Self::Time => loc.race_time(value),
@@ -79,12 +73,10 @@ impl Measure {
     }
 }
 
-/// The name's first two letters or digits, as capitals.
 pub fn initials(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).take(2).flat_map(char::to_uppercase).collect()
 }
 
-/// The rider's name and level, as far as either is known.
 pub fn rider_line(loc: &mut Localization, who: &Who) -> String {
     match (&who.character, who.level) {
         _ if who.ghost => loc.text("TXT_AVA_SPECTATE_CARD_GHOST"),
@@ -95,12 +87,10 @@ pub fn rider_line(loc: &mut Localization, who: &Who) -> String {
 }
 
 impl Viewing {
-    /// Nobody to show a card of: the line that says so (none for an empty one).
     pub fn message(title: String) -> Self {
         Viewing { title, card: None }
     }
 
-    /// The card of `who`: `place` from 1, `result` of a completed run; "N/A" for either that there is none of.
     pub fn of(loc: &mut Localization, who: &Who, measure: Measure, place: Option<u32>, result: Option<u32>) -> Self {
         let none = loc.text("TXT_N_A");
         let card = Card {
@@ -122,18 +112,14 @@ pub enum Camera {
     Free,
 }
 
-/// The controls the bar lists: the camera's in use, for the device last used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Guide {
     pub camera: Camera,
     pub pad: bool,
-    /// A ghost is watched: its playback's controls too; `Some(true)`: it is paused.
     pub ghost: Option<bool>,
-    /// The list is open: its own controls in place of the camera's.
     pub list: bool,
 }
 
-/// The view's bars, one per camera and device (`ava_chat.json`), by the field that shows each, and its width.
 pub const GUIDES: [(&str, Camera, bool, u16); 6] = [
     ("bPadFollow", Camera::Follow, true, 463),
     ("bPadRotate", Camera::Rotate, true, 684),
@@ -143,7 +129,6 @@ pub const GUIDES: [(&str, Camera, bool, u16); 6] = [
     ("bKeysFree", Camera::Free, false, 823),
 ];
 
-/// The playback's controls per device: they go on where the camera's bar ends, `Guide::end`.
 pub const GHOST_GUIDES: [(&str, bool); 2] = [("bPadGhost", true), ("bKeysGhost", false)];
 
 pub const LIST_GUIDES: [(&str, bool); 2] = [("bPadList", true), ("bKeysList", false)];
@@ -157,7 +142,6 @@ impl Guide {
         !self.list && self.ghost.is_some() && self.pad == pad
     }
 
-    /// The width of the camera's bar in the view.
     pub fn end(&self) -> f64 {
         GUIDES.iter().find(|g| (g.1, g.2) == (self.camera, self.pad)).map_or(0.0, |g| f64::from(g.3))
     }
@@ -203,7 +187,6 @@ mod tests {
         assert_eq!((c.name.as_str(), c.initials.as_str(), c.result.as_str()), ("Ridgerunner", "RI", "01:23.45"));
         assert!(c.place.starts_with('2'), "{}", c.place);
         assert_eq!(c.kind, "TXT_AVA_SPECTATE_TIME");
-        // no completed run, a level nobody told
         let who = Who { level: None, ..who };
         let c = Viewing::of(&mut loc, &who, Measure::Distance, None, None).card.expect("a card");
         assert_eq!((c.rider.as_str(), c.place.as_str(), c.result.as_str()), ("Kaori", "TXT_N_A", "TXT_N_A"));

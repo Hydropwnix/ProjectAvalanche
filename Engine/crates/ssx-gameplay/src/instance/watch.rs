@@ -8,7 +8,6 @@ use crate::round::{Role, Run};
 // riders; with a round's start set, everyone who is not one of its riders watches it to its end. The original has no
 // spectator.
 impl Instance {
-    /// The player's choice; whether its part in the instance is another now.
     pub fn watch(&mut self, rider: u16, on: bool) -> bool {
         let Some(m) = self.members.get_mut(&rider) else { return false };
         m.watches = on;

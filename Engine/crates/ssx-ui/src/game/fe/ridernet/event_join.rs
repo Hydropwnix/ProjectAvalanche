@@ -65,7 +65,6 @@ pub struct Joining {
     asked: Option<bool>,
     pub strip: Strip,
     pub event: Option<EventId>,
-    /// The event the player asked to watch on the Events page and its drop, until the equipment screen's join.
     pub watch: Option<(EventId, u32)>,
 }
 

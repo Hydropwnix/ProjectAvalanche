@@ -26,7 +26,6 @@ pub(super) fn controls(
     if spectator.controls != on {
         spectator.controls = on;
     }
-    // (the pause menu brings a hidden UI back for good: a way back for a player who forgot the key)
     if spectator.ui_hidden && ui.fe.as_ref().is_some_and(|fe| fe.game_pause.paused) {
         spectator.ui_hidden = false;
     }
@@ -41,7 +40,6 @@ pub(super) fn hides_ui(spectator: &Spectator, ui: &ssx_ui::game::GameUi) -> bool
         && !ui.values.bool(ssx_ui::game::fe::pause::POPUP_IS_ACTIVE)
 }
 
-/// The bar's controls: the camera's in use, for the device last used.
 pub fn guide(spectator: &Spectator) -> Guide {
     let camera = match spectator.view {
         View::Follow => Camera::Follow,
@@ -51,16 +49,13 @@ pub fn guide(spectator: &Spectator) -> Guide {
     Guide { camera, pad: spectator.pad, ghost: spectator.ghost.map(|p| p.paused), list: spectator.list }
 }
 
-/// What the spectator's list shows.
 pub struct Listed {
-    /// None where no runs are recorded.
     pub top: Option<Vec<Entry>>,
     pub players: Vec<Entry>,
     pub measure: Measure,
     pub watched: Option<Pick>,
 }
 
-/// The list while it is open, filled again each frame by `rows`; what the player chose in it.
 pub fn list(spectator: &mut Spectator, ui: &mut GameUi, rows: impl FnOnce(&mut GameUi) -> Listed) -> Option<Pick> {
     let rows = spectator.list.then(|| rows(ui));
     let shown = &mut ui.fe.as_mut()?.ava.session.standings;

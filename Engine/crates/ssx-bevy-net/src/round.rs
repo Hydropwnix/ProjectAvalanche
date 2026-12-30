@@ -63,7 +63,6 @@ pub struct Rounds {
     /// at which `Ready` goes: the validator's check of the first executions whatever the samples' parity).
     pub handover: Option<NetPose>,
     pub second: Option<NetPose>,
-    /// A freeride player watched: its ride, held at the start, goes by itself once the player rides again.
     watched: bool,
     /// The ride's intro could not be held for this round's start (its last scene ran already): said once.
     unheld_said: bool,
@@ -249,8 +248,6 @@ pub fn track(
     }
 }
 
-/// The player watches from now on: its run is over, and its ride goes back to the start and waits there (one still
-/// before its start waits as it is).
 fn watching_begun(rounds: &mut Rounds, sent: &mut super::send::Sent, ui: &mut GameUiRes, ride: Option<ResMut<Ride>>) {
     rounds.rerun();
     sent.watching();
@@ -477,8 +474,6 @@ pub fn gate(
     }
 }
 
-/// Freeride's start gate: free, but held at the start while the player watches; the ride then goes by itself as soon as
-/// it can.
 fn freeride_gate(rounds: &mut Rounds, ride: &mut Ride) {
     if ride.state.start.is_none() || ride.go_step.is_some() || !(rounds.spectator || rounds.watched) {
         rounds.watched &= rounds.spectator;

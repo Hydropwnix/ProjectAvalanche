@@ -79,7 +79,6 @@ impl LiveEvents {
 
     pub fn entered_event(&self) -> Option<EventId> {
         let r = self.record.as_ref()?;
-        // (a watcher is in the event's chat as its riders are, `watch`)
         (r.joined || self.entered == Some(r.event) || self.watch.on).then_some(r.event)
     }
 

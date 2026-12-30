@@ -68,7 +68,6 @@ pub struct Browser {
     pub restart: bool,
     pub refresher: Option<Refresher>,
     pub flow: Flow,
-    /// The player joins the next server to watch.
     pub watch: bool,
     pub requests: Vec<NetRequest>,
     pub link: Option<ServerAddress>,

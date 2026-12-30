@@ -219,7 +219,6 @@ pub struct NetConnect {
     /// The name the server shows (the name rule; `None`: the settings' name, which the first start's name prompt asks
     /// for when there is none).
     pub name: Option<String>,
-    /// Joined to watch the others (`--spectate`).
     pub watch: bool,
 }
 
@@ -1303,7 +1302,6 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         .add_systems(Last, exit::settle_writers)
         // the photo camera (modcam1): after the UI's poll of its controls and the chase camera's view
         .add_systems(Update, game_level::photo_frame.after(shell_step).after(ssx_bevy_world::camera::chase::follow))
-        // a spectator's camera (the online modes'): whether its keys reach it this frame
         .init_resource::<ssx_bevy_world::camera::spectator::Spectator>()
         .add_systems(Update, spectator::controls.before(ssx_bevy_world::camera::spectator::drive))
         .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end });

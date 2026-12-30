@@ -12,7 +12,6 @@ use ssx_physics::surface::{self, AMBIENT_OCCLUSION, ICE, POWDER, ROCK, SNOW_COVE
 use super::spray::SprayInputs;
 use crate::camera::spectator::Spectator;
 
-/// A drawn rider with a spray, by the pool that holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rider {
     Bot(usize),
@@ -20,17 +19,12 @@ pub(super) enum Rider {
     Streamed(usize),
 }
 
-/// Another rider has to be this much nearer than the one whose spray is drawn in full.
 const NEARER: f32 = 0.7;
 const RAY_UP: f32 = 1.0;
 const RAY_LENGTH: f32 = 4.0;
-/// `INT_GroundContact`'s bit of a pose's packed velocity.
 const GRINDING: u32 = 0x4000_0000;
-/// The least snow under the board that its spray on ice is worked out from.
 const LEAST_COVERAGE: f32 = 0.05;
 
-/// A pose's spray without what its packing adds: 10 bits a side of ±1.5, cut down to the step below, made a board that
-/// only runs straight throw snow all the time.
 fn carving(pose: &GhostPose) -> Vec3 {
     let step = CARVING_RANGE / 512.0;
     Vec3::from_array(pose.snow_spray_carving.map(|v| {
@@ -39,7 +33,6 @@ fn carving(pose: &GhostPose) -> Vec3 {
     }))
 }
 
-/// The rider watched, by its place; in the free camera the nearest one.
 pub(super) fn choose(
     now: Option<Rider>,
     spectator: &Spectator,
@@ -70,7 +63,6 @@ pub(super) fn choose(
     }
 }
 
-/// The snow, ice or rock under `pose`, as the rider's own probe reads it; the console's air values off the ground.
 fn under(pose: &GhostPose, collision: &CollisionWorld) -> Weights {
     let from = Vec3::from_array(pose.trajectory_position) + Vec3::Y * RAY_UP;
     let hit = Some(from)
@@ -79,7 +71,6 @@ fn under(pose: &GhostPose, collision: &CollisionWorld) -> Weights {
     hit.map_or_else(surface::no_contact_weights, |h| collision.surface_weights(h.cluster, h.tri, h.bary, h.normal.y))
 }
 
-/// What the player's spray goes by, from a sent pose and the ground under it.
 pub(super) fn inputs(pose: &GhostPose, collision: &CollisionWorld) -> SprayInputs {
     of(pose, &under(pose, collision))
 }
@@ -88,7 +79,6 @@ fn of(pose: &GhostPose, w: &Weights) -> SprayInputs {
     let bot = SprayInputs { snow_spray: carving(pose), ..super::update::bot_spray_inputs(pose) };
     let ice = if pose.snow_coverage > LEAST_COVERAGE { w[ICE].clamp(0.0, 1.0) / pose.snow_coverage } else { 0.0 };
     SprayInputs {
-        // (a pose holds the spray's part on snow alone)
         ice_spray: bot.snow_spray * ice,
         depth_below_snow: pose.depth_below_snow,
         grinding: pose.velocity_code & GRINDING != 0,

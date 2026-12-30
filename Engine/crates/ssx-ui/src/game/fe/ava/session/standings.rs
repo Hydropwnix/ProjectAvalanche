@@ -15,21 +15,17 @@ pub const OPEN: &str = "ava_standings_open";
 pub const CLOSE: &str = "ava_standings_close";
 
 pub const RUNS: usize = 3;
-/// The view's rows of players; more of them scroll.
 pub const ROWS: usize = 7;
-/// A row's height in the view: the list stands on the watched rider's card, so fewer rows bring it down.
 const ROW_HEIGHT: f64 = 36.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
-    /// A recorded run, by its ghost.
     Run(i32),
     Rider(u32),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
-    /// None: a row that cannot be watched (a run without a recording).
     pub pick: Option<Pick>,
     pub place: String,
     pub name: String,
@@ -39,14 +35,11 @@ pub struct Entry {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Standings {
-    /// The best runs, the best first; none where no runs are recorded.
     top: Option<Vec<Entry>>,
     players: Vec<Entry>,
-    /// The results' column title.
     label: &'static str,
     watched: Option<Pick>,
     focus: Option<Pick>,
-    /// Where the focus was among the rows that can be picked, for one that is gone.
     at: usize,
     first: usize,
 }
@@ -85,10 +78,8 @@ impl Standings {
 
 const TEXTS: [&str; 5] = ["Place", "Tile", "Name", "Rider", "Result"];
 const FLAGS: [&str; 3] = ["", "On", "At"];
-// (the row with the focus is dark on the mock-up's cyan bar)
 const FOCUS_COLOR: &str = "#04151C";
 
-/// The list's view: it is up while the spectator has the list open.
 #[derive(Default)]
 pub struct Shown {
     up: bool,
@@ -109,7 +100,6 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
         v.up = !v.up;
         env.nav_events.push(if v.up { OPEN } else { CLOSE }.into());
     }
-    // (the last rows stay while the view leaves)
     if let Some(list) = list
         && *list != v.list
     {
@@ -162,7 +152,6 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     let free = ROWS.saturating_sub(count);
     let _ = cx.set_member(&o, "listDown", Value::Number(free as f64 * ROW_HEIGHT));
     for k in 0..RUNS {
-        // (a place nobody has yet keeps its row)
         let empty = Entry { place: (k + 1).to_string(), name: "-".into(), ..Entry::default() };
         let entry = s.top.as_ref().map(|t| t.get(k).unwrap_or(&empty));
         row(cx, &o, &format!("run{k}"), entry, s);

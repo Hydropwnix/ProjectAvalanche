@@ -401,11 +401,9 @@ fn a_rider_who_chooses_to_watch_gives_its_run_up_and_rides_again_only_in_a_later
     let row = i.standings().iter().find(|r| r.rider == 1).expect("its row stays");
     assert_eq!(row.state, StandingState::Left);
     assert_eq!(i.state(), InstanceState::Running, "the others race on");
-    // a round under way takes no rider: neither one that left it nor one that came late
     i.admit(4).unwrap();
     assert!(!i.watch(1, false) && i.spectates(1) && !i.watches(1));
     assert!(!i.watch(4, false) && i.spectates(4));
-    // rider 2 watches from here on; the others' next round
     assert!(i.watch(2, true));
     assert!(i.end_round(0, t + 300));
     until(&mut i, t + 301, 200, InstanceState::Lobby);

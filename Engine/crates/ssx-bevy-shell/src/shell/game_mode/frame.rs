@@ -516,7 +516,6 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     // the UI draws nothing while the movie manager holds a movie (0x8237E650, 0x823F93F8), nor while the port's photo
     // camera is open over the pause (`game_level::photo`; its PORT(choice) is at `game_level::photo::Bounds::about`)
-    // nor for a spectator who hid it
     sc.hidden = ui.fe.as_ref().is_some_and(|fe| fe.movie_queued() || fe.ava.photo.is_open())
         || super::spectator::hides_ui(&f.spectator, &ui);
     // the Project Avalanche intro over the boot, after the update (`intro.rs`)

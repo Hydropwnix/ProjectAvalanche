@@ -13,7 +13,6 @@ pub fn request(on: bool) -> ScriptItem {
     ScriptItem { package: None, body }
 }
 
-/// The choice an item of a client carries; none for any other item.
 pub fn choice(item: &ScriptItem) -> Option<bool> {
     match &item.body {
         ScriptBody::Event { name, args, .. } if item.package.is_none() && name == NAME => match args[..] {

@@ -497,7 +497,6 @@ impl GhostLatches {
     }
 }
 
-/// Where the rewind of a watched ghost stops, s.
 const WATCH_START_S: f32 = 1e-3;
 
 #[derive(Clone, Debug, Default)]
@@ -512,7 +511,6 @@ pub struct BotRace {
     /// PORT(choice): a Global Event's watcher plays the event's ghost with no race of its own (`watch_ghosts`): the
     /// racers run on the step's time, not the race clock's. The console's game has no spectator.
     pub watcher: bool,
-    /// The watcher's rate of the recording: 1 as it was ridden, 0 stopped, below 0 backwards.
     pub watch_rate: f32,
     pub ready_gate: bool,
     pub explore_mode: bool,
@@ -747,7 +745,6 @@ impl BotRace {
             let before = b.clock.seconds;
             b.clock.advance(speed, feed_dt_s);
             if self.watcher && feed_dt_s < 0.0 {
-                // (a pose needs two samples: a time past the first one)
                 b.clock.seconds = b.clock.seconds.max(WATCH_START_S);
                 b.play_again();
             }
@@ -805,7 +802,6 @@ impl BotRace {
         self.watcher
     }
 
-    /// A watcher's ghost from its recording's start (`on`), or the racers as before any race (`!on`).
     pub fn watch_ghosts(&mut self, on: bool) {
         (self.watcher, self.running, self.watch_rate) = (on, on, 1.0);
         if !on {

@@ -89,7 +89,6 @@ impl LevelGame {
             }
             (None, _) => info!("level: the Global Event's leader's ghost {} did not load: no racer", ghost.get()),
         }
-        // (a watcher's ghost, `watch`: no start waits for it, so no ping follows it)
         if ui.live_events.watch.on {
             return;
         }

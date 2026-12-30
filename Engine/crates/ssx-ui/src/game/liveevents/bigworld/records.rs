@@ -85,7 +85,6 @@ pub struct Record {
     pub sender: u32,
     pub user: u64,
     pub word: u32,
-    /// The rider's level, from 1, when its game told it.
     pub level: Option<u8>,
     pub name: Vec<u8>,
     pub name_flags: u8,
