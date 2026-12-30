@@ -19,18 +19,20 @@ const METRICS: (i16, i16) = (959, 256);
 
 fn library(layout: &Layout) -> Library {
     let mut lib = ssx_gfx::testkit::empty_lib();
-    let name = layout.symbols.iter().flat_map(|s| &s.children).find_map(|c| match &c.kind {
+    let names = layout.symbols.iter().flat_map(|s| &s.children).filter_map(|c| match &c.kind {
         crate::author::ChildKind::Text(t) => Some(t.font.clone()),
         _ => None,
     });
-    let font = Font {
+    let names: std::collections::BTreeSet<_> = names.collect();
+    assert!(!names.is_empty(), "a text");
+    let font = |name| Font {
         version: 3,
         id: 1,
         flags: Font::WIDE_CODES,
         language: 0,
-        name: name.expect("a text"),
-        glyphs: vec![Shape::default()],
-        codes: vec![u16::from(b'A')],
+        name,
+        glyphs: (b' '..=b'~').map(|_| Shape::default()).collect(),
+        codes: (b' '..=b'~').map(u16::from).collect(),
         layout: Some(FontLayout {
             ascent: METRICS.0 * 20,
             descent: METRICS.1 * 20,
@@ -51,12 +53,28 @@ fn library(layout: &Layout) -> Library {
         background: None,
         swf_name: "gfxfontlib".into(),
         root: Arc::new(TimelineDef { movie: id, id: 0, frames: vec![FrameDef::default()] }),
-        chars: HashMap::from([(1, Character::Font(Arc::new(font)))]),
+        chars: (1..).zip(names).map(|(i, name)| (i, Character::Font(Arc::new(font(name))))).collect(),
         exports: HashMap::new(),
         imports: HashMap::new(),
         scaling_grids: HashMap::new(),
     });
     lib.load_font_library("na").expect("the font library");
+    let id = lib.movies().len();
+    let sprite = TimelineDef { movie: id, id: 1, frames: vec![FrameDef::default()] };
+    lib.insert_movie(MovieDef {
+        path: "components/buttoncallout.gfx".into(),
+        dir: "components/".into(),
+        version: 8,
+        frame_rate: 30.0,
+        stage: RectF::new(0.0, 0.0, 100.0, 100.0),
+        background: None,
+        swf_name: "ButtonCallout".into(),
+        root: Arc::new(TimelineDef { movie: id, id: 0, frames: vec![FrameDef::default()] }),
+        chars: HashMap::from([(1, Character::Sprite(Arc::new(sprite)))]),
+        exports: HashMap::from([("components.ButtonCallout".into(), 1)]),
+        imports: HashMap::new(),
+        scaling_grids: HashMap::new(),
+    });
     lib
 }
 
