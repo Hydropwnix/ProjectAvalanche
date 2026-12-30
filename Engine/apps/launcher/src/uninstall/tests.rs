@@ -189,3 +189,20 @@ fn the_answer_the_uninstaller_reads() {
     let more = format!("game_data={}\ngame_data_bytes={data}\n", plain("app/GameData"));
     assert_eq!(said(&s.at("app")), first + &more);
 }
+
+#[test]
+fn setups_links_are_the_players_choice() {
+    let s = Scratch::new("choice");
+    let settings =
+        || serde_json::from_str::<serde_json::Value>(&fs::read_to_string(s.at("app/settings.json")).unwrap());
+    assert_eq!(keep_choice(&s.at("app"), true), Ok("the choice stands".into()));
+    assert!(!s.at("app").exists(), "the default needs no file");
+    keep_choice(&s.at("app"), false).unwrap();
+    assert_eq!(settings().unwrap(), serde_json::json!({ "game_links": false }));
+    s.put("app/settings.json", r#"{"vsync": false, "game_links": false}"#);
+    keep_choice(&s.at("app"), true).unwrap();
+    assert_eq!(settings().unwrap(), serde_json::json!({ "vsync": false, "game_links": true }));
+    s.put("app/settings.json", "{ broken");
+    assert!(keep_choice(&s.at("app"), true).is_err());
+    assert_eq!(fs::read_to_string(s.at("app/settings.json")).unwrap(), "{ broken", "left as it was");
+}

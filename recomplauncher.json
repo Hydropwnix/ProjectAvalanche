@@ -3,6 +3,7 @@
   "format": 1,
   "name": "Project Avalanche",
   "repo": "MnkyArts/ProjectAvalanche",
+  "handles_discord_presence": true,
   "inputs": [
     {
       "id": "game",
@@ -21,7 +22,7 @@
     "program": ["Project Avalanche.exe", "project-avalanche"],
     "args": ["--play"]
   },
-  "system": { "linux": { "glibc": "2.39" } },
+  "system": { "linux": { "glibc": "2.39", "minimum": { "gpu": "A GPU with a Vulkan driver" } } },
   "saves": ["{data}/Profiles"],
   "config": [{ "id": "main", "format": "json", "file": [{ "path": "{data}/settings.json" }] }],
   "settings": [
@@ -124,17 +125,6 @@
         { "label": "SMAA Ultra", "set": { "anti_aliasing": "\"SmaaUltra\"" } }
       ],
       "defaults": { "anti_aliasing": "\"Fxaa\"" }
-    },
-    {
-      "id": "boot_movie",
-      "label": "Boot movie",
-      "group": "Game",
-      "help": "The movie the game starts with.",
-      "choices": [
-        { "label": "Every start", "set": { "boot_movie": "\"EveryStart\"" } },
-        { "label": "Skip", "set": { "boot_movie": "\"Skip\"" } }
-      ],
-      "defaults": { "boot_movie": "\"EveryStart\"" }
     },
     {
       "id": "discord_presence",

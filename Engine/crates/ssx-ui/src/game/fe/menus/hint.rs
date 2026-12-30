@@ -5,7 +5,7 @@ use ssx_formats::attrib::Value as AttribValue;
 use ssx_formats::attrib::collection::FieldData;
 use ssx_formats::attrib::fnv1;
 
-use ssx_assets::port_options::ButtonIcons;
+use ssx_config::port_options::ButtonIcons;
 
 use crate::game::fe::loading::AttribDb;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd};
@@ -261,9 +261,9 @@ pub fn reset(fe: &mut FrontEnd) {
 
 pub fn tutorial_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionParam) {
     match action {
-        "A_GameHintTutorial" if param.number as i32 == 1 => env.nav_events.push("hint_enable".into()),
-        "A_GamePopupObjective" => fe.go_to_screen(env, 0x3E),
-        "A_GamePopupNone" => fe.go_to_screen(env, 0x37),
+        "HintTutorial" if param.number as i32 == 1 => env.nav_events.push("hint_enable".into()),
+        "PopupObjective" => fe.go_to_screen(env, 0x3E),
+        "PopupNone" => fe.go_to_screen(env, 0x37),
         "A_GameLevelUp" => {
             fe.note("message 0x563736F1 (the levelling hint)");
             show(fe, env, LEVEL_UP_HINT, false);

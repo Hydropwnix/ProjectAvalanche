@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct NodeInst {
     pub node: usize,
     pub subject: Option<Box<dyn Controller>>,
@@ -11,6 +12,7 @@ pub struct NodeInst {
 
 static NODE_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+#[derive(Clone)]
 pub struct SfInst {
     pub ctrl: CtrlId,
     pub current: Box<NodeInst>,
@@ -271,17 +273,28 @@ impl SfInst {
         flow(env, self.ctrl).transition_as_blend_slave || !self.exited
     }
 
-    fn take(&mut self, env: &Env, gs: &mut GameState, t: usize, window_blend: Option<BlendId>) {
+    fn take(&mut self, env: &Env, gs: &mut GameState, chain: &[usize]) {
         let sf = flow(env, self.ctrl);
-        let tr = &sf.transitions[t];
+        let Some(&last) = chain.last() else { return };
+        let tr = &sf.transitions[last];
+        let window_blend = || self.current.windows(env, sf, tr.window.as_ref()?).into_iter().next()?.blend;
+        let blend = tr
+            .override_blend
+            .or_else(window_blend)
+            .map(|b| env.g.blends[b].clone())
+            .unwrap_or_else(Blend::default_transition);
         if !self.exited {
             self.current.exit(env, gs);
         }
-        let blend = tr
-            .override_blend
-            .or(window_blend)
-            .map(|b| env.g.blends[b].clone())
-            .unwrap_or_else(Blend::default_transition);
+        for link in chain.iter().map(|&c| &sf.transitions[c]) {
+            let (from, to) = (&sf.nodes[link.from], &sf.nodes[link.to]);
+            let read = [&from.active_signals, &link.cond_true, &link.cond_false, &to.entry_true, &to.entry_false];
+            for &s in read.into_iter().flatten().filter(|&&s| env.g.signals[s].trigger) {
+                gs.set(s, 0.0);
+            }
+            gs.transition_tags.extend(link.game_tags.iter().cloned());
+            self.taken.push(link.name.clone());
+        }
         let mut next = NodeInst::new(env, gs, sf, tr.to);
         let old_time = self.current.time();
         if let Some(s) = &mut next.subject {
@@ -297,20 +310,7 @@ impl SfInst {
                 }
             }
         }
-        let consumed: Vec<SigId> = sf.nodes[tr.from]
-            .active_signals
-            .iter()
-            .chain(&tr.cond_true)
-            .chain(&tr.cond_false)
-            .chain(&sf.nodes[tr.to].entry_true)
-            .chain(&sf.nodes[tr.to].entry_false)
-            .copied()
-            .filter(|&s| env.g.signals[s].trigger)
-            .collect();
-        for s in consumed {
-            gs.set(s, 0.0);
-        }
-        for &s in &sf.nodes[tr.to].active_signals {
+        for &s in &next.active {
             gs.set(s, 1.0);
         }
         let prev = std::mem::replace(&mut self.current, Box::new(next));
@@ -319,12 +319,13 @@ impl SfInst {
         if self.exited {
             self.current.exit(env, gs);
         }
-        gs.transition_tags.extend(tr.game_tags.iter().cloned());
-        self.taken.push(tr.name.clone());
     }
 }
 
 impl Controller for SfInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, mut dt: f32) {
         self.taken.clear();
         let first = std::mem::replace(&mut self.first, false);
@@ -350,16 +351,7 @@ impl Controller for SfInst {
                 parts = Some(parts.map_or(d, |p| Delta::accumulate(p, d, env.physics)));
             }
             let chain = conduit_chain(env, sf, tr, gs);
-            let blends: Vec<Option<BlendId>> = chain
-                .iter()
-                .map(|&c| {
-                    let kind = sf.transitions[c].window.as_ref()?;
-                    self.current.windows(env, sf, kind).into_iter().next()?.blend
-                })
-                .collect();
-            for (&link, blend) in chain.iter().zip(blends) {
-                self.take(env, gs, link, blend);
-            }
+            self.take(env, gs, &chain);
         }
         if !advanced || dt > 0.001 {
             self.current.update(env, gs, dt);
@@ -431,3 +423,6 @@ impl SfInst {
         flow(env, self.ctrl).nodes[self.current.node].name.clone()
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -12,7 +12,7 @@ none of its data.
 
 Generated from Cargo.lock by Engine/tools/notices/notices.py; do not edit by hand.
 
-517 packages.
+498 packages.
 
 ====================================================================================================
 INDEX
@@ -40,6 +40,7 @@ anstyle-query 1.1.5 — MIT
 anstyle-wincon 3.0.11 — MIT
 anyhow 1.0.104 — MIT
 approx 0.5.1 — Apache-2.0
+arboard 3.6.1 — MIT
 arrayref 0.3.9 — BSD-2-Clause
 arrayvec 0.7.8 — MIT
 as-raw-xcb-connection 1.0.1 — MIT
@@ -57,17 +58,13 @@ atomic-waker 1.1.2 — MIT
 atomicow 1.2.0 — MIT
 atomig 0.4.3 — MIT
 atomig-macro 0.4.0 — MIT
-base64 0.23.1 — MIT
 bcdec_rs 0.2.0 — MIT
 bevy 0.20.0 — MIT
 bevy_a11y 0.20.0 — MIT
-bevy_animation 0.20.0 — MIT
-bevy_animation_macros 0.20.0 — MIT
 bevy_anti_alias 0.20.0 — MIT
 bevy_app 0.20.0 — MIT
 bevy_asset 0.20.0 — MIT
 bevy_asset_macros 0.20.0 — MIT
-bevy_audio 0.20.0 — MIT
 bevy_camera 0.20.0 — MIT
 bevy_clipboard 0.20.0 — MIT
 bevy_color 0.20.0 — MIT
@@ -85,7 +82,6 @@ bevy_gilrs 0.20.0 — MIT
 bevy_gizmos 0.20.0 — MIT
 bevy_gizmos_macros 0.20.0 — MIT
 bevy_gizmos_render 0.20.0 — MIT
-bevy_gltf 0.20.0 — MIT
 bevy_image 0.20.0 — MIT
 bevy_input 0.20.0 — MIT
 bevy_input_focus 0.20.0 — MIT
@@ -99,38 +95,29 @@ bevy_math 0.20.0 — MIT
 bevy_mesh 0.20.0 — MIT
 bevy_mikktspace 1.0.0 — Zlib AND MIT
 bevy_pbr 0.20.0 — MIT
-bevy_picking 0.20.0 — MIT
 bevy_platform 0.20.0 — MIT
-bevy_post_process 0.20.0 — MIT
 bevy_ptr 0.20.0 — MIT
 bevy_reflect 0.20.0 — MIT
 bevy_reflect_derive 0.20.0 — MIT
 bevy_render 0.20.0 — MIT
 bevy_render_macros 0.20.0 — MIT
-bevy_scene 0.20.0 — MIT
-bevy_scene_macros 0.20.0 — MIT
 bevy_shader 0.20.0 — MIT
 bevy_shape 0.20.0 — MIT
 bevy_sprite 0.20.0 — MIT
 bevy_sprite_render 0.20.0 — MIT
-bevy_state 0.20.0 — MIT
-bevy_state_macros 0.20.0 — MIT
 bevy_tasks 0.20.0 — MIT
 bevy_text 0.20.0 — MIT
 bevy_time 0.20.0 — MIT
 bevy_transform 0.20.0 — MIT
 bevy_ui 0.20.0 — MIT
 bevy_ui_render 0.20.0 — MIT
-bevy_ui_widgets 0.20.0 — MIT
 bevy_utils 0.20.0 — MIT
 bevy_window 0.20.0 — MIT
 bevy_winit 0.20.0 — MIT
-bevy_world_serialization 0.20.0 — MIT
 bit-set 0.10.0 — MIT
 bit-vec 0.9.1 — MIT
 bit_field 0.10.3 — MIT
 bitflags 2.13.2 — MIT
-bitvec 1.1.1 — MIT
 blake2 0.10.6 — MIT
 blake3 1.8.7 — Apache-2.0
 block-buffer 0.10.4 — MIT
@@ -154,6 +141,7 @@ clap 4.6.7 — MIT
 clap_builder 4.6.7 — MIT
 clap_derive 4.6.7 — MIT
 clap_lex 1.1.1 — MIT
+clipboard-win 5.4.3 — BSL-1.0
 codespan-reporting 0.13.1 — Apache-2.0
 colorchoice 1.0.5 — MIT
 concurrent-queue 2.5.0 — MIT
@@ -196,6 +184,7 @@ encase_derive 0.12.1 — MIT-0
 encase_derive_impl 0.12.1 — MIT-0
 equivalent 1.0.2 — MIT
 erased-serde 0.4.10 — MIT
+error-code 3.4.0 — BSL-1.0
 euclid 0.22.14 — MIT
 event-listener 5.4.2 — MIT
 event-listener-strategy 0.5.4 — MIT
@@ -211,7 +200,6 @@ foldhash 0.2.0 — Zlib
 font-types 0.12.6 — MIT
 fontique 0.11.1 — MIT
 fs-set-times 0.20.3 — MIT
-funty 2.0.0 — MIT
 futures-core 0.3.34 — MIT
 futures-io 0.3.34 — MIT
 futures-lite 2.6.1 — MIT
@@ -227,7 +215,6 @@ gilrs 0.11.2 — MIT
 gilrs-core 0.6.8 — MIT
 glam 0.33.12 — MIT
 glob 0.3.4 — MIT
-gltf 1.4.1 — MIT
 gltf-derive 1.4.1 — MIT
 gltf-json 1.4.1 — MIT
 gpu-allocator 0.28.0 — MIT
@@ -271,7 +258,6 @@ ktx2 0.5.0 — Apache-2.0
 lalrpop-util 0.23.2 — MIT
 lazy_static 1.5.1 — MIT
 lebe 0.5.3 — BSD-3-Clause
-lewton 0.10.2 — MIT
 lexical 7.0.5 — MIT
 lexical-core 1.0.6 — MIT
 lexical-parse-float 1.0.6 — MIT
@@ -307,21 +293,19 @@ mutants 0.0.3 — MIT
 naga 30.0.1 — MIT
 naga-types 30.0.1 — MIT
 nix 0.31.3 — MIT
+nom 8.0.0 — MIT
 nonmax 0.5.5 — MIT
 ntapi 0.4.3 — MIT
 nu-ansi-term 0.50.3 — MIT
-num-bigint 0.4.8 — MIT
 num-complex 0.4.6 — MIT
-num-integer 0.1.47 — MIT
-num-rational 0.4.2 — MIT
 num-traits 0.2.19 — MIT
 offset-allocator 0.2.0 — MIT
-ogg 0.8.0 — BSD-3-Clause
 once_cell 1.21.4 — MIT
 once_cell_polyfill 1.70.2 — MIT
 opaque-debug 0.3.1 — MIT
 ordered-float 2.10.1 — MIT
 ordered-float 5.5.0 — MIT
+os_pipe 1.2.3 — MIT
 owned_ttf_parser 0.25.1 — Apache-2.0
 parking 2.2.1 — MIT
 parking_lot 0.12.5 — MIT
@@ -347,7 +331,6 @@ pxfm 0.1.30 — Apache-2.0
 quick-error 2.0.1 — MIT
 quick-xml 0.41.0 — MIT
 quote 1.0.47 — MIT
-radium 0.7.0 — MIT
 radsort 0.1.1 — MIT
 rand 0.10.3 — MIT
 rand_core 0.10.1 — MIT
@@ -364,7 +347,6 @@ regex-automata 0.4.18 — MIT
 regex-lite 0.1.9 — MIT
 regex-syntax 0.8.11 — MIT
 renderdoc-sys 1.1.0 — MIT
-rodio 0.22.2 — MIT
 ron 0.12.2 — MIT
 rustc-hash 1.1.0 — MIT
 rustc-hash 2.1.3 — MIT
@@ -424,7 +406,6 @@ synstructure 0.14.0 — MIT
 sys-locale 0.3.2 — MIT
 sysinfo 0.39.6 — MIT
 taffy 0.14.0 — MIT
-tap 1.0.1 — MIT
 texpresso 2.0.2 — MIT
 thiserror 1.0.69 — MIT
 thiserror 2.0.21 — MIT
@@ -434,7 +415,6 @@ thread_local 1.1.10 — MIT
 tiny-skia 0.11.4 — BSD-3-Clause
 tiny-skia-path 0.11.4 — BSD-3-Clause
 tinystr 0.8.4 — Unicode-3.0
-tinyvec 1.13.3 — MIT
 to_method 1.1.0 — CC0-1.0
 toml 1.1.8+spec-1.1.0 — MIT
 toml_datetime 1.1.2+spec-1.1.0 — MIT
@@ -446,6 +426,7 @@ tracing-attributes 0.1.31 — MIT
 tracing-core 0.1.36 — MIT
 tracing-log 0.2.0 — MIT
 tracing-subscriber 0.3.23 — MIT
+tree_magic_mini 3.2.2 — MIT
 ttf-parser 0.25.1 — MIT
 twox-hash 2.1.4 — MIT
 typeid 1.0.3 — MIT
@@ -506,8 +487,8 @@ windows_x86_64_msvc 0.53.1 — MIT
 winit 0.30.13 — Apache-2.0
 winnow 1.0.4 — MIT
 winx 0.36.4 — Apache-2.0 WITH LLVM-exception
+wl-clipboard-rs 0.9.4 — MIT
 writeable 0.6.4 — Unicode-3.0
-wyz 0.5.1 — MIT
 x11-dl 2.21.0 — MIT
 x11rb 0.13.2 — MIT
 x11rb-protocol 0.13.2 — MIT
@@ -561,7 +542,7 @@ Repository: https://github.com/alexheretic/ab-glyph
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: The AccessKit contributors
 Repository: https://github.com/AccessKit/accesskit
-[the standard MIT text (the package ships none): shared text 42]
+[the standard MIT text (the package ships none): shared text 41]
 
 ----------------------------------------------------------------------------------------------------
 --- accesskit_consumer 0.38.0 ---
@@ -569,7 +550,7 @@ Repository: https://github.com/AccessKit/accesskit
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: The AccessKit contributors
 Repository: https://github.com/AccessKit/accesskit
-[the standard MIT text (the package ships none): shared text 42]
+[the standard MIT text (the package ships none): shared text 41]
 
 ----------------------------------------------------------------------------------------------------
 --- accesskit_windows 0.34.0 ---
@@ -577,7 +558,7 @@ Repository: https://github.com/AccessKit/accesskit
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: The AccessKit contributors
 Repository: https://github.com/AccessKit/accesskit
-[the standard MIT text (the package ships none): shared text 42]
+[the standard MIT text (the package ships none): shared text 41]
 
 ----------------------------------------------------------------------------------------------------
 --- accesskit_winit 0.33.2 ---
@@ -924,7 +905,7 @@ DEALINGS IN THE SOFTWARE.
 License: Unlicense OR MIT (used: MIT)
 Authors: Andrew Gallant <jamslam@gmail.com>
 Repository: https://github.com/BurntSushi/aho-corasick
-[COPYING: shared text 47]
+[COPYING: shared text 46]
 [LICENSE-MIT: shared text 30]
 [UNLICENSE: shared text 31]
 
@@ -1044,7 +1025,7 @@ at your option.
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/rust-lang/annotate-snippets-rs
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -1103,6 +1084,36 @@ License: Apache-2.0 (used: Apache-2.0)
 Authors: Brendan Zabarauskas <bjzaba@yahoo.com.au>
 Repository: https://github.com/brendanzab/approx
 [LICENSE: shared text 1]
+
+----------------------------------------------------------------------------------------------------
+--- arboard 3.6.1 ---
+----------------------------------------------------------------------------------------------------
+License: MIT OR Apache-2.0 (used: MIT)
+Repository: https://github.com/1Password/arboard
+[LICENSE-APACHE.txt: shared text 2]
+
+[LICENSE-MIT.txt]
+MIT License
+
+Copyright (c) 2022 The Arboard contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
 --- arrayref 0.3.9 ---
@@ -1661,7 +1672,7 @@ Authors: Stjepan Glavina <stjepang@gmail.com>, Contributors to futures-rs
 Repository: https://github.com/smol-rs/atomic-waker
 [LICENSE-APACHE: shared text 1]
 [LICENSE-MIT: shared text 3]
-[LICENSE-THIRD-PARTY: shared text 48]
+[LICENSE-THIRD-PARTY: shared text 47]
 
 ----------------------------------------------------------------------------------------------------
 --- atomicow 1.2.0 ---
@@ -1741,37 +1752,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
---- base64 0.23.1 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Authors: Marshall Pierce <marshall@mpierce.org>
-Repository: https://github.com/marshallpierce/rust-base64
-[LICENSE-APACHE: shared text 1]
-
-[LICENSE-MIT]
-The MIT License (MIT)
-
-Copyright (c) 2025 Alice Maz, Marshall Pierce
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
 --- bcdec_rs 0.2.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT (used: MIT)
@@ -1822,21 +1802,6 @@ Repository: https://github.com/bevyengine/bevy
 [LICENSE-MIT: shared text 4]
 
 ----------------------------------------------------------------------------------------------------
---- bevy_animation 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
---- bevy_animation_macros 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
 --- bevy_anti_alias 0.20.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -1862,14 +1827,6 @@ Repository: https://github.com/bevyengine/bevy
 
 ----------------------------------------------------------------------------------------------------
 --- bevy_asset_macros 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
---- bevy_audio 0.20.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/bevyengine/bevy
@@ -2004,14 +1961,6 @@ Repository: https://github.com/bevyengine/bevy
 
 ----------------------------------------------------------------------------------------------------
 --- bevy_gizmos_render 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
---- bevy_gltf 0.20.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/bevyengine/bevy
@@ -2169,23 +2118,7 @@ Repository: https://github.com/bevyengine/bevy
 [LICENSE-MIT: shared text 4]
 
 ----------------------------------------------------------------------------------------------------
---- bevy_picking 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
 --- bevy_platform 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
---- bevy_post_process 0.20.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/bevyengine/bevy
@@ -2233,21 +2166,6 @@ Repository: https://github.com/bevyengine/bevy
 [LICENSE-MIT: shared text 4]
 
 ----------------------------------------------------------------------------------------------------
---- bevy_scene 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
---- bevy_scene_macros 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[the standard MIT text (the package ships none): shared text 14]
-
-----------------------------------------------------------------------------------------------------
 --- bevy_shader 0.20.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -2276,21 +2194,6 @@ Repository: https://github.com/bevyengine/bevy
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
---- bevy_state 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
---- bevy_state_macros 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
 [LICENSE-APACHE: shared text 2]
 [LICENSE-MIT: shared text 4]
 
@@ -2343,14 +2246,6 @@ Repository: https://github.com/bevyengine/bevy
 [LICENSE-MIT: shared text 4]
 
 ----------------------------------------------------------------------------------------------------
---- bevy_ui_widgets 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
 --- bevy_utils 0.20.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -2368,14 +2263,6 @@ Repository: https://github.com/bevyengine/bevy
 
 ----------------------------------------------------------------------------------------------------
 --- bevy_winit 0.20.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/bevyengine/bevy
-[LICENSE-APACHE: shared text 2]
-[LICENSE-MIT: shared text 4]
-
-----------------------------------------------------------------------------------------------------
---- bevy_world_serialization 0.20.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/bevyengine/bevy
@@ -2490,14 +2377,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rust Project Developers
 Repository: https://github.com/bitflags/bitflags
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
-
-----------------------------------------------------------------------------------------------------
---- bitvec 1.1.1 ---
-----------------------------------------------------------------------------------------------------
-License: MIT (used: MIT)
-Repository: https://github.com/bitvecto-rs/bitvec
-[LICENSE.txt: shared text 67]
+[LICENSE-MIT: shared text 13]
 
 ----------------------------------------------------------------------------------------------------
 --- blake2 0.10.6 ---
@@ -3092,8 +2972,8 @@ License: Zlib OR Apache-2.0 OR MIT (used: MIT)
 Authors: Lokathor <zefria@gmail.com>
 Repository: https://github.com/Lokathor/bytemuck
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 68]
-[LICENSE-ZLIB: shared text 38]
+[LICENSE-MIT: shared text 67]
+[LICENSE-ZLIB: shared text 57]
 
 ----------------------------------------------------------------------------------------------------
 --- bytemuck_derive 1.12.1 ---
@@ -3102,8 +2982,8 @@ License: Zlib OR Apache-2.0 OR MIT (used: MIT)
 Authors: Lokathor <zefria@gmail.com>
 Repository: https://github.com/Lokathor/bytemuck
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 68]
-[LICENSE-ZLIB: shared text 38]
+[LICENSE-MIT: shared text 67]
+[LICENSE-ZLIB: shared text 57]
 
 ----------------------------------------------------------------------------------------------------
 --- byteorder 1.5.0 ---
@@ -3111,7 +2991,7 @@ Repository: https://github.com/Lokathor/bytemuck
 License: Unlicense OR MIT (used: MIT)
 Authors: Andrew Gallant <jamslam@gmail.com>
 Repository: https://github.com/BurntSushi/byteorder
-[COPYING: shared text 47]
+[COPYING: shared text 46]
 [LICENSE-MIT: shared text 30]
 [UNLICENSE: shared text 31]
 
@@ -3129,7 +3009,7 @@ Repository: https://github.com/image-rs/byteorder-lite
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/Smithay/calloop
-[LICENSE.txt: shared text 56]
+[LICENSE.txt: shared text 55]
 
 ----------------------------------------------------------------------------------------------------
 --- calloop-wayland-source 0.3.0 ---
@@ -3137,7 +3017,7 @@ Repository: https://github.com/Smithay/calloop
 License: MIT (used: MIT)
 Authors: Kirill Chibisov <contact@kchibisov.com>
 Repository: https://github.com/smithay/calloop-wayland-source
-[LICENSE.txt: shared text 41]
+[LICENSE.txt: shared text 40]
 
 ----------------------------------------------------------------------------------------------------
 --- cap-fs-ext 4.0.3 ---
@@ -3567,7 +3447,7 @@ DEALINGS IN THE SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/clap-rs/clap
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -3575,7 +3455,7 @@ Repository: https://github.com/clap-rs/clap
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/clap-rs/clap
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -3583,7 +3463,7 @@ Repository: https://github.com/clap-rs/clap
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/clap-rs/clap
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -3591,8 +3471,16 @@ Repository: https://github.com/clap-rs/clap
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/clap-rs/clap
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
+
+----------------------------------------------------------------------------------------------------
+--- clipboard-win 5.4.3 ---
+----------------------------------------------------------------------------------------------------
+License: BSL-1.0 (used: BSL-1.0)
+Authors: Douman <douman@gmx.se>
+Repository: https://github.com/DoumanAsh/clipboard-win
+[the standard BSL-1.0 text (the package ships none): shared text 49]
 
 ----------------------------------------------------------------------------------------------------
 --- codespan-reporting 0.13.1 ---
@@ -3940,7 +3828,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/knickish/constgebra
-[the standard MIT text (the package ships none): shared text 14]
+[the standard MIT text (the package ships none): shared text 15]
 
 ----------------------------------------------------------------------------------------------------
 --- convert_case 0.10.0 ---
@@ -4086,7 +3974,7 @@ SOFTWARE.
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/crossbeam-rs/crossbeam
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 46]
+[LICENSE-MIT: shared text 45]
 
 [LICENSE-THIRD-PARTY]
 ===============================================================================
@@ -4689,7 +4577,7 @@ limitations under the License.
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/crossbeam-rs/crossbeam
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 46]
+[LICENSE-MIT: shared text 45]
 
 ----------------------------------------------------------------------------------------------------
 --- crossbeam-utils 0.8.23 ---
@@ -4697,7 +4585,7 @@ Repository: https://github.com/crossbeam-rs/crossbeam
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/crossbeam-rs/crossbeam
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 46]
+[LICENSE-MIT: shared text 45]
 
 ----------------------------------------------------------------------------------------------------
 --- crypto-common 0.1.7 ---
@@ -5224,7 +5112,7 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
-[LICENSE-MIT: shared text 41]
+[LICENSE-MIT: shared text 40]
 
 [LICENSE-ZLIB]
 Copyright (c) 2023 Kirill Chibisov
@@ -5361,7 +5249,7 @@ DEALINGS IN THE SOFTWARE.
 License: MIT (used: MIT)
 Authors: Jelte Fennema <github-tech@jeltef.nl>
 Repository: https://github.com/JelteF/derive_more
-[LICENSE: shared text 75]
+[LICENSE: shared text 74]
 
 ----------------------------------------------------------------------------------------------------
 --- derive_more-impl 2.1.1 ---
@@ -5369,7 +5257,7 @@ Repository: https://github.com/JelteF/derive_more
 License: MIT (used: MIT)
 Authors: Jelte Fennema <github-tech@jeltef.nl>
 Repository: https://github.com/JelteF/derive_more
-[LICENSE: shared text 75]
+[LICENSE: shared text 74]
 
 ----------------------------------------------------------------------------------------------------
 --- digest 0.10.7 ---
@@ -5766,7 +5654,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
-[LICENSE-MIT: shared text 57]
+[LICENSE-MIT: shared text 56]
 
 ----------------------------------------------------------------------------------------------------
 --- ed25519-dalek 2.2.0 ---
@@ -5818,21 +5706,21 @@ Repository: https://github.com/rayon-rs/either
 ----------------------------------------------------------------------------------------------------
 License: MIT-0 (used: MIT-0)
 Repository: https://github.com/teoxoy/encase
-[LICENSE: shared text 45]
+[LICENSE: shared text 44]
 
 ----------------------------------------------------------------------------------------------------
 --- encase_derive 0.12.1 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT-0 (used: MIT-0)
 Repository: https://github.com/teoxoy/encase
-[the standard MIT-0 text (the package ships none): shared text 45]
+[the standard MIT-0 text (the package ships none): shared text 44]
 
 ----------------------------------------------------------------------------------------------------
 --- encase_derive_impl 0.12.1 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT-0 (used: MIT-0)
 Repository: https://github.com/teoxoy/encase
-[the standard MIT-0 text (the package ships none): shared text 45]
+[the standard MIT-0 text (the package ships none): shared text 44]
 
 ----------------------------------------------------------------------------------------------------
 --- equivalent 1.0.2 ---
@@ -5876,6 +5764,14 @@ Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/erased-serde
 [LICENSE-APACHE: shared text 2]
 [LICENSE-MIT: shared text 3]
+
+----------------------------------------------------------------------------------------------------
+--- error-code 3.4.0 ---
+----------------------------------------------------------------------------------------------------
+License: BSL-1.0 (used: BSL-1.0)
+Authors: Douman <douman@gmx.se>
+Repository: https://github.com/DoumanAsh/error-code
+[LICENSE: shared text 49]
 
 ----------------------------------------------------------------------------------------------------
 --- euclid 0.22.14 ---
@@ -6146,7 +6042,7 @@ Repository: https://github.com/orlp/foldhash
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/googlefonts/fontations
 [LICENSE-APACHE: shared text 33]
-[LICENSE-MIT: shared text 39]
+[LICENSE-MIT: shared text 38]
 
 ----------------------------------------------------------------------------------------------------
 --- fontique 0.11.1 ---
@@ -6224,36 +6120,6 @@ at your option.
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
---- funty 2.0.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT (used: MIT)
-Authors: myrrlyn <self@myrrlyn.dev>
-Repository: https://github.com/myrrlyn/funty
-
-[LICENSE.txt]
-MIT License
-
-Copyright (c) 2020 myrrlyn (Alexander Payne)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
 --- futures-core 0.3.34 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -6277,7 +6143,7 @@ Authors: Stjepan Glavina <stjepang@gmail.com>, Contributors to futures-rs
 Repository: https://github.com/smol-rs/futures-lite
 [LICENSE-APACHE: shared text 1]
 [LICENSE-MIT: shared text 3]
-[LICENSE-THIRD-PARTY: shared text 48]
+[LICENSE-THIRD-PARTY: shared text 47]
 
 ----------------------------------------------------------------------------------------------------
 --- futures-macro 0.3.34 ---
@@ -6703,16 +6569,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rust Project Developers
 Repository: https://github.com/rust-lang/glob
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
-
-----------------------------------------------------------------------------------------------------
---- gltf 1.4.1 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Authors: David Harvey-Macaulay <alteous@outlook.com>
-Repository: https://github.com/gltf-rs/gltf
-[LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 55]
+[LICENSE-MIT: shared text 13]
 
 ----------------------------------------------------------------------------------------------------
 --- gltf-derive 1.4.1 ---
@@ -6755,7 +6612,33 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: David Harvey-Macaulay <alteous@outlook.com>
 Repository: https://github.com/gltf-rs/gltf
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 55]
+
+[LICENSE-MIT]
+Copyright (c) 2017 The gltf Library Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
 --- gpu-allocator 0.28.0 ---
@@ -7614,7 +7497,7 @@ at your option.
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/io-lifetimes
-[COPYRIGHT: shared text 71]
+[COPYRIGHT: shared text 70]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
@@ -7625,7 +7508,7 @@ Repository: https://github.com/sunfishcode/io-lifetimes
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/io-lifetimes
-[COPYRIGHT: shared text 71]
+[COPYRIGHT: shared text 70]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
@@ -8174,229 +8057,6 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
 USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
---- lewton 0.10.2 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Authors: est31 <MTest31@outlook.com>
-Repository: https://github.com/RustAudio/lewton
-
-[LICENSE]
-Copyright (c) 2016 est31 <MTest31@outlook.com> and contributors
-
-Licensed under MIT or Apache License 2.0,
-at your option.
-
-The full list of contributors can be obtained by looking
-at the VCS log (originally, this crate was git versioned,
-there you can do "git shortlog -sn" for this task).
-
-MIT License
------------
-
-The MIT License (MIT)
-
-Copyright (c) 2016 est31 <MTest31@outlook.com> and contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-
-Apache License, version 2.0
----------------------------
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
-
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-   1. Definitions.
-
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
-
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
-
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
-
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
-
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
-
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
-
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
-
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
-
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
-
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
-
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
-
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
-
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
-
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
-
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
-
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
-
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
-
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
-
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
-
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
-
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
-
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
-
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
-
-   END OF TERMS AND CONDITIONS
-
-----------------------------------------------------------------------------------------------------
 --- lexical 7.0.5 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT/Apache-2.0 (used: MIT)
@@ -8830,7 +8490,7 @@ Repository: https://github.com/linebender/raw_resource_handle
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/linux-raw-sys
-[COPYRIGHT: shared text 72]
+[COPYRIGHT: shared text 71]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
@@ -8841,7 +8501,7 @@ Repository: https://github.com/sunfishcode/linux-raw-sys
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>
 Repository: https://github.com/sunfishcode/linux-raw-sys
-[COPYRIGHT: shared text 72]
+[COPYRIGHT: shared text 71]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
@@ -8905,7 +8565,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rust Project Developers
 Repository: https://github.com/rust-lang/log
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
+[LICENSE-MIT: shared text 13]
 
 ----------------------------------------------------------------------------------------------------
 --- logos 0.16.1 ---
@@ -8966,7 +8626,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-[luau/Ast/src/Confusables.cpp: its table is derived from the Unicode Character Database (confusables.txt 10.0.0), under the Unicode license: shared text 76]
+[luau/Ast/src/Confusables.cpp: its table is derived from the Unicode Character Database (confusables.txt 10.0.0), under the Unicode license: shared text 75]
 
 ----------------------------------------------------------------------------------------------------
 --- matchers 0.2.0 ---
@@ -9219,7 +8879,7 @@ DEALINGS IN THE SOFTWARE.
 License: Unlicense OR MIT (used: MIT)
 Authors: Andrew Gallant <jamslam@gmail.com>, bluss
 Repository: https://github.com/BurntSushi/memchr
-[COPYING: shared text 47]
+[COPYING: shared text 46]
 [LICENSE-MIT: shared text 30]
 [UNLICENSE: shared text 31]
 
@@ -9557,7 +9217,7 @@ DEALINGS IN THE SOFTWARE.
 License: BSD-3-Clause OR Apache-2.0 (used: Apache-2.0)
 Authors: Radzivon Bartoshyk
 Repository: https://github.com/awxkee/moxcms.git
-[LICENSE-APACHE.md: shared text 49]
+[LICENSE-APACHE.md: shared text 48]
 [LICENSE.md: shared text 63]
 
 ----------------------------------------------------------------------------------------------------
@@ -9565,7 +9225,7 @@ Repository: https://github.com/awxkee/moxcms.git
 ----------------------------------------------------------------------------------------------------
 License: MIT (used: MIT)
 Repository: https://github.com/sourcefrog/cargo-mutants
-[the standard MIT text (the package ships none): shared text 14]
+[the standard MIT text (the package ships none): shared text 15]
 
 ----------------------------------------------------------------------------------------------------
 --- naga 30.0.1 ---
@@ -9613,6 +9273,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+--- nom 8.0.0 ---
+----------------------------------------------------------------------------------------------------
+License: MIT (used: MIT)
+Authors: contact@geoffroycouprie.com
+Repository: https://github.com/rust-bakery/nom
+
+[LICENSE]
+Copyright (c) 2014-2019 Geoffroy Couprie
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
 --- nonmax 0.5.5 ---
@@ -9904,40 +9593,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
---- num-bigint 0.4.8 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Authors: The Rust Project Developers
-Repository: https://github.com/rust-num/num-bigint
-[LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
-
-----------------------------------------------------------------------------------------------------
 --- num-complex 0.4.6 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rust Project Developers
 Repository: https://github.com/rust-num/num-complex
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
-
-----------------------------------------------------------------------------------------------------
---- num-integer 0.1.47 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Authors: The Rust Project Developers
-Repository: https://github.com/rust-num/num-integer
-[LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
-
-----------------------------------------------------------------------------------------------------
---- num-rational 0.4.2 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Authors: The Rust Project Developers
-Repository: https://github.com/rust-num/num-rational
-[LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
+[LICENSE-MIT: shared text 13]
 
 ----------------------------------------------------------------------------------------------------
 --- num-traits 0.2.19 ---
@@ -9946,7 +9608,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rust Project Developers
 Repository: https://github.com/rust-num/num-traits
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
+[LICENSE-MIT: shared text 13]
 
 ----------------------------------------------------------------------------------------------------
 --- offset-allocator 0.2.0 ---
@@ -9977,51 +9639,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
---- ogg 0.8.0 ---
-----------------------------------------------------------------------------------------------------
-License: BSD-3-Clause (used: BSD-3-Clause)
-Authors: est31 <MTest31@outlook.com>
-Repository: https://github.com/RustAudio/ogg
-
-[LICENSE]
-NOTE:
-The full list of contributors can be obtained by looking
-at the VCS log (originally, this crate was git versioned,
-there you can do "git shortlog -sn" for this task).
-
-License text
-------------
-Copyright (c) 2016-2017 est31 <MTest31@outlook.com> and contributors
-Copyright (c) 2002-2015 Xiph.org Foundation
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-
-- Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-
-- Redistributions in binary form must reproduce the above copyright
-notice, this list of conditions and the following disclaimer in the
-documentation and/or other materials provided with the distribution.
-
-- Neither the name of the Xiph.org Foundation nor the names of its
-contributors may be used to endorse or promote products derived from
-this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------------------------------------
 --- once_cell 1.21.4 ---
@@ -10092,6 +9709,34 @@ Repository: https://github.com/reem/rust-ordered-float
 [LICENSE-MIT: shared text 53]
 
 ----------------------------------------------------------------------------------------------------
+--- os_pipe 1.2.3 ---
+----------------------------------------------------------------------------------------------------
+License: MIT (used: MIT)
+Authors: Jack O'Connor
+Repository: https://github.com/oconnor663/os_pipe.rs
+
+[LICENSE]
+The MIT License (MIT)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
 --- owned_ttf_parser 0.25.1 ---
 ----------------------------------------------------------------------------------------------------
 License: Apache-2.0 (used: Apache-2.0)
@@ -10143,7 +9788,7 @@ Repository: https://github.com/Amanieu/parking_lot
 License: Apache-2.0 OR MIT (used: MIT)
 Repository: https://github.com/linebender/parley
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 43]
+[LICENSE-MIT: shared text 42]
 
 ----------------------------------------------------------------------------------------------------
 --- parley 0.11.1 ---
@@ -10151,7 +9796,7 @@ Repository: https://github.com/linebender/parley
 License: Apache-2.0 OR MIT (used: MIT)
 Repository: https://github.com/linebender/parley
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 43]
+[LICENSE-MIT: shared text 42]
 
 ----------------------------------------------------------------------------------------------------
 --- parley_data 0.11.1 ---
@@ -10159,7 +9804,7 @@ Repository: https://github.com/linebender/parley
 License: Apache-2.0 OR MIT (used: MIT)
 Repository: https://github.com/linebender/parley
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 43]
+[LICENSE-MIT: shared text 42]
 
 ----------------------------------------------------------------------------------------------------
 --- paste 1.0.15 ---
@@ -10475,7 +10120,7 @@ DEALINGS IN THE SOFTWARE.
 License: BSD-3-Clause OR Apache-2.0 (used: Apache-2.0)
 Authors: Radzivon Bartoshyk
 Repository: https://github.com/awxkee/pxfm
-[LICENSE-APACHE.md: shared text 49]
+[LICENSE-APACHE.md: shared text 48]
 [LICENSE.md: shared text 63]
 
 ----------------------------------------------------------------------------------------------------
@@ -10548,36 +10193,6 @@ Repository: https://github.com/dtolnay/quote
 [LICENSE-MIT: shared text 3]
 
 ----------------------------------------------------------------------------------------------------
---- radium 0.7.0 ---
-----------------------------------------------------------------------------------------------------
-License: MIT (used: MIT)
-Authors: Nika Layzell <nika@thelayzells.com>, myrrlyn <self@myrrlyn.dev>
-Repository: https://github.com/bitvecto-rs/radium
-
-[LICENSE.txt]
-MIT License
-
-Copyright (c) 2019 kneecaw (Nika Layzell)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
 --- radsort 0.1.1 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -10618,7 +10233,7 @@ DEALINGS IN THE SOFTWARE.
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rand Project Developers, The Rust Project Developers
 Repository: https://github.com/rust-random/rand
-[COPYRIGHT: shared text 44]
+[COPYRIGHT: shared text 43]
 
 [LICENSE-APACHE]
 Apache License
@@ -10851,7 +10466,7 @@ DEALINGS IN THE SOFTWARE.
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rand Project Developers, The Rust Project Developers
 Repository: https://github.com/rust-random/rand
-[COPYRIGHT: shared text 44]
+[COPYRIGHT: shared text 43]
 [LICENSE-APACHE: shared text 34]
 [LICENSE-MIT: shared text 65]
 
@@ -10861,7 +10476,7 @@ Repository: https://github.com/rust-random/rand
 License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rand Project Developers
 Repository: https://github.com/rust-random/rand_distr
-[COPYRIGHT: shared text 44]
+[COPYRIGHT: shared text 43]
 [LICENSE-APACHE: shared text 34]
 
 [LICENSE-MIT]
@@ -11035,7 +10650,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/googlefonts/fontations
 [LICENSE-APACHE: shared text 33]
-[LICENSE-MIT: shared text 39]
+[LICENSE-MIT: shared text 38]
 
 [data/glyphlist.txt]
 # -----------------------------------------------------------
@@ -15638,7 +15253,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
 Repository: https://github.com/rust-lang/regex
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
+[LICENSE-MIT: shared text 13]
 
 ----------------------------------------------------------------------------------------------------
 --- regex-lite 0.1.9 ---
@@ -15647,7 +15262,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
 Repository: https://github.com/rust-lang/regex
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
+[LICENSE-MIT: shared text 13]
 
 ----------------------------------------------------------------------------------------------------
 --- regex-syntax 0.8.11 ---
@@ -15656,7 +15271,7 @@ License: MIT OR Apache-2.0 (used: MIT)
 Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
 Repository: https://github.com/rust-lang/regex
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 12]
+[LICENSE-MIT: shared text 13]
 
 [src/unicode_tables/LICENSE-UNICODE]
 UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE
@@ -15753,40 +15368,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
---- rodio 0.22.2 ---
-----------------------------------------------------------------------------------------------------
-License: MIT OR Apache-2.0 (used: MIT)
-Repository: https://github.com/RustAudio/rodio
-[LICENSE-APACHE: shared text 2]
-
-[LICENSE-MIT]
-Copyright (c) The Rodio Project Contributors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
 --- ron 0.12.2 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
@@ -15845,7 +15426,7 @@ Repository: https://github.com/rust-lang/rustc-hash
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
 Repository: https://github.com/bytecodealliance/rustix
-[COPYRIGHT: shared text 73]
+[COPYRIGHT: shared text 72]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
@@ -15856,7 +15437,7 @@ Repository: https://github.com/bytecodealliance/rustix
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used: MIT)
 Authors: Dan Gohman <dev@sunfishcode.online>, Jakub Konka <kubkon@jakubkonka.com>
 Repository: https://github.com/bytecodealliance/rustix
-[COPYRIGHT: shared text 73]
+[COPYRIGHT: shared text 72]
 [LICENSE-APACHE: shared text 1]
 [LICENSE-Apache-2.0_WITH_LLVM-exception: shared text 10]
 [LICENSE-MIT: shared text 3]
@@ -16155,7 +15736,7 @@ Repository: https://github.com/serde-rs/json
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/toml-rs/toml
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -16191,7 +15772,7 @@ License: Apache-2.0 OR MIT (used: MIT)
 Authors: RustCrypto Developers
 Repository: https://github.com/RustCrypto/traits/tree/master/signature
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 57]
+[LICENSE-MIT: shared text 56]
 
 ----------------------------------------------------------------------------------------------------
 --- simd-adler32 0.3.10 ---
@@ -16229,7 +15810,7 @@ SOFTWARE.
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/googlefonts/fontations
 [LICENSE-APACHE: shared text 33]
-[LICENSE-MIT: shared text 39]
+[LICENSE-MIT: shared text 38]
 
 ----------------------------------------------------------------------------------------------------
 --- slab 0.4.12 ---
@@ -16334,7 +15915,7 @@ DEALINGS IN THE SOFTWARE.
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>, i509VCB <mail@i509.me>, Ashley Wulber <ashley@system76.com>
 Repository: https://github.com/smithay/client-toolkit
-[LICENSE.txt: shared text 56]
+[LICENSE.txt: shared text 55]
 
 ----------------------------------------------------------------------------------------------------
 --- smol_str 0.2.2 ---
@@ -16351,7 +15932,7 @@ Repository: https://github.com/rust-analyzer/smol_str
 License: MIT (used: MIT)
 Authors: Mathijs van de Nes <git@mathijs.vd-nes.nl>, John Ericson <git@JohnEricson.me>, Joshua Barretto <joshua.s.barretto@gmail.com>
 Repository: https://codeberg.org/zesterer/spin
-[LICENSE: shared text 74]
+[LICENSE: shared text 73]
 
 ----------------------------------------------------------------------------------------------------
 --- spirv 0.4.0+sdk-1.4.341.0 ---
@@ -16524,7 +16105,7 @@ SOFTWARE.
 License: MIT (used: MIT)
 Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
 Repository: https://github.com/Peternator7/strum
-[LICENSE: shared text 69]
+[LICENSE: shared text 68]
 
 ----------------------------------------------------------------------------------------------------
 --- strum_macros 0.26.4 ---
@@ -16532,7 +16113,7 @@ Repository: https://github.com/Peternator7/strum
 License: MIT (used: MIT)
 Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
 Repository: https://github.com/Peternator7/strum
-[LICENSE: shared text 69]
+[LICENSE: shared text 68]
 
 ----------------------------------------------------------------------------------------------------
 --- subtle 2.6.1 ---
@@ -16579,7 +16160,7 @@ License: Apache-2.0 OR MIT (used: MIT)
 Authors: Chad Brokaw <cbrokaw@gmail.com>
 Repository: https://github.com/dfrg/swash
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 40]
+[LICENSE-MIT: shared text 39]
 
 ----------------------------------------------------------------------------------------------------
 --- symphonia 0.6.1 ---
@@ -16819,36 +16400,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
---- tap 1.0.1 ---
-----------------------------------------------------------------------------------------------------
-License: MIT (used: MIT)
-Authors: Elliott Linder <elliott.darfink@gmail.com>, myrrlyn <self@myrrlyn.dev>
-Repository: https://github.com/myrrlyn/tap
-
-[LICENSE.txt]
-MIT License
-
-Copyright (c) 2017 Elliot Linder <darfink@gmail.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
 --- texpresso 2.0.2 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT (used: MIT)
@@ -16949,16 +16500,6 @@ Repository: https://github.com/unicode-org/icu4x
 [LICENSE: shared text 5]
 
 ----------------------------------------------------------------------------------------------------
---- tinyvec 1.13.3 ---
-----------------------------------------------------------------------------------------------------
-License: Zlib OR Apache-2.0 OR MIT (used: MIT)
-Authors: Lokathor <zefria@gmail.com>
-Repository: https://github.com/Lokathor/tinyvec
-[LICENSE-APACHE.md: shared text 1]
-[LICENSE-MIT.md: shared text 3]
-[LICENSE-ZLIB.md: shared text 38]
-
-----------------------------------------------------------------------------------------------------
 --- to_method 1.1.0 ---
 ----------------------------------------------------------------------------------------------------
 License: CC0-1.0 (used: CC0-1.0)
@@ -16971,7 +16512,7 @@ Repository: https://github.com/whentze/to_method
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/toml-rs/toml
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -16979,7 +16520,7 @@ Repository: https://github.com/toml-rs/toml
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/toml-rs/toml
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -16995,7 +16536,7 @@ Repository: https://github.com/toml-rs/toml
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/toml-rs/toml
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -17003,7 +16544,7 @@ Repository: https://github.com/toml-rs/toml
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/toml-rs/toml
-[LICENSE-APACHE: shared text 13]
+[LICENSE-APACHE: shared text 12]
 [LICENSE-MIT: shared text 7]
 
 ----------------------------------------------------------------------------------------------------
@@ -17029,7 +16570,7 @@ License: MIT (used: MIT)
 Authors: Tokio Contributors <team@tokio.rs>
 Repository: https://github.com/tokio-rs/tracing
 [LICENSE: shared text 21]
-[src/spin/LICENSE: shared text 74]
+[src/spin/LICENSE: shared text 73]
 
 ----------------------------------------------------------------------------------------------------
 --- tracing-log 0.2.0 ---
@@ -17046,6 +16587,36 @@ License: MIT (used: MIT)
 Authors: Eliza Weisman <eliza@buoyant.io>, David Barsky <me@davidbarsky.com>, Tokio Contributors <team@tokio.rs>
 Repository: https://github.com/tokio-rs/tracing
 [LICENSE: shared text 21]
+
+----------------------------------------------------------------------------------------------------
+--- tree_magic_mini 3.2.2 ---
+----------------------------------------------------------------------------------------------------
+License: MIT (used: MIT)
+Authors: Matt Brubeck <mbrubeck@limpet.net>, Allison Hancock <aahancoc@umich.edu>
+Repository: https://github.com/mbrubeck/tree_magic/
+
+[LICENSE]
+MIT License
+
+Copyright (c) 2017 Aaron Hancock
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
 --- ttf-parser 0.25.1 ---
@@ -17384,7 +16955,7 @@ Authors: David Tolnay <dtolnay@gmail.com>
 Repository: https://github.com/dtolnay/unicode-ident
 [LICENSE-APACHE: shared text 2]
 [LICENSE-MIT: shared text 3]
-[LICENSE-UNICODE: shared text 76]
+[LICENSE-UNICODE: shared text 75]
 
 ----------------------------------------------------------------------------------------------------
 --- unicode-segmentation 1.13.3 ---
@@ -17633,7 +17204,7 @@ Repository: https://github.com/contain-rs/vec-map
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/smithay/wayland-rs
-[LICENSE.txt: shared text 15]
+[LICENSE.txt: shared text 14]
 
 ----------------------------------------------------------------------------------------------------
 --- wayland-client 0.31.15 ---
@@ -17641,7 +17212,7 @@ Repository: https://github.com/smithay/wayland-rs
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/smithay/wayland-rs
-[LICENSE.txt: shared text 15]
+[LICENSE.txt: shared text 14]
 
 ----------------------------------------------------------------------------------------------------
 --- wayland-csd-frame 0.3.0 ---
@@ -17649,7 +17220,7 @@ Repository: https://github.com/smithay/wayland-rs
 License: MIT (used: MIT)
 Authors: Kirill Chibisov <contact@kchibisov.com>
 Repository: https://github.com/rust-windowing/wayland-csd-frame
-[LICENSE: shared text 41]
+[LICENSE: shared text 40]
 
 ----------------------------------------------------------------------------------------------------
 --- wayland-cursor 0.31.14 ---
@@ -17657,7 +17228,7 @@ Repository: https://github.com/rust-windowing/wayland-csd-frame
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/smithay/wayland-rs
-[LICENSE.txt: shared text 15]
+[LICENSE.txt: shared text 14]
 
 ----------------------------------------------------------------------------------------------------
 --- wayland-protocols 0.32.13 ---
@@ -17665,7 +17236,7 @@ Repository: https://github.com/smithay/wayland-rs
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/smithay/wayland-rs
-[LICENSE.txt: shared text 15]
+[LICENSE.txt: shared text 14]
 
 [protocols/COPYING]
 Copyright © 2008-2013 Kristian Høgsberg
@@ -17708,7 +17279,7 @@ The above is the version of the MIT "Expat" License used by X.org:
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/smithay/wayland-rs
-[LICENSE.txt: shared text 15]
+[LICENSE.txt: shared text 14]
 
 [plasma-wayland-protocols/COPYING.LIB]
 GNU LESSER GENERAL PUBLIC LICENSE
@@ -18275,7 +17846,7 @@ OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/smithay/wayland-rs
-[LICENSE.txt: shared text 15]
+[LICENSE.txt: shared text 14]
 
 ----------------------------------------------------------------------------------------------------
 --- wayland-scanner 0.31.11 ---
@@ -18283,7 +17854,7 @@ Repository: https://github.com/smithay/wayland-rs
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/smithay/wayland-rs
-[LICENSE.txt: shared text 15]
+[LICENSE.txt: shared text 14]
 
 ----------------------------------------------------------------------------------------------------
 --- wayland-sys 0.31.11 ---
@@ -18291,7 +17862,7 @@ Repository: https://github.com/smithay/wayland-rs
 License: MIT (used: MIT)
 Authors: Elinor Berger <elinor@safaradeg.net>
 Repository: https://github.com/smithay/wayland-rs
-[LICENSE.txt: shared text 15]
+[LICENSE.txt: shared text 14]
 
 ----------------------------------------------------------------------------------------------------
 --- weak-table 0.4.0 ---
@@ -18329,21 +17900,21 @@ SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/webgpu-tools/wesl-rs
-[the standard MIT text (the package ships none): shared text 14]
+[the standard MIT text (the package ships none): shared text 15]
 
 ----------------------------------------------------------------------------------------------------
 --- wesl-core 0.1.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/webgpu-tools/wesl-rs
-[the standard MIT text (the package ships none): shared text 14]
+[the standard MIT text (the package ships none): shared text 15]
 
 ----------------------------------------------------------------------------------------------------
 --- wesl-macros 0.6.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/webgpu-tools/wesl-rs
-[the standard MIT text (the package ships none): shared text 14]
+[the standard MIT text (the package ships none): shared text 15]
 
 ----------------------------------------------------------------------------------------------------
 --- wgpu 30.0.2 ---
@@ -18404,14 +17975,14 @@ Repository: https://github.com/gfx-rs/wgpu
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/webgpu-tools/wesl-rs
-[the standard MIT text (the package ships none): shared text 14]
+[the standard MIT text (the package ships none): shared text 15]
 
 ----------------------------------------------------------------------------------------------------
 --- wgsl-types 0.6.0 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 (used: MIT)
 Repository: https://github.com/webgpu-tools/wesl-rs
-[the standard MIT text (the package ships none): shared text 14]
+[the standard MIT text (the package ships none): shared text 15]
 
 ----------------------------------------------------------------------------------------------------
 --- winapi 0.3.9 ---
@@ -18623,20 +18194,47 @@ Repository: https://github.com/sunfishcode/winx
 [LICENSE: shared text 10]
 
 ----------------------------------------------------------------------------------------------------
+--- wl-clipboard-rs 0.9.4 ---
+----------------------------------------------------------------------------------------------------
+License: MIT OR Apache-2.0 (used: MIT)
+Authors: Ivan Molodetskikh <yalterz@gmail.com>
+Repository: https://github.com/YaLTeR/wl-clipboard-rs
+[LICENSE-APACHE: shared text 1]
+
+[LICENSE-MIT]
+Copyright (c) 2019 Ivan Molodetskikh
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
 --- writeable 0.6.4 ---
 ----------------------------------------------------------------------------------------------------
 License: Unicode-3.0 (used: Unicode-3.0)
 Authors: The ICU4X Project Developers
 Repository: https://github.com/unicode-org/icu4x
 [LICENSE: shared text 5]
-
-----------------------------------------------------------------------------------------------------
---- wyz 0.5.1 ---
-----------------------------------------------------------------------------------------------------
-License: MIT (used: MIT)
-Authors: myrrlyn <self@myrrlyn.dev>
-Repository: https://github.com/myrrlyn/wyz
-[LICENSE.txt: shared text 67]
 
 ----------------------------------------------------------------------------------------------------
 --- x11-dl 2.21.0 ---
@@ -19013,7 +18611,7 @@ License: Apache-2.0 OR MIT (used: MIT)
 Authors: Chad Brokaw <cbrokaw@gmail.com>
 Repository: https://github.com/dfrg/yazi
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 40]
+[LICENSE-MIT: shared text 39]
 
 ----------------------------------------------------------------------------------------------------
 --- yoke 0.8.3 ---
@@ -19038,7 +18636,7 @@ License: Apache-2.0 OR MIT (used: MIT)
 Authors: Chad Brokaw <cbrokaw@gmail.com>
 Repository: https://github.com/dfrg/zeno
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 40]
+[LICENSE-MIT: shared text 39]
 
 ----------------------------------------------------------------------------------------------------
 --- zerocopy 0.7.35 ---
@@ -19178,14 +18776,14 @@ Repository: https://github.com/dtolnay/zmij
 License: MIT OR Apache-2.0 OR Zlib (used: MIT)
 Repository: https://github.com/etemesi254/zune-image
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 70]
-[LICENSE-ZLIB: shared text 77]
+[LICENSE-MIT: shared text 69]
+[LICENSE-ZLIB: shared text 76]
 
 ----------------------------------------------------------------------------------------------------
 --- zune-inflate 0.2.54 ---
 ----------------------------------------------------------------------------------------------------
 License: MIT OR Apache-2.0 OR Zlib (used: MIT)
-[the standard MIT text (the package ships none): shared text 14]
+[the standard MIT text (the package ships none): shared text 15]
 
 ----------------------------------------------------------------------------------------------------
 --- zune-jpeg 0.5.15 ---
@@ -19194,15 +18792,15 @@ License: MIT OR Apache-2.0 OR Zlib (used: MIT)
 Authors: caleb <etemesicaleb@gmail.com>
 Repository: https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 [LICENSE-APACHE: shared text 1]
-[LICENSE-MIT: shared text 70]
-[LICENSE-ZLIB: shared text 77]
+[LICENSE-MIT: shared text 69]
+[LICENSE-ZLIB: shared text 76]
 
 ====================================================================================================
 SHARED TEXTS
 ====================================================================================================
 
 ----------------------------------------------------------------------------------------------------
-Shared text 1 (157 uses)
+Shared text 1 (152 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004
@@ -19407,7 +19005,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 2 (122 uses)
+Shared text 2 (111 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                            Version 2.0, January 2004
@@ -19587,7 +19185,7 @@ Apache License
    END OF TERMS AND CONDITIONS
 
 ----------------------------------------------------------------------------------------------------
-Shared text 3 (75 uses)
+Shared text 3 (74 uses)
 ----------------------------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -19614,7 +19212,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 4 (73 uses)
+Shared text 4 (62 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -20744,36 +20342,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 12 (11 uses)
-----------------------------------------------------------------------------------------------------
-Copyright (c) 2014 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
-Shared text 13 (10 uses)
+Shared text 12 (10 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                            Version 2.0, January 2004
@@ -20978,9 +20547,9 @@ Apache License
    limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 14 (9 uses)
+Shared text 13 (8 uses)
 ----------------------------------------------------------------------------------------------------
-Copyright (c) the package's authors
+Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -21007,7 +20576,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 15 (8 uses)
+Shared text 14 (8 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) 2015 Elinor Berger
 
@@ -21028,6 +20597,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+Shared text 15 (8 uses)
+----------------------------------------------------------------------------------------------------
+Copyright (c) the package's authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
 Shared text 16 (8 uses)
@@ -22954,21 +22552,6 @@ SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 Shared text 38 (3 uses)
 ----------------------------------------------------------------------------------------------------
-Copyright (c) 2019 Daniel "Lokathor" Gee.
-
-This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
-
-Permission is granted to anyone to use this software for any purpose, including commercial applications, and to alter it and redistribute it freely, subject to the following restrictions:
-
-1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
-
-2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
-
-3. This notice may not be removed or altered from any source distribution.
-
-----------------------------------------------------------------------------------------------------
-Shared text 39 (3 uses)
-----------------------------------------------------------------------------------------------------
 Copyright (c) 2019 Fontations Developers
 
 Permission is hereby granted, free of charge, to any
@@ -22996,7 +22579,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 40 (3 uses)
+Shared text 39 (3 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) 2020 Chad Brokaw
 
@@ -23025,7 +22608,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 41 (3 uses)
+Shared text 40 (3 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) 2023 Kirill Chibisov
 
@@ -23048,7 +22631,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 42 (3 uses)
+Shared text 41 (3 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) The AccessKit contributors
 
@@ -23077,7 +22660,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 43 (3 uses)
+Shared text 42 (3 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright 2020 the Parley Authors
 
@@ -23106,7 +22689,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 44 (3 uses)
+Shared text 43 (3 uses)
 ----------------------------------------------------------------------------------------------------
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
@@ -23122,7 +22705,7 @@ The Rand project includes code from the Rust project
 published under these same licenses.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 45 (3 uses)
+Shared text 44 (3 uses)
 ----------------------------------------------------------------------------------------------------
 MIT No Attribution
 
@@ -23142,7 +22725,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 46 (3 uses)
+Shared text 45 (3 uses)
 ----------------------------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -23173,14 +22756,14 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 47 (3 uses)
+Shared text 46 (3 uses)
 ----------------------------------------------------------------------------------------------------
 This project is dual-licensed under the Unlicense and MIT licenses.
 
 You may use this code under the terms of either license.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 48 (2 uses)
+Shared text 47 (2 uses)
 ----------------------------------------------------------------------------------------------------
 ===============================================================================
 
@@ -23229,7 +22812,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 49 (2 uses)
+Shared text 48 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Apache License
                            Version 2.0, January 2004
@@ -23434,6 +23017,33 @@ Apache License
    limitations under the License.
 
 ----------------------------------------------------------------------------------------------------
+Shared text 49 (2 uses)
+----------------------------------------------------------------------------------------------------
+Boost Software License - Version 1.0 - August 17th, 2003
+
+Permission is hereby granted, free of charge, to any person or organization
+obtaining a copy of the software and accompanying documentation covered by
+this license (the "Software") to use, reproduce, display, distribute,
+execute, and transmit the Software, and to prepare derivative works of the
+Software, and to permit third-parties to whom the Software is furnished to
+do so, all subject to the following:
+
+The copyright notices in the Software and this entire statement, including
+the above license grant, this restriction and the following disclaimer,
+must be included in all copies of the Software, in whole or in part, and
+all derivative works of the Software, unless such copies or derivative
+works are solely in the form of machine-executable object code generated by
+a source language processor.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
+FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
 Shared text 50 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) 2006-2009 Graydon Hoare
@@ -23589,35 +23199,6 @@ DEALINGS IN THE SOFTWARE.
 ----------------------------------------------------------------------------------------------------
 Shared text 55 (2 uses)
 ----------------------------------------------------------------------------------------------------
-Copyright (c) 2017 The gltf Library Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
-Shared text 56 (2 uses)
-----------------------------------------------------------------------------------------------------
 Copyright (c) 2018 Victor Berger
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -23639,7 +23220,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 57 (2 uses)
+Shared text 56 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Copyright (c) 2018-2023 RustCrypto Developers
 
@@ -23666,6 +23247,21 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+----------------------------------------------------------------------------------------------------
+Shared text 57 (2 uses)
+----------------------------------------------------------------------------------------------------
+Copyright (c) 2019 Daniel "Lokathor" Gee.
+
+This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose, including commercial applications, and to alter it and redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
 
 ----------------------------------------------------------------------------------------------------
 Shared text 58 (2 uses)
@@ -23900,31 +23496,6 @@ Shared text 67 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
-Copyright (c) 2018 myrrlyn (Alexander Payne)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-----------------------------------------------------------------------------------------------------
-Shared text 68 (2 uses)
-----------------------------------------------------------------------------------------------------
-MIT License
-
 Copyright (c) 2019 Daniel "Lokathor" Gee.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -23934,7 +23505,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 69 (2 uses)
+Shared text 68 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -23959,7 +23530,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 70 (2 uses)
+Shared text 69 (2 uses)
 ----------------------------------------------------------------------------------------------------
 MIT License
 
@@ -23984,7 +23555,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 71 (2 uses)
+Shared text 70 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -24017,7 +23588,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 72 (2 uses)
+Shared text 71 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -24050,7 +23621,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 73 (2 uses)
+Shared text 72 (2 uses)
 ----------------------------------------------------------------------------------------------------
 Short version for non-lawyers:
 
@@ -24083,7 +23654,7 @@ is licensed under:
 at your option.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 74 (2 uses)
+Shared text 73 (2 uses)
 ----------------------------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -24108,7 +23679,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 75 (2 uses)
+Shared text 74 (2 uses)
 ----------------------------------------------------------------------------------------------------
 The MIT License (MIT)
 
@@ -24133,7 +23704,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 76 (2 uses)
+Shared text 75 (2 uses)
 ----------------------------------------------------------------------------------------------------
 UNICODE LICENSE V3
 
@@ -24176,7 +23747,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ----------------------------------------------------------------------------------------------------
-Shared text 77 (2 uses)
+Shared text 76 (2 uses)
 ----------------------------------------------------------------------------------------------------
 zlib License
 

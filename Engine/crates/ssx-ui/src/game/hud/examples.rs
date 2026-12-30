@@ -44,9 +44,10 @@ impl Lent {
 
 impl HudProvider {
     // PORT(choice): while the HUD layout screen is up the parts that show only now and then (the finish message, the
-    // cutscene prompt, the grab's name and the trick combo, a hint, the gear meters, the race leaderboard) hold an
-    // example of what they show, so each has something to place; the values they lent are given back when it closes
-    // where nothing wrote them since. The console's HUD has no layout screen.
+    // cutscene prompt, the grab's name and the trick combo, a hint, the gear meters, the race leaderboard) or only in a
+    // live event (its standings, its timer) hold an example of what they show, so each has something to place; the
+    // values they lent are given back when it closes where nothing wrote them since. The console's HUD has no layout
+    // screen.
     pub fn examples(
         &mut self,
         cx: &mut Ctx,
@@ -60,6 +61,8 @@ impl HudProvider {
         self.hint.example(cx, env, records, on);
         self.meters.example(cx, env, on);
         self.dynlb.example(cx, env, on);
+        self.le_leaderboard.example(cx, env.values, on);
+        self.eventtimer.example(cx, env.values, on);
     }
 
     pub fn lent_values<'a>(&'a self, values: &'a UiValues) -> impl Iterator<Item = (u16, Option<&'a UiValue>)> + 'a {
@@ -185,6 +188,8 @@ mod tests {
             nav_events: &mut nav_events,
             gear: [false; 15],
             icons: Default::default(),
+            posts: &mut crate::game::hud::NoHandlers,
+            head_to_head: false,
         };
         let mut hud = HudProvider::default();
         hud.trick_lent.set(env.values, id::COMBO_INDICATOR_ACTIVE, UiValue::Bool(true));

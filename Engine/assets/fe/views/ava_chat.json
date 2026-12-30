@@ -1,273 +1,386 @@
 {
   "format": 1,
+  "imports": [],
   "view": "ava_chat",
-  "layer": "eventtimer",
+  "layer": "loginbanner",
   "stage": [
     1280,
     720
   ],
   "frame_rate": 30,
-  "imports": [],
   "symbols": [
+    {
+      "name": "AvaChatLine",
+      "children": [
+        {
+          "instance": "mcStrip",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 100,
+            "height": 28,
+            "color": "#061722"
+          }
+        },
+        {
+          "instance": "mcEntry",
+          "x": 1,
+          "y": 0,
+          "rect": {
+            "width": 361,
+            "height": 28,
+            "color": "#8af2f926"
+          }
+        },
+        {
+          "instance": "mcNotice",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 28,
+            "color": "#b4c4cc"
+          }
+        },
+        {
+          "instance": "mcRide",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 28,
+            "color": "#8af2f9"
+          }
+        },
+        {
+          "instance": "mcGlobal",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 28,
+            "color": "#ffb870"
+          }
+        },
+        {
+          "instance": "mcFriends",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 28,
+            "color": "#8fe39a"
+          }
+        },
+        {
+          "instance": "mcWhisper",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 28,
+            "color": "#d9b3ff"
+          }
+        },
+        {
+          "instance": "mcCard",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 28,
+            "color": "#8af2f9"
+          }
+        },
+        {
+          "instance": "txtLine",
+          "x": 8,
+          "y": 0,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#ffffff",
+            "width": 351,
+            "height": 340,
+            "multiline": true,
+            "wrap": true,
+            "html": true,
+            "shadow": {
+              "color": "#0c343aff",
+              "blur": 4,
+              "strength": 2,
+              "passes": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaChatPanel",
+      "children": [
+        {
+          "instance": "mcFillTop",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 363,
+            "height": 14,
+            "color": "#061722",
+            "cut": 14
+          }
+        },
+        {
+          "instance": "mcFill",
+          "x": 0,
+          "y": 14,
+          "rect": {
+            "width": 363,
+            "height": 100,
+            "color": "#061722"
+          }
+        },
+        {
+          "instance": "mcLeft",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 1,
+            "height": 100,
+            "color": "#8af2f9a0"
+          }
+        },
+        {
+          "instance": "mcRight",
+          "x": 362,
+          "y": 14,
+          "rect": {
+            "width": 1,
+            "height": 100,
+            "color": "#8af2f9a0"
+          }
+        },
+        {
+          "instance": "mcTop",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 349,
+            "height": 1,
+            "color": "#8af2f9a0"
+          }
+        },
+        {
+          "instance": "mcCut",
+          "x": 348,
+          "y": 0,
+          "rect": {
+            "width": 15,
+            "height": 15,
+            "color": "#8af2f9a0",
+            "slant": 1.5
+          }
+        },
+        {
+          "instance": "mcBottom",
+          "x": 0,
+          "y": 99,
+          "rect": {
+            "width": 363,
+            "height": 1,
+            "color": "#8af2f9a0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaChatBox",
+      "children": [
+        {
+          "instance": "mcPanel",
+          "symbol": "AvaChatPanel",
+          "x": 0,
+          "y": 400,
+          "visible": false
+        },
+        {
+          "instance": "mcLine0",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "mcLine1",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "mcLine2",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "mcLine3",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "mcLine4",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "mcLine5",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "mcLine6",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 0,
+          "visible": false
+        },
+        {
+          "instance": "mcLine7",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 24,
+          "visible": false
+        },
+        {
+          "instance": "mcLine8",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 52,
+          "visible": false
+        },
+        {
+          "instance": "mcLine9",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 80,
+          "visible": false
+        },
+        {
+          "instance": "mcLine10",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 108,
+          "visible": false
+        },
+        {
+          "instance": "mcLine11",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 136,
+          "visible": false
+        },
+        {
+          "instance": "mcLine12",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 164,
+          "visible": false
+        },
+        {
+          "instance": "mcLine13",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 192,
+          "visible": false
+        },
+        {
+          "instance": "mcLine14",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 220,
+          "visible": false
+        },
+        {
+          "instance": "mcLine15",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 248,
+          "visible": false
+        },
+        {
+          "instance": "mcLine16",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 276,
+          "visible": false
+        },
+        {
+          "instance": "mcLine17",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 304,
+          "visible": false
+        },
+        {
+          "instance": "mcLine18",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 332,
+          "visible": false
+        },
+        {
+          "instance": "mcLine19",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 360,
+          "visible": false
+        },
+        {
+          "instance": "mcLine20",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 388,
+          "visible": false
+        },
+        {
+          "instance": "mcLine21",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 416,
+          "visible": false
+        },
+        {
+          "instance": "mcLine22",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 444,
+          "visible": false
+        },
+        {
+          "instance": "mcLine23",
+          "symbol": "AvaChatLine",
+          "x": 0,
+          "y": 472,
+          "visible": false
+        }
+      ]
+    },
     {
       "name": "AvaChat",
       "export": true,
       "children": [
         {
-          "instance": "mcBack",
+          "instance": "mcBox",
+          "symbol": "AvaChatBox",
           "x": 96,
-          "y": 330,
-          "rect": {
-            "width": 500,
-            "height": 284,
-            "color": "#0617228c"
-          }
-        },
-        {
-          "instance": "txtName0",
-          "x": 104,
-          "y": 334,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#6eb7c6",
-            "align": "right",
-            "width": 110,
-            "height": 25.5
-          }
-        },
-        {
-          "instance": "txtText0",
-          "x": 220,
-          "y": 334,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 368,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtName1",
-          "x": 104,
-          "y": 380,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#6eb7c6",
-            "align": "right",
-            "width": 110,
-            "height": 25.5
-          }
-        },
-        {
-          "instance": "txtText1",
-          "x": 220,
-          "y": 380,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 368,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtName2",
-          "x": 104,
-          "y": 426,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#6eb7c6",
-            "align": "right",
-            "width": 110,
-            "height": 25.5
-          }
-        },
-        {
-          "instance": "txtText2",
-          "x": 220,
-          "y": 426,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 368,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtName3",
-          "x": 104,
-          "y": 472,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#6eb7c6",
-            "align": "right",
-            "width": 110,
-            "height": 25.5
-          }
-        },
-        {
-          "instance": "txtText3",
-          "x": 220,
-          "y": 472,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 368,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtName4",
-          "x": 104,
-          "y": 518,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#6eb7c6",
-            "align": "right",
-            "width": 110,
-            "height": 25.5
-          }
-        },
-        {
-          "instance": "txtText4",
-          "x": 220,
-          "y": 518,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 368,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtName5",
-          "x": 104,
-          "y": 564,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#6eb7c6",
-            "align": "right",
-            "width": 110,
-            "height": 25.5
-          }
-        },
-        {
-          "instance": "txtText5",
-          "x": 220,
-          "y": 564,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 368,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtNotice0",
-          "x": 104,
-          "y": 334,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 484,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtNotice1",
-          "x": 104,
-          "y": 380,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 484,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtNotice2",
-          "x": 104,
-          "y": 426,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 484,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtNotice3",
-          "x": 104,
-          "y": 472,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 484,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtNotice4",
-          "x": 104,
-          "y": 518,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 484,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
-        },
-        {
-          "instance": "txtNotice5",
-          "x": 104,
-          "y": 564,
-          "text": {
-            "font": "DIN Engschrift Std",
-            "size": 18,
-            "color": "#ffffff",
-            "width": 484,
-            "height": 46,
-            "multiline": true,
-            "wrap": true
-          }
+          "y": 0
         },
         {
           "instance": "mcBanner",
@@ -299,129 +412,10 @@
     "symbol": "AvaChat"
   },
   "logic": {
-    "sd": {
-      "left": [
-        "mcBack",
-        "txtName0",
-        "txtText0",
-        "txtName1",
-        "txtText1",
-        "txtName2",
-        "txtText2",
-        "txtName3",
-        "txtText3",
-        "txtName4",
-        "txtText4",
-        "txtName5",
-        "txtText5",
-        "txtNotice0",
-        "txtNotice1",
-        "txtNotice2",
-        "txtNotice3",
-        "txtNotice4",
-        "txtNotice5"
-      ]
-    },
     "data": [
       "ava_chat"
     ],
     "texts": [
-      {
-        "target": "txtName0",
-        "data": "ava_chat",
-        "field": "name0",
-        "fit": "shrink"
-      },
-      {
-        "target": "txtText0",
-        "data": "ava_chat",
-        "field": "text0"
-      },
-      {
-        "target": "txtName1",
-        "data": "ava_chat",
-        "field": "name1",
-        "fit": "shrink"
-      },
-      {
-        "target": "txtText1",
-        "data": "ava_chat",
-        "field": "text1"
-      },
-      {
-        "target": "txtName2",
-        "data": "ava_chat",
-        "field": "name2",
-        "fit": "shrink"
-      },
-      {
-        "target": "txtText2",
-        "data": "ava_chat",
-        "field": "text2"
-      },
-      {
-        "target": "txtName3",
-        "data": "ava_chat",
-        "field": "name3",
-        "fit": "shrink"
-      },
-      {
-        "target": "txtText3",
-        "data": "ava_chat",
-        "field": "text3"
-      },
-      {
-        "target": "txtName4",
-        "data": "ava_chat",
-        "field": "name4",
-        "fit": "shrink"
-      },
-      {
-        "target": "txtText4",
-        "data": "ava_chat",
-        "field": "text4"
-      },
-      {
-        "target": "txtName5",
-        "data": "ava_chat",
-        "field": "name5",
-        "fit": "shrink"
-      },
-      {
-        "target": "txtText5",
-        "data": "ava_chat",
-        "field": "text5"
-      },
-      {
-        "target": "txtNotice0",
-        "data": "ava_chat",
-        "field": "notice0"
-      },
-      {
-        "target": "txtNotice1",
-        "data": "ava_chat",
-        "field": "notice1"
-      },
-      {
-        "target": "txtNotice2",
-        "data": "ava_chat",
-        "field": "notice2"
-      },
-      {
-        "target": "txtNotice3",
-        "data": "ava_chat",
-        "field": "notice3"
-      },
-      {
-        "target": "txtNotice4",
-        "data": "ava_chat",
-        "field": "notice4"
-      },
-      {
-        "target": "txtNotice5",
-        "data": "ava_chat",
-        "field": "notice5"
-      },
       {
         "target": "txtBanner",
         "data": "ava_chat",
@@ -430,14 +424,80 @@
     ],
     "visibles": [
       {
-        "target": "mcBack",
-        "data": "ava_chat",
-        "field": "bShown"
-      },
-      {
         "target": "mcBanner",
         "data": "ava_chat",
         "field": "bBanner"
+      }
+    ],
+    "feeds": [
+      {
+        "data": "ava_chat",
+        "items": "lines",
+        "rows": [
+          "mcBox.mcLine0",
+          "mcBox.mcLine1",
+          "mcBox.mcLine2",
+          "mcBox.mcLine3",
+          "mcBox.mcLine4",
+          "mcBox.mcLine5",
+          "mcBox.mcLine6",
+          "mcBox.mcLine7",
+          "mcBox.mcLine8",
+          "mcBox.mcLine9",
+          "mcBox.mcLine10",
+          "mcBox.mcLine11",
+          "mcBox.mcLine12",
+          "mcBox.mcLine13",
+          "mcBox.mcLine14",
+          "mcBox.mcLine15",
+          "mcBox.mcLine16",
+          "mcBox.mcLine17",
+          "mcBox.mcLine18",
+          "mcBox.mcLine19",
+          "mcBox.mcLine20",
+          "mcBox.mcLine21",
+          "mcBox.mcLine22",
+          "mcBox.mcLine23"
+        ],
+        "text": "txtLine",
+        "strip": "mcStrip",
+        "bars": [
+          "mcNotice",
+          "mcRide",
+          "mcGlobal",
+          "mcFriends",
+          "mcWhisper",
+          "mcCard"
+        ],
+        "bottom": 504,
+        "gap": 2.7,
+        "hang": 11,
+        "panel": {
+          "target": "mcBox.mcPanel",
+          "shown": "bPanel",
+          "grow": [
+            "mcFill",
+            "mcLeft",
+            "mcRight"
+          ],
+          "foot": [
+            "mcBottom"
+          ],
+          "fill": [
+            "mcFill",
+            "mcFillTop"
+          ],
+          "margin": 6
+        },
+        "entry": "mcEntry"
+      }
+    ],
+    "sides": [
+      {
+        "target": "mcBox",
+        "data": "ava_chat",
+        "field": "bBeside",
+        "right": 830
       }
     ]
   }

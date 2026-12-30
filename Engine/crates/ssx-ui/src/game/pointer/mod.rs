@@ -153,6 +153,7 @@ struct Under {
     preview: bool,
     arrow: Option<Button>,
     prompt: Option<(Button, usize)>,
+    chat: Option<(usize, usize)>,
 }
 
 impl GameUi {
@@ -243,7 +244,7 @@ impl GameUi {
         let order = lists::paint_order(cx);
         let reach = lists::reach(cx, &subscribers, &order);
         let globe = self.globe_level().map(|level| (level, self.globe_nodes()));
-        let mut under = under(cx, &order, &reach, stage);
+        let mut under = under(cx, &order, &reach, stage, self.chat_clips());
         if let Some((_, nodes)) = &globe {
             under.globe = globe_under(cx, &order, nodes, stage);
         }
@@ -446,7 +447,12 @@ impl GameUi {
     }
 
     fn click_at(&mut self, cx: &mut Ctx, stage: (f32, f32), under: &Under, reach: &Reach, order: &[InstanceId]) {
-        let flash = cx.pointer_pick_at(stage);
+        let flash = pointer_pick_at(cx, stage);
+        #[cfg(feature = "net")]
+        if let Some((prompt, _)) = under.chat.filter(|(_, o)| under.prompt.is_none_or(|(_, p)| *o > p)) {
+            self.chat_prompt_clicked(prompt);
+            return;
+        }
         if let Some((b, _)) = under.prompt {
             self.pointer_press(b, "a click on a button prompt");
             return;
@@ -584,13 +590,11 @@ impl GameUi {
     }
 }
 
-impl Ctx<'_> {
-    pub fn pointer_pick_at(&mut self, stage: (f32, f32)) -> Option<InstanceId> {
-        let saved = std::mem::replace(&mut self.vm.pointer.position, stage);
-        let picked = self.pointer_pick();
-        self.vm.pointer.position = saved;
-        picked
-    }
+fn pointer_pick_at(cx: &mut Ctx, stage: (f32, f32)) -> Option<InstanceId> {
+    let saved = std::mem::replace(&mut cx.vm.pointer.position, stage);
+    let picked = cx.pointer_pick();
+    cx.vm.pointer.position = saved;
+    picked
 }
 
 // PORT(choice): an entry is hit anywhere in the slot its menu lays it out in (`mCellWidth` × the row's height from the
@@ -600,11 +604,16 @@ impl Ctx<'_> {
 // (the union of the bounds of its visible, not faded, not additive / screen / lighten parts; the menus' cells, prompts
 // and billboards are not the movies' buttons, and their invisible, faded or glowing decorations reach over their
 // neighbours); the console has no pointer.
-fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -> Under {
+fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32), chat: [Option<InstanceId>; 2]) -> Under {
     let rank: std::collections::HashMap<InstanceId, usize> = order.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let prompts = reach.prompts(cx, lists::instances_of(cx, order, lists::Kind::Label));
     let mut meshes = std::mem::take(&mut cx.vm.pointer.meshes);
-    let mut out = Under { prompts_shown: prompts.iter().any(|&id| lists::drawn(cx, id)), ..Under::default() };
+    let chats = |cx: &Ctx, id: InstanceId| {
+        let wrapper = cx.player.get(id).and_then(|i| i.parent);
+        chat.iter().position(|c| c.is_some() && (*c == Some(id) || *c == wrapper))
+    };
+    let prompts_shown = prompts.iter().any(|&id| chats(cx, id).is_none() && lists::drawn(cx, id));
+    let mut out = Under { prompts_shown, ..Under::default() };
     let mut shown_prompts = Vec::new();
     {
         let mut hit = Hit { player: cx.player, lib: cx.lib, meshes: &mut meshes };
@@ -634,13 +643,20 @@ fn under(cx: &mut Ctx, order: &[InstanceId], reach: &Reach, stage: (f32, f32)) -
     cx.vm.pointer.meshes = meshes;
     for id in shown_prompts {
         let Some(&r) = rank.get(&id) else { continue };
-        if out.prompt.is_none_or(|(_, o)| r > o)
+        if let Some(k) = chats(cx, id) {
+            out.chat = Some((k, r));
+        } else if out.prompt.is_none_or(|(_, o)| r > o)
             && let Some(b) = lists::prompt_button(cx, id)
         {
             out.prompt = Some((b, r));
         }
     }
     out
+}
+
+#[cfg(feature = "net")]
+pub(super) fn drawn(cx: &Ctx, clip: InstanceId) -> bool {
+    lists::drawn(cx, clip)
 }
 
 pub(crate) fn menu_cell_clips(cx: &mut Ctx, clip: InstanceId) -> Vec<(i32, InstanceId)> {

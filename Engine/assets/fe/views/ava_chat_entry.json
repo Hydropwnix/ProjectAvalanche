@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "view": "ava_chat_entry",
+  "layer": "popup",
+  "stage": [
+    1280,
+    720
+  ],
+  "frame_rate": 30,
+  "imports": [],
+  "symbols": [
+    {
+      "name": "AvaChatEntry",
+      "export": true,
+      "children": []
+    }
+  ],
+  "view_symbol": {
+    "symbol": "AvaChatEntry"
+  },
+  "logic": {
+    "input_priority": "popup",
+    "consume_unmapped": true,
+    "data": [
+      "ava_keyboard"
+    ],
+    "inputs": [
+      {
+        "key": "START",
+        "action": "A_AvaKeyboardDone",
+        "sound": "menu_select"
+      },
+      {
+        "key": "BACK",
+        "action": "A_AvaKeyboardCancel",
+        "sound": "menu_back"
+      },
+      {
+        "key": "RIGHT_BUMPER",
+        "action": "A_AvaKeyboardNext",
+        "sound": "menu_highlight"
+      },
+      {
+        "key": "LEFT_BUMPER",
+        "action": "A_AvaKeyboardPrevious",
+        "sound": "menu_highlight"
+      }
+    ]
+  }
+}

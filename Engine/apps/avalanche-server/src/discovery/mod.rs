@@ -18,7 +18,7 @@ use crate::StartError;
 use crate::bridge::Shared;
 use crate::config::Config;
 use crate::http::HttpState;
-use crate::http::limits::{Rate, Verdict};
+use crate::http::limits::{Bucket, Rate, Verdict};
 
 #[derive(Resource, Clone, Default)]
 pub struct Extras {
@@ -97,24 +97,18 @@ impl Status {
 
 pub struct GlobalLimiter {
     rate: Rate,
-    state: Mutex<(f64, Instant)>,
+    bucket: Mutex<Bucket>,
 }
 
 impl GlobalLimiter {
     pub fn new(rate: Rate) -> Self {
-        Self { rate, state: Mutex::new((rate.burst, Instant::now())) }
+        Self { rate, bucket: Mutex::new(Bucket::full(rate, Instant::now())) }
     }
 
     pub fn check(&self, now: Instant) -> Verdict {
-        let Ok(mut s) = self.state.lock() else { return Verdict::Full };
-        s.0 = (s.0 + now.saturating_duration_since(s.1).as_secs_f64() * self.rate.per_second).min(self.rate.burst);
-        s.1 = now;
-        if s.0 >= 1.0 {
-            s.0 -= 1.0;
-            Verdict::Allowed
-        } else {
-            Verdict::Limited(Duration::from_secs_f64((1.0 - s.0) / self.rate.per_second))
-        }
+        let Ok(mut bucket) = self.bucket.lock() else { return Verdict::Full };
+        bucket.refill(self.rate, now);
+        bucket.take(self.rate)
     }
 }
 
@@ -328,5 +322,24 @@ impl Running {
                 abort.abort();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_check_after_a_newer_one_gives_no_time_twice() {
+        let limiter = GlobalLimiter::new(Rate { per_second: 1.0, burst: 10.0 });
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_secs(5);
+        for _ in 0..10 {
+            assert_eq!(limiter.check(later), Verdict::Allowed);
+        }
+        for now in [later, t0, later, t0, later] {
+            assert!(matches!(limiter.check(now), Verdict::Limited(_)), "{:?}", now - t0);
+        }
+        assert_eq!(limiter.check(later + Duration::from_secs(1)), Verdict::Allowed);
     }
 }

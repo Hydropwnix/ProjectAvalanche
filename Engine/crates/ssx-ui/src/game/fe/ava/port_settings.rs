@@ -2,16 +2,17 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::{Map, Value as Json};
-use ssx_assets::display::{DisplaySettings, WindowMode};
-use ssx_assets::port_options::{
-    AnisotropicFiltering, AntiAliasing, BootMovie, ButtonIcons, Fps, FrameLimit, GraphicsLevers, GraphicsPreset,
-    GraphicsSupport, MenuFocus, PerfOverlay, Qol, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing,
+use ssx_config::display::{DisplaySettings, WindowMode};
+use ssx_config::port_options::{
+    AnisotropicFiltering, AntiAliasing, ButtonIcons, Fps, FrameLimit, GraphicsLevers, GraphicsPreset, GraphicsSupport,
+    MenuFocus, PerfOverlay, Qol, RETIRED_MEMBERS, RangeMovies, ResolutionScale, ShadowQuality, UiAntiAliasing,
     UiLevels, ViewDistance,
 };
 
+use super::chat_settings::{ChatSettings, Choice};
 use crate::game::loc::Localization;
 
-pub const MAX_FILE: u64 = ssx_assets::settings_file::MAX_FILE;
+pub const MAX_FILE: u64 = ssx_config::settings_file::MAX_FILE;
 
 // PORT(choice): "Player", the port's offline gamertag (`USER_gamertag`); the player sets a name in Options, Player
 // Name; the console's gamertag comes from Xbox Live.
@@ -30,8 +31,6 @@ const RANGE_MOVIES: [(RangeMovies, &str); 2] = [
     (RangeMovies::EveryTime, "TXT_AVA_OPT_RANGE_MOVIES_EVERY_TIME"),
     (RangeMovies::FirstTimeOnly, "TXT_AVA_OPT_RANGE_MOVIES_FIRST_TIME_ONLY"),
 ];
-const BOOT_MOVIES: [(BootMovie, &str); 2] =
-    [(BootMovie::EveryStart, "TXT_AVA_OPT_BOOT_MOVIE_EVERY_START"), (BootMovie::Skip, "TXT_AVA_OPT_BOOT_MOVIE_SKIP")];
 const PERF_OVERLAYS: [(PerfOverlay, &str); 4] = [
     (PerfOverlay::Off, "TXT_OFF"),
     (PerfOverlay::Fps, "TXT_AVA_OPT_PERF_OVERLAY_FPS"),
@@ -110,10 +109,18 @@ pub struct PortSettings {
     pub sfx: bool,
     pub sfx_volume: f32,
     pub range_movies: RangeMovies,
-    pub boot_movie: BootMovie,
     pub menu_focus: MenuFocus,
     pub button_icons: ButtonIcons,
     pub hud_layout: crate::game::hud::layout::HudLayout,
+    pub achievement_notices: bool,
+    // PORT(choice): on by default: a room holds only players of the same event, every line can be reported, and the
+    // staff can mute; the console had no text chat here.
+    pub ridernet_chat: bool,
+    pub chat: ChatSettings,
+    // PORT(choice): on by default, as the online status friends see has no switch either; off, the service tells
+    // friends neither the event nor the ride's session. The console showed friends an Xbox Live status, whose privacy
+    // was the console's own setting.
+    pub show_my_event: bool,
     pub qol: Qol,
     #[cfg(feature = "net")]
     pub player_name: Option<String>,
@@ -158,10 +165,13 @@ impl Default for PortSettings {
             sfx: true,
             sfx_volume: 1.0,
             range_movies: RangeMovies::EveryTime,
-            boot_movie: BootMovie::EveryStart,
             menu_focus: MenuFocus::FirstItem,
             button_icons: ButtonIcons::Xbox360,
             hud_layout: Default::default(),
+            achievement_notices: true,
+            ridernet_chat: true,
+            chat: ChatSettings::default(),
+            show_my_event: true,
             qol: Qol::default(),
             #[cfg(feature = "net")]
             player_name: None,
@@ -170,6 +180,19 @@ impl Default for PortSettings {
             window: None,
         }
     }
+}
+
+fn read_choice<C: Choice>(m: &Map<String, Json>, to: &mut C, bad: &mut impl FnMut(&str)) {
+    if let Some(x) = m.get(C::MEMBER) {
+        match x.as_str().and_then(C::from_name) {
+            Some(v) => *to = v,
+            None => bad(C::MEMBER),
+        }
+    }
+}
+
+fn write_choice<C: Choice>(m: &mut Map<String, Json>, value: C) {
+    m.insert(C::MEMBER.into(), Json::String(value.name().into()));
 }
 
 pub const SUBDIVIDE_MAX: u32 = 3;
@@ -268,12 +291,6 @@ impl PortSettings {
                 None => bad(RangeMovies::MEMBER),
             }
         }
-        if let Some(x) = m.get(BootMovie::MEMBER) {
-            match x.as_str().and_then(BootMovie::from_name) {
-                Some(v) => s.boot_movie = v,
-                None => bad(BootMovie::MEMBER),
-            }
-        }
         if let Some(x) = m.get(PerfOverlay::MEMBER) {
             match x.as_str().and_then(PerfOverlay::from_name) {
                 Some(v) => s.perf_overlay = v,
@@ -292,6 +309,12 @@ impl PortSettings {
                 None => bad(ButtonIcons::MEMBER),
             }
         }
+        read_choice(m, &mut s.chat.typing, &mut bad);
+        read_choice(m, &mut s.chat.background, &mut bad);
+        read_choice(m, &mut s.chat.text_size, &mut bad);
+        read_choice(m, &mut s.chat.line_time, &mut bad);
+        read_choice(m, &mut s.chat.ride_lines, &mut bad);
+        read_choice(m, &mut s.chat.whispers, &mut bad);
         for (k, field) in [
             (ssx_assets::launcher_start::SKIP, &mut s.skip_launcher),
             ("check_at_start", &mut s.check_at_start),
@@ -303,6 +326,14 @@ impl PortSettings {
             ("game_post", &mut s.game_post),
             ("game_sky", &mut s.game_sky),
             ("sfx", &mut s.sfx),
+            ("achievement_notices", &mut s.achievement_notices),
+            ("ridernet_chat", &mut s.ridernet_chat),
+            ("chat_global", &mut s.chat.global),
+            ("chat_shared_events", &mut s.chat.shared_events),
+            ("chat_joins", &mut s.chat.joins),
+            ("chat_times", &mut s.chat.times),
+            ("chat_word_filter", &mut s.chat.word_filter),
+            ("show_my_event", &mut s.show_my_event),
         ] {
             if let Some(x) = m.get(k) {
                 match x.as_bool() {
@@ -349,7 +380,6 @@ impl PortSettings {
         m.insert(ViewDistance::MEMBER.into(), Json::from(self.view_distance.meters()));
         m.insert("music".into(), Json::String(music.into()));
         m.insert(RangeMovies::MEMBER.into(), Json::String(self.range_movies.name().into()));
-        m.insert(BootMovie::MEMBER.into(), Json::String(self.boot_movie.name().into()));
         m.insert(MenuFocus::MEMBER.into(), Json::String(self.menu_focus.name().into()));
         if self.button_icons == ButtonIcons::default() {
             m.remove(ButtonIcons::MEMBER);
@@ -359,6 +389,12 @@ impl PortSettings {
         if !self.hud_layout.is_default() {
             m.insert(crate::game::hud::layout::MEMBER.into(), self.hud_layout.to_json());
         }
+        write_choice(m, self.chat.typing);
+        write_choice(m, self.chat.background);
+        write_choice(m, self.chat.text_size);
+        write_choice(m, self.chat.line_time);
+        write_choice(m, self.chat.ride_lines);
+        write_choice(m, self.chat.whispers);
         m.insert(PerfOverlay::MEMBER.into(), Json::String(self.perf_overlay.name().into()));
         m.insert(FrameLimit::MEMBER.into(), self.frame_limit.to_json());
         if let Some(c) = self.frame_limit_custom {
@@ -381,6 +417,14 @@ impl PortSettings {
             ("game_post", self.game_post),
             ("game_sky", self.game_sky),
             ("sfx", self.sfx),
+            ("achievement_notices", self.achievement_notices),
+            ("ridernet_chat", self.ridernet_chat),
+            ("chat_global", self.chat.global),
+            ("chat_shared_events", self.chat.shared_events),
+            ("chat_joins", self.chat.joins),
+            ("chat_times", self.chat.times),
+            ("chat_word_filter", self.chat.word_filter),
+            ("show_my_event", self.show_my_event),
         ] {
             m.insert(k.into(), Json::Bool(b));
         }
@@ -418,17 +462,17 @@ pub enum SaveError {
 }
 
 pub fn read_file(path: &Path) -> Result<Map<String, Json>> {
-    ssx_assets::settings_file::read_object(path)
+    ssx_config::settings_file::read_object(path)
 }
 
 pub fn save_file(path: &Path, kept: &PortSettings, s: &PortSettings) -> Result<(), SaveError> {
-    use ssx_assets::settings_file::{UpdateError, merge_changes, update_object};
+    use ssx_config::settings_file::{UpdateError, merge_changes, update_object};
     let (mut base, mut ours) = (Map::new(), Map::new());
     kept.write_json(&mut base);
     s.write_json(&mut ours);
     match update_object(path, |m| {
         merge_changes(m, &base, &ours, 2);
-        for member in Qol::RETIRED_MEMBERS {
+        for member in RETIRED_MEMBERS {
             m.remove(member);
         }
         Ok(())
@@ -441,12 +485,12 @@ pub fn save_file(path: &Path, kept: &PortSettings, s: &PortSettings) -> Result<(
 }
 
 pub fn replace_unreadable(path: &Path, s: &PortSettings) -> Result<std::path::PathBuf> {
-    let format = ssx_assets::settings_file::FORMAT;
+    let format = ssx_config::settings_file::FORMAT;
     ssx_files::newer::Syntax::Json.check_file(path, format).with_context(|| path.display().to_string())?;
     let aside = super::files::move_aside(path).with_context(|| format!("moving {} aside", path.display()))?;
     let mut m = Map::new();
     s.write_json(&mut m);
-    ssx_assets::settings_file::update_object(path, |file| {
+    ssx_config::settings_file::update_object(path, |file| {
         file.extend(m);
         Ok(())
     })
@@ -480,7 +524,6 @@ pub enum Item {
     Sfx,
     SfxVolume,
     RangeMovies,
-    BootMovie,
     MenuFocus,
     CameraCycle,
     SmoothCloseCamera,
@@ -488,6 +531,32 @@ pub enum Item {
     GlobeMemory,
     GearByPerk,
     ButtonIcons,
+    AchievementNotices,
+    #[cfg(feature = "net")]
+    RiderNetChat,
+    #[cfg(feature = "net")]
+    ChatTyping,
+    #[cfg(feature = "net")]
+    ChatWordFilter,
+    #[cfg(feature = "net")]
+    ChatBackground,
+    #[cfg(feature = "net")]
+    ChatTextSize,
+    #[cfg(feature = "net")]
+    ChatLineTime,
+    #[cfg(feature = "net")]
+    ChatTimes,
+    #[cfg(feature = "net")]
+    ChatGlobal,
+    #[cfg(feature = "net")]
+    ChatSharedEvents,
+    #[cfg(feature = "net")]
+    ChatJoins,
+    #[cfg(feature = "net")]
+    ChatRideLines,
+    #[cfg(feature = "net")]
+    ChatWhispers,
+    ShowMyEvent,
     #[cfg(feature = "net")]
     DownloadLimit,
     #[cfg(feature = "net")]
@@ -508,6 +577,10 @@ pub enum Page {
     Camera,
     #[cfg(feature = "net")]
     Multiplayer,
+    #[cfg(feature = "net")]
+    Chat,
+    #[cfg(feature = "net")]
+    ChatChannels,
 }
 
 impl Page {
@@ -529,11 +602,32 @@ impl Page {
             ],
             Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
             Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume],
-            Page::Movies => &[Item::RangeMovies, Item::BootMovie],
-            Page::Menus => &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk, Item::ButtonIcons],
+            Page::Movies => &[Item::RangeMovies],
+            Page::Menus => &[
+                Item::MenuFocus,
+                Item::GlobeMemory,
+                Item::GearByPerk,
+                Item::ButtonIcons,
+                Item::AchievementNotices,
+                Item::ShowMyEvent,
+            ],
             Page::Camera => &[Item::CameraCycle, Item::SmoothCloseCamera, Item::KeepCamera],
             #[cfg(feature = "net")]
             Page::Multiplayer => &[Item::DownloadLimit, Item::ResourceCache, Item::ServerScripts],
+            #[cfg(feature = "net")]
+            Page::Chat => &[
+                Item::RiderNetChat,
+                Item::ChatWordFilter,
+                Item::ChatTyping,
+                Item::ChatTextSize,
+                Item::ChatBackground,
+                Item::ChatLineTime,
+                Item::ChatTimes,
+            ],
+            #[cfg(feature = "net")]
+            Page::ChatChannels => {
+                &[Item::ChatGlobal, Item::ChatSharedEvents, Item::ChatJoins, Item::ChatRideLines, Item::ChatWhispers]
+            }
         }
     }
 
@@ -546,17 +640,37 @@ impl Page {
             Page::Camera => "TXT_AVA_OPTIONS_CAMERA_NOTE",
             #[cfg(feature = "net")]
             Page::Multiplayer => "TXT_AVA_OPTIONS_NEXT_JOIN",
+            #[cfg(feature = "net")]
+            Page::Chat => "TXT_AVA_OPTIONS_CHAT_NOTE",
+            #[cfg(feature = "net")]
+            Page::ChatChannels => "TXT_AVA_OPTIONS_CHANNELS_NOTE",
             Page::Terrain | Page::Effects | Page::Sound => "TXT_AVA_OPTIONS_NEXT_START",
         }
     }
 }
 
 #[cfg(feature = "net")]
-const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::ServerScripts];
+const NET_ITEMS: [Item; 15] = [
+    Item::RiderNetChat,
+    Item::ChatWordFilter,
+    Item::ChatTyping,
+    Item::ChatTextSize,
+    Item::ChatBackground,
+    Item::ChatLineTime,
+    Item::ChatTimes,
+    Item::ChatGlobal,
+    Item::ChatSharedEvents,
+    Item::ChatJoins,
+    Item::ChatRideLines,
+    Item::ChatWhispers,
+    Item::DownloadLimit,
+    Item::ResourceCache,
+    Item::ServerScripts,
+];
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 32] = [
+const ALL: [Item; 33] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
@@ -581,7 +695,6 @@ const ALL: [Item; 32] = [
     Item::Sfx,
     Item::SfxVolume,
     Item::RangeMovies,
-    Item::BootMovie,
     Item::MenuFocus,
     Item::CameraCycle,
     Item::SmoothCloseCamera,
@@ -589,6 +702,8 @@ const ALL: [Item; 32] = [
     Item::GlobeMemory,
     Item::GearByPerk,
     Item::ButtonIcons,
+    Item::AchievementNotices,
+    Item::ShowMyEvent,
 ];
 
 // PORT(choice): the game's Options step the view distance through these stops (the launcher's slider through every
@@ -629,7 +744,6 @@ impl Item {
             Item::Sfx => "ava_opt_sfx",
             Item::SfxVolume => "ava_opt_sfx_volume",
             Item::RangeMovies => "ava_opt_range_movies",
-            Item::BootMovie => "ava_opt_boot_movie",
             Item::MenuFocus => "ava_opt_menu_focus",
             Item::CameraCycle => "ava_opt_camera_cycle",
             Item::SmoothCloseCamera => "ava_opt_smooth_close_camera",
@@ -637,6 +751,32 @@ impl Item {
             Item::GlobeMemory => "ava_opt_globe_memory",
             Item::GearByPerk => "ava_opt_gear_by_perk",
             Item::ButtonIcons => "ava_opt_button_icons",
+            Item::AchievementNotices => "ava_opt_achievement_notices",
+            Item::ShowMyEvent => "ava_opt_show_my_event",
+            #[cfg(feature = "net")]
+            Item::RiderNetChat => "ava_opt_ridernet_chat",
+            #[cfg(feature = "net")]
+            Item::ChatTyping => "ava_opt_chat_typing",
+            #[cfg(feature = "net")]
+            Item::ChatWordFilter => "ava_opt_chat_word_filter",
+            #[cfg(feature = "net")]
+            Item::ChatBackground => "ava_opt_chat_background",
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => "ava_opt_chat_text_size",
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => "ava_opt_chat_line_time",
+            #[cfg(feature = "net")]
+            Item::ChatTimes => "ava_opt_chat_times",
+            #[cfg(feature = "net")]
+            Item::ChatGlobal => "ava_opt_chat_global",
+            #[cfg(feature = "net")]
+            Item::ChatSharedEvents => "ava_opt_chat_shared_events",
+            #[cfg(feature = "net")]
+            Item::ChatJoins => "ava_opt_chat_joins",
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => "ava_opt_chat_ride_lines",
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => "ava_opt_chat_whispers",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "ava_opt_download_limit",
             #[cfg(feature = "net")]
@@ -672,7 +812,6 @@ impl Item {
             Item::Sfx => "TXT_AVA_OPT_SFX",
             Item::SfxVolume => "TXT_AVA_OPT_SFX_VOLUME",
             Item::RangeMovies => "TXT_AVA_OPT_RANGE_MOVIES",
-            Item::BootMovie => "TXT_AVA_OPT_BOOT_MOVIE",
             Item::MenuFocus => "TXT_AVA_OPT_MENU_FOCUS",
             Item::CameraCycle => "TXT_AVA_OPT_CAMERA_CYCLE",
             Item::SmoothCloseCamera => "TXT_AVA_OPT_SMOOTH_CLOSE_CAMERA",
@@ -680,6 +819,32 @@ impl Item {
             Item::GlobeMemory => "TXT_AVA_OPT_GLOBE_MEMORY",
             Item::GearByPerk => "TXT_AVA_OPT_GEAR_BY_PERK",
             Item::ButtonIcons => "TXT_AVA_OPT_BUTTON_ICONS",
+            Item::AchievementNotices => "TXT_AVA_OPT_ACHIEVEMENT_NOTICES",
+            Item::ShowMyEvent => "TXT_AVA_OPT_SHOW_MY_EVENT",
+            #[cfg(feature = "net")]
+            Item::RiderNetChat => "TXT_AVA_OPT_RIDERNET_CHAT",
+            #[cfg(feature = "net")]
+            Item::ChatTyping => "TXT_AVA_OPT_CHAT_TYPING",
+            #[cfg(feature = "net")]
+            Item::ChatWordFilter => "TXT_AVA_OPT_CHAT_WORD_FILTER",
+            #[cfg(feature = "net")]
+            Item::ChatBackground => "TXT_AVA_OPT_CHAT_BACKGROUND",
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => "TXT_AVA_OPT_CHAT_TEXT_SIZE",
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => "TXT_AVA_OPT_CHAT_LINE_TIME",
+            #[cfg(feature = "net")]
+            Item::ChatTimes => "TXT_AVA_OPT_CHAT_TIMES",
+            #[cfg(feature = "net")]
+            Item::ChatGlobal => "TXT_AVA_OPT_CHAT_GLOBAL",
+            #[cfg(feature = "net")]
+            Item::ChatSharedEvents => "TXT_AVA_OPT_CHAT_SHARED_EVENTS",
+            #[cfg(feature = "net")]
+            Item::ChatJoins => "TXT_AVA_OPT_CHAT_JOINS",
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => "TXT_AVA_OPT_CHAT_RIDE",
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => "TXT_AVA_OPT_CHAT_WHISPERS",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "TXT_AVA_OPT_DOWNLOAD_LIMIT",
             #[cfg(feature = "net")]
@@ -716,6 +881,20 @@ impl Item {
             Item::KeepCamera => &mut s.qol.keep_camera,
             Item::GlobeMemory => &mut s.qol.globe_memory,
             Item::GearByPerk => &mut s.qol.gear_by_perk,
+            Item::AchievementNotices => &mut s.achievement_notices,
+            #[cfg(feature = "net")]
+            Item::RiderNetChat => &mut s.ridernet_chat,
+            #[cfg(feature = "net")]
+            Item::ChatGlobal => &mut s.chat.global,
+            #[cfg(feature = "net")]
+            Item::ChatSharedEvents => &mut s.chat.shared_events,
+            #[cfg(feature = "net")]
+            Item::ChatJoins => &mut s.chat.joins,
+            #[cfg(feature = "net")]
+            Item::ChatTimes => &mut s.chat.times,
+            #[cfg(feature = "net")]
+            Item::ChatWordFilter => &mut s.chat.word_filter,
+            Item::ShowMyEvent => &mut s.show_my_event,
             #[cfg(feature = "net")]
             Item::ServerScripts => &mut s.resources.server_scripts,
             _ => return None,
@@ -748,9 +927,20 @@ impl Item {
             Item::MusicVolume => s.music_volume = defaults.music_volume,
             Item::SfxVolume => s.sfx_volume = defaults.sfx_volume,
             Item::RangeMovies => s.range_movies = defaults.range_movies,
-            Item::BootMovie => s.boot_movie = defaults.boot_movie,
             Item::MenuFocus => s.menu_focus = defaults.menu_focus,
             Item::ButtonIcons => s.button_icons = defaults.button_icons,
+            #[cfg(feature = "net")]
+            Item::ChatTyping => s.chat.typing = defaults.chat.typing,
+            #[cfg(feature = "net")]
+            Item::ChatBackground => s.chat.background = defaults.chat.background,
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => s.chat.text_size = defaults.chat.text_size,
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => s.chat.line_time = defaults.chat.line_time,
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => s.chat.ride_lines = defaults.chat.ride_lines,
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => s.chat.whispers = defaults.chat.whispers,
             #[cfg(feature = "net")]
             Item::DownloadLimit => s.resources.download_limit_mib = defaults.resources.download_limit_mib,
             #[cfg(feature = "net")]
@@ -827,9 +1017,20 @@ impl Item {
             Item::MusicVolume => volume_step(s.music_volume).to_string(),
             Item::SfxVolume => volume_step(s.sfx_volume).to_string(),
             Item::RangeMovies => loc.text(RANGE_MOVIES.iter().find(|x| x.0 == s.range_movies).map_or("", |x| x.1)),
-            Item::BootMovie => loc.text(BOOT_MOVIES.iter().find(|x| x.0 == s.boot_movie).map_or("", |x| x.1)),
             Item::MenuFocus => loc.text(MENU_FOCUS.iter().find(|x| x.0 == s.menu_focus).map_or("", |x| x.1)),
             Item::ButtonIcons => loc.text(BUTTON_ICONS.iter().find(|x| x.0 == s.button_icons).map_or("", |x| x.1)),
+            #[cfg(feature = "net")]
+            Item::ChatTyping => loc.text(s.chat.typing.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatBackground => loc.text(s.chat.background.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => loc.text(s.chat.text_size.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => loc.text(s.chat.line_time.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => loc.text(s.chat.ride_lines.text_key()),
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => loc.text(s.chat.whispers.text_key()),
             #[cfg(feature = "net")]
             Item::DownloadLimit => super::resource_settings::size_label(s.resources.download_limit_mib, loc),
             #[cfg(feature = "net")]
@@ -925,16 +1126,42 @@ impl Item {
                 s.range_movies = wrap(&RangeMovies::ALL, s.range_movies, next);
                 true
             }
-            Item::BootMovie => {
-                s.boot_movie = wrap(&BootMovie::ALL, s.boot_movie, next);
-                true
-            }
             Item::MenuFocus => {
                 s.menu_focus = wrap(&MenuFocus::ALL, s.menu_focus, next);
                 true
             }
             Item::ButtonIcons => {
                 s.button_icons = wrap(&ButtonIcons::ALL, s.button_icons, next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatTyping => {
+                s.chat.typing = s.chat.typing.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatBackground => {
+                s.chat.background = s.chat.background.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatTextSize => {
+                s.chat.text_size = s.chat.text_size.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatLineTime => {
+                s.chat.line_time = s.chat.line_time.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatRideLines => {
+                s.chat.ride_lines = s.chat.ride_lines.step(next);
+                true
+            }
+            #[cfg(feature = "net")]
+            Item::ChatWhispers => {
+                s.chat.whispers = s.chat.whispers.step(next);
                 true
             }
             Item::PerfOverlay => {
@@ -979,7 +1206,7 @@ pub fn frame_limit_label(l: FrameLimit, refresh_mhz: Option<u32>, loc: &mut Loca
     match l {
         FrameLimit::Off => loc.text("TXT_OFF"),
         FrameLimit::RefreshRate => {
-            match refresh_mhz.filter(|r| ssx_assets::port_options::REFRESH_CAP_MHZ.contains(r)) {
+            match refresh_mhz.filter(|r| ssx_config::port_options::REFRESH_CAP_MHZ.contains(r)) {
                 Some(mhz) => loc.format("TXT_AVA_OPT_FRAME_LIMIT_REFRESH", &[&hz_number(mhz, loc)]),
                 None => loc.text("TXT_AVA_OPT_FRAME_LIMIT_REFRESH_NONE"),
             }
@@ -1031,11 +1258,11 @@ mod tests {
         let (s, problems) = PortSettings::from_json(&serde_json::json!({
             "iso": "/x.iso", "subdivide": 1, "shading": "Height", "vsync": false, "music": "Off",
             "music_volume": 0.37, "sfx": "yes", "sfx_volume": 2.5, "particles": false, "unknown": [1],
-            "range_movies": "FirstTimeOnly", "boot_movie": "Skip", "menu_focus": "LastItem"
+            "range_movies": "FirstTimeOnly", "menu_focus": "LastItem"
         }));
         assert_eq!(
-            (s.subdivide, s.vsync, s.music, s.particles, s.range_movies, s.boot_movie),
-            (1, false, Music::Off, false, RangeMovies::FirstTimeOnly, BootMovie::Skip)
+            (s.subdivide, s.vsync, s.music, s.particles, s.range_movies),
+            (1, false, Music::Off, false, RangeMovies::FirstTimeOnly)
         );
         assert_eq!(s.menu_focus, MenuFocus::LastItem);
         assert!(s.sfx && problems.len() == 1 && problems[0].contains("`sfx`"));
@@ -1049,8 +1276,6 @@ mod tests {
             serde_json::json!({"music_volume": "1"}),
             serde_json::json!({"range_movies": "first-time-only"}),
             serde_json::json!({"range_movies": true}),
-            serde_json::json!({"boot_movie": "skip"}),
-            serde_json::json!({"boot_movie": 1}),
             serde_json::json!({"menu_focus": "last-item"}),
             serde_json::json!({"menu_focus": 1}),
         ] {
@@ -1149,7 +1374,7 @@ mod tests {
         }
         let mut m = Map::new();
         PortSettings::default().write_json(&mut m);
-        assert!(Qol::RETIRED_MEMBERS.iter().all(|r| !m.contains_key(*r)), "{m:?}");
+        assert!(RETIRED_MEMBERS.iter().all(|r| !m.contains_key(*r)), "{m:?}");
         assert_eq!(Item::of_dp("dp_ava_opt_smooth_trails"), None);
 
         let dir = std::env::temp_dir().join(format!("ava-options-retired-{}", std::process::id()));
@@ -1163,6 +1388,40 @@ mod tests {
         save_file(&path, &kept, &s).unwrap();
         let m = read_file(&path).unwrap();
         assert!(!m.contains_key("smooth_trails"), "{m:?}");
+        assert_eq!(
+            (&m["future"], &m["vsync"], &m["player_name"]),
+            (&Json::from(1), &Json::Bool(true), &Json::from("Elise"))
+        );
+        assert_eq!(m["music_volume"], 0.5);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_old_boot_movie_member_reads_without_a_note_and_is_dropped_at_the_save() {
+        for value in ["EveryStart", "Skip", "skip", ""].map(Json::from).into_iter().chain([
+            serde_json::json!(true),
+            serde_json::json!(1),
+            Json::Null,
+            serde_json::json!({ "x": [1] }),
+        ]) {
+            let (s, p) = PortSettings::from_json(&serde_json::json!({ "boot_movie": value, "vsync": false }));
+            assert!(s == PortSettings { vsync: false, ..PortSettings::default() } && p.is_empty(), "{value}: {p:?}");
+        }
+        let mut m = Map::new();
+        PortSettings::default().write_json(&mut m);
+        assert!(!m.contains_key("boot_movie"), "{m:?}");
+        assert_eq!(Item::of_dp("dp_ava_opt_boot_movie"), None);
+
+        let dir = std::env::temp_dir().join(format!("ava-options-boot-movie-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, r#"{"boot_movie": "Skip", "future": 1, "vsync": true, "player_name": "Elise"}"#).unwrap();
+        let kept = PortSettings::from_json(&Json::Object(read_file(&path).unwrap())).0;
+        let s = PortSettings { music_volume: 0.5, ..kept.clone() };
+        save_file(&path, &kept, &s).unwrap();
+        let m = read_file(&path).unwrap();
+        assert!(!m.contains_key("boot_movie"), "{m:?}");
         assert_eq!(
             (&m["future"], &m["vsync"], &m["player_name"]),
             (&Json::from(1), &Json::Bool(true), &Json::from("Elise"))
@@ -1256,11 +1515,6 @@ mod tests {
         assert!(Item::RangeMovies.step(&mut s, false) && s.range_movies == RangeMovies::FirstTimeOnly);
         Item::RangeMovies.reset(&mut s, &PortSettings::default());
         assert_eq!(s.range_movies, RangeMovies::EveryTime);
-        assert!(Item::BootMovie.step(&mut s, true) && s.boot_movie == BootMovie::Skip);
-        assert!(Item::BootMovie.step(&mut s, false) && s.boot_movie == BootMovie::EveryStart);
-        assert!(Item::BootMovie.step(&mut s, false) && s.boot_movie == BootMovie::Skip);
-        Item::BootMovie.reset(&mut s, &PortSettings::default());
-        assert_eq!(s.boot_movie, BootMovie::EveryStart);
         assert!(Item::MenuFocus.step(&mut s, true) && s.menu_focus == MenuFocus::LastItem);
         assert!(Item::MenuFocus.step(&mut s, false) && s.menu_focus == MenuFocus::FirstItem);
         assert!(Item::MenuFocus.step(&mut s, false) && s.menu_focus == MenuFocus::LastItem);
@@ -1268,12 +1522,57 @@ mod tests {
         assert_eq!(s.menu_focus, MenuFocus::FirstItem);
         #[cfg(feature = "net")]
         {
-            assert_eq!(&NET_ITEMS[..], Page::Multiplayer.items());
-            for i in Page::Multiplayer.items() {
+            assert_eq!(
+                NET_ITEMS.to_vec(),
+                [Page::Chat.items(), Page::ChatChannels.items(), Page::Multiplayer.items()].concat()
+            );
+            for i in NET_ITEMS.iter() {
                 assert_eq!(Item::of_dp(&format!("dp_{}", i.name())), Some(*i));
             }
             assert!(Item::DownloadLimit.step(&mut s, false) && s.resources.download_limit_mib == 1024);
             assert!(Item::ServerScripts.step(&mut s, true) && !s.resources.server_scripts);
+            assert!(PortSettings::from_json(&Json::Object(Map::new())).0.chat.word_filter, "the filter is on");
+            assert!(s.ridernet_chat && Item::RiderNetChat.step(&mut s, true) && !s.ridernet_chat);
+            assert_eq!(s.chat, ChatSettings::default());
+            let chat = [
+                Item::ChatWordFilter,
+                Item::ChatTyping,
+                Item::ChatBackground,
+                Item::ChatTextSize,
+                Item::ChatLineTime,
+                Item::ChatTimes,
+                Item::ChatGlobal,
+                Item::ChatSharedEvents,
+                Item::ChatJoins,
+                Item::ChatRideLines,
+                Item::ChatWhispers,
+            ];
+            let mut loc = Localization::empty(crate::game::loc::Language::English);
+            for (k, t) in crate::game::port::builtin_strings().expect("the strings") {
+                loc.add_port_string(&k, &t).expect("once");
+            }
+            for i in chat {
+                let before = i.label(&s, &mut loc);
+                assert!(i.step(&mut s, true));
+                assert_ne!(i.label(&s, &mut loc), before);
+            }
+            let mut m = Map::new();
+            s.write_json(&mut m);
+            let (read, problems) = PortSettings::from_json(&Json::Object(m));
+            assert!(problems.is_empty() && read.chat == s.chat && !read.ridernet_chat, "{problems:?}");
+            for i in chat {
+                assert!(i.step(&mut s, false));
+            }
+            assert_eq!(s.chat, ChatSettings::default(), "a step back undoes one forth, round the ends");
+            for i in chat {
+                assert!(i.step(&mut s, false));
+                i.reset(&mut s, &PortSettings::default());
+            }
+            assert_eq!(s.chat, ChatSettings::default());
+            for bad in [serde_json::json!("pc"), serde_json::json!(1), serde_json::json!(null)] {
+                let (read, problems) = PortSettings::from_json(&serde_json::json!({ "chat_typing": bad }));
+                assert!(problems.len() == 1 && read.chat == ChatSettings::default(), "{problems:?}");
+            }
         }
     }
 
@@ -1434,6 +1733,10 @@ mod tests {
             Page::Camera,
             #[cfg(feature = "net")]
             Page::Multiplayer,
+            #[cfg(feature = "net")]
+            Page::Chat,
+            #[cfg(feature = "net")]
+            Page::ChatChannels,
         ];
         let wrapped = |text: &str, width: usize| {
             let (mut lines, mut line) = (1, 0);
@@ -1451,6 +1754,19 @@ mod tests {
             assert!(bottom < 647.0, "{page:?}: {lines} lines end at {bottom}");
             let shown = wrapped(&strings[page.note()], 64);
             assert!(shown <= 3, "{page:?}: {shown} lines of 64 characters, the description shows three");
+        }
+        #[cfg(feature = "net")]
+        for (language, page) in
+            crate::game::loc::Language::ALL.into_iter().flat_map(|l| [(l, Page::Chat), (l, Page::ChatChannels)])
+        {
+            let strings = crate::game::port::builtin_strings_in(language).expect("strings");
+            let note = strings.iter().find(|(k, _)| k == page.note()).map(|(_, t)| t.as_str()).expect("the note");
+            let wide = |c: &char| !c.is_ascii() && *c as u32 > 0x2FFF;
+            let lines = match note.chars().filter(wide).count() {
+                0 => wrapped(note, 64),
+                n => (note.chars().count() + n).div_ceil(50),
+            };
+            assert!(lines <= 3, "{language:?} {page:?}: {lines} lines");
         }
     }
 
@@ -1704,5 +2020,56 @@ mod tests {
         assert!(problems.is_empty());
         s.write_json(&mut m);
         assert_eq!(m["player_name"], " not checked here ");
+    }
+
+    #[test]
+    fn the_achievement_notices_are_on_by_default_and_kept() {
+        let mut s = PortSettings::default();
+        assert!(s.achievement_notices);
+        assert!(Page::Menus.items().contains(&Item::AchievementNotices) && ALL.contains(&Item::AchievementNotices));
+        assert_eq!(
+            (Item::AchievementNotices.name(), Item::AchievementNotices.title()),
+            ("ava_opt_achievement_notices", "TXT_AVA_OPT_ACHIEVEMENT_NOTICES")
+        );
+        assert!(Item::AchievementNotices.step(&mut s, true) && !s.achievement_notices);
+        let mut m = Map::new();
+        s.write_json(&mut m);
+        assert_eq!(m["achievement_notices"], Json::Bool(false));
+        let (back, problems) = PortSettings::from_json(&Json::Object(m));
+        assert!(problems.is_empty() && !back.achievement_notices);
+        Item::AchievementNotices.reset(&mut s, &PortSettings::default());
+        assert!(s.achievement_notices);
+        let (bad, p) = PortSettings::from_json(&serde_json::json!({ "achievement_notices": "off" }));
+        assert!(bad.achievement_notices && p.len() == 1 && p[0].contains("achievement_notices"), "{p:?}");
+    }
+
+    #[test]
+    fn every_option_is_defined_for_its_view() {
+        let defined = include_str!("../../../../../../assets/fe/viewmodels/datadefinitions/avaoptions.dd");
+        let defined: String = defined.split_whitespace().collect();
+        for item in ALL.iter().chain(&NET_ITEMS) {
+            let name = item.name();
+            let entry = format!(
+                r#"{{"viewname":"{name}","type":"object","dpname":"dp_{name}","actions":[{{"viewname":"prev","actionname":"A_TogglePreviousItem"}},{{"viewname":"next","actionname":"A_ToggleNextItem"}}]}}"#
+            );
+            assert_eq!(defined.matches(&entry).count(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn showing_friends_the_event_is_on_by_default_and_kept() {
+        let mut s = PortSettings::default();
+        assert!(s.show_my_event);
+        assert!(Page::Menus.items().contains(&Item::ShowMyEvent) && ALL.contains(&Item::ShowMyEvent));
+        assert!(Item::ShowMyEvent.step(&mut s, true) && !s.show_my_event);
+        let mut m = Map::new();
+        s.write_json(&mut m);
+        assert_eq!(m["show_my_event"], Json::Bool(false));
+        let (back, problems) = PortSettings::from_json(&Json::Object(m));
+        assert!(problems.is_empty() && !back.show_my_event);
+        Item::ShowMyEvent.reset(&mut s, &PortSettings::default());
+        assert!(s.show_my_event);
+        let (bad, p) = PortSettings::from_json(&serde_json::json!({ "show_my_event": 1 }));
+        assert!(bad.show_my_event && p.len() == 1 && p[0].contains("show_my_event"), "{p:?}");
     }
 }

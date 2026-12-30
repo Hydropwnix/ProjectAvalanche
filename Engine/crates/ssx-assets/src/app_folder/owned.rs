@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::{backup, copy_in, dev};
 
-const MADE: [&str; 9] = [
+const MADE: [&str; 11] = [
     "game.log",
     "asset-viewer.log",
     "viewer.log",
@@ -12,6 +12,8 @@ const MADE: [&str; 9] = [
     "ResourceCache",
     "Blocklists",
     crate::launcher_start::FILE,
+    ssx_config::handover::FILE,
+    ssx_config::handover::LOCK_FILE,
 ];
 
 const PLAYERS_OWN: [&str; 2] = ["LauncherArt", ssx_content::user::FOLDER];

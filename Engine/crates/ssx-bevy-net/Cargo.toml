@@ -1,0 +1,35 @@
+[package]
+name = "ssx-bevy-net"
+description = "The game on Bevy, its network session: the join, the rounds, the racers, the chat and spectating (`--connect`, the server browser)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[features]
+scripts = ["ssx-bevy-shell/scripts"]
+
+[dependencies]
+ssx-bevy-shell = { workspace = true, features = ["net"] }
+ssx-bevy-world.workspace = true
+ssx-bevy-core.workspace = true
+ssx-bevy-ui.workspace = true
+ssx-net.workspace = true
+ssx-net-proto.workspace = true
+ssx-net-join.workspace = true
+ssx-gameplay.workspace = true
+ssx-physics.workspace = true
+ssx-assets.workspace = true
+ssx-content.workspace = true
+ssx-formats.workspace = true
+ssx-core = { workspace = true, features = ["log"] }
+ssx-ui = { workspace = true, features = ["net"] }
+bevy.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

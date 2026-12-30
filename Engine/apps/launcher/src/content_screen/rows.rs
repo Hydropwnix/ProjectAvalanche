@@ -420,10 +420,11 @@ fn dlc_row(p: &ssx_assets::content::dlc::DlcEntry, busy: bool) -> Row {
 }
 
 fn tu_row(e: &ssx_assets::content::title_update::TuEntry, applied: bool, busy: bool) -> Row {
-    let state = match (applied, e.enabled) {
-        (true, _) => " \u{b7} applied",
-        (false, false) => "",
-        (false, true) => " \u{b7} on, a newer one applies",
+    let three = e.target_version == ssx_assets::content::title_update::REQUIRED_VERSION;
+    let state = match (applied, three) {
+        (true, true) => " \u{b7} applied: the game always runs as 3.02",
+        (false, true) => " \u{b7} not applied",
+        (_, false) => " \u{b7} not used: the game always runs as 3.02",
     };
     Row {
         id: format!("{TU}{}", e.folder),
@@ -435,7 +436,7 @@ fn tu_row(e: &ssx_assets::content::title_update::TuEntry, applied: bool, busy: b
         ty: "Title update".into(),
         rest: format!(" \u{b7} {}{state}", e.build_date),
         warn: if e.ready { String::new() } else { "its extracted data is missing: install it again".to_owned() },
-        switch: Some(e.enabled),
+        switch: None,
         enabled: !busy,
     }
 }
@@ -480,9 +481,16 @@ mod tests {
     #[test]
     fn a_title_updates_row_names_its_build_date_once() {
         let row = super::tu_row(&update(BuildDate::Known("2012-02-01".into())), true, false);
-        assert_eq!(row.rest, " \u{b7} built 2012-02-01 \u{b7} applied");
-        assert_eq!((row.ty.as_str(), row.version.as_str()), ("Title update", "3.02"));
+        assert_eq!(row.rest, " \u{b7} built 2012-02-01 \u{b7} applied: the game always runs as 3.02");
+        assert_eq!((row.ty.as_str(), row.version.as_str(), row.switch), ("Title update", "3.02", None));
         let row = super::tu_row(&update(BuildDate::NotInHeader), false, false);
-        assert_eq!(row.rest, " \u{b7} no build date in its header \u{b7} on, a newer one applies");
+        assert_eq!(row.rest, " \u{b7} no build date in its header \u{b7} not applied");
+        let one =
+            ssx_assets::content::title_update::TuEntry { target_version: 0x0102, ..update(BuildDate::NotInHeader) };
+        let row = super::tu_row(&one, false, false);
+        assert_eq!(
+            (row.rest.as_str(), row.switch),
+            (" \u{b7} no build date in its header \u{b7} not used: the game always runs as 3.02", None)
+        );
     }
 }

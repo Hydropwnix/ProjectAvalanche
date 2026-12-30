@@ -1,0 +1,61 @@
+{
+  "format": 1,
+  "view": "ava_feedevents",
+  "layer": "dynamicleaderboard",
+  "stage": [1280, 720],
+  "frame_rate": 30,
+  "imports": [
+    {"name": "Panel", "url": "components/Panel.swf", "symbol": "components.Panel"},
+    {"name": "Callouts", "url": "components/ButtonCalloutBar.swf", "symbol": "components.ButtonCalloutBar"}
+  ],
+  "symbols": [
+    {"name": "AvaFeedEventsBox", "children": [
+      {"instance": "mcPanel", "symbol": "Panel", "x": 0, "y": 0},
+      {"instance": "mcHomePanel", "symbol": "Panel", "x": 0, "y": 0},
+      {"instance": "txtTitle", "x": 10, "y": 4, "text": {"font": "DIN Engschrift Std", "size": 24,
+        "color": "#b8f3ff", "width": 274, "height": 34}},
+      {"instance": "txtDrop", "x": 10, "y": 38, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 274, "height": 28}},
+      {"instance": "txtTime", "x": 10, "y": 64, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 274, "height": 28}},
+      {"instance": "txtFee", "x": 10, "y": 90, "text": {"font": "DIN Engschrift Std", "size": 20,
+        "color": "#c3fdf9", "width": 274, "height": 28}}
+    ]},
+    {"name": "AvaFeedEvents", "export": true, "children": [
+      {"instance": "mcBox", "symbol": "AvaFeedEventsBox", "x": 876, "y": 484},
+      {"instance": "mcCallouts", "symbol": "Callouts", "x": 889, "y": 602}
+    ]}
+  ],
+  "view_symbol": {"symbol": "AvaFeedEvents"},
+  "logic": {
+    "base": "activity_feed_view",
+    "input_priority": "high",
+    "data": ["ava_feed_events"],
+    "sides": [
+      {"target": "mcBox", "data": "ava_feed_events", "field": "bHome", "right": 794, "edge": "right"},
+      {"target": "mcCallouts", "data": "ava_feed_events", "field": "bHome", "right": 807, "edge": "right"}
+    ],
+    "texts": [
+      {"target": "mcBox.txtTitle", "data": "ava_feed_events", "field": "title"},
+      {"target": "mcBox.txtDrop", "data": "ava_feed_events", "field": "drop"},
+      {"target": "mcBox.txtTime", "data": "ava_feed_events", "field": "time"},
+      {"target": "mcBox.txtFee", "data": "ava_feed_events", "field": "fee"}
+    ],
+    "visibles": [
+      {"target": "mcBox.mcPanel", "data": "ava_feed_events", "field": "bFriends"},
+      {"target": "mcBox.mcHomePanel", "data": "ava_feed_events", "field": "bHome"}
+    ],
+    "panels": [
+      {"target": "mcBox.mcPanel", "width": 294, "height": 150, "dimmer": 60},
+      {"target": "mcBox.mcHomePanel", "width": 376, "height": 150, "dimmer": 60}
+    ],
+    "callouts": {"target": "mcCallouts", "buttons": [
+      {"icon": "CALLOUT_L1", "label": "TXT_AVA_EVENTS_OPEN", "shown": {"data": "ava_feed_events", "field": "bEvents"}},
+      {"icon": "CALLOUT_R1", "label": "TXT_AVA_EVENTS_JOIN", "shown": {"data": "ava_feed_events", "field": "bJoin"}}
+    ]},
+    "inputs": [
+      {"key": "RIGHT_BUMPER", "action": "A_AvaFeedEventsJoin"},
+      {"key": "LEFT_BUMPER", "action": "A_AvaFeedEventsList"}
+    ]
+  }
+}

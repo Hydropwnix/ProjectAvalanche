@@ -112,7 +112,7 @@ impl DiscClip {
     }
 }
 
-pub(super) fn disc_bundles(big_root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+pub fn disc_bundles(big_root: &Path) -> Result<BTreeMap<String, PathBuf>> {
     Ok(crate::content::files::members(big_root, crate::rig_anim::ANIM_FOLDER, "cba")?
         .into_iter()
         .filter_map(|(stem, holders)| Some((stem, holders.into_iter().next()?)))

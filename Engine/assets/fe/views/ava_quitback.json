@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "view": "ava_quitback",
+  "layer": "hud_nisprompt",
+  "stage": [1280, 720],
+  "frame_rate": 30,
+  "imports": [
+    {"name": "Callouts", "url": "components/ButtonCalloutBar.swf", "symbol": "components.ButtonCalloutBar"}
+  ],
+  "symbols": [
+    {"name": "AvaQuitBack", "export": true, "children": [
+      {"instance": "mcCallouts", "symbol": "Callouts", "x": 1080, "y": 544}
+    ]}
+  ],
+  "view_symbol": {"symbol": "AvaQuitBack"},
+  "logic": {
+    "sd": {"right": ["mcCallouts"]},
+    "data": [],
+    "callouts": {"target": "mcCallouts", "buttons": [
+      {"icon": "CALLOUT_BACK", "label": "TXT_BACK"}
+    ]}
+  }
+}

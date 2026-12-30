@@ -1,6 +1,6 @@
 [package]
 name = "ssx-bevy"
-description = "The game on Bevy: rendering, audio, the UI's drawing, the game shell; used by the game and the asset viewer."
+description = "The game on Bevy as one package: its layers' features in one place, and the tests over every layer (the shaders composed, the source tree's rules)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,66 +11,18 @@ publish.workspace = true
 doctest = false
 
 [features]
-shader-check = ["wgpu/noop", "wgpu/wgsl"]
-net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
-scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
-
-[[bin]]
-name = "ssx-shader-check"
-path = "src/bin/ssx_shader_check.rs"
-required-features = ["shader-check"]
-
-[dependencies]
-ssx-assets.workspace = true
-ssx-content = { workspace = true, features = ["shader"] }
-ssx-core = { workspace = true, features = ["log"] }
-ssx-files = { workspace = true, features = ["formats"] }
-ssx-movie.workspace = true
-ssx-discord.workspace = true
-ssx-formats.workspace = true
-ssx-lua.workspace = true
-bevy = { workspace = true, features = ["default"] }
-winit.workspace = true
-cpal.workspace = true
-anyhow.workspace = true
-clap.workspace = true
-chrono.workspace = true
-ssx-physics.workspace = true
-ssx-ui.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-wgpu = { version = "30.0.1", default-features = false }
-naga.workspace = true
-wgpu-naga-bridge = "30.0.1"
-wesl.workspace = true
-half.workspace = true
-ssx-net = { workspace = true, optional = true }
-ssx-net-proto = { workspace = true, optional = true }
-ssx-net-join = { workspace = true, optional = true }
-ssx-gameplay = { workspace = true, optional = true }
-ssx-script = { workspace = true, optional = true }
-toml = { workspace = true, optional = true }
-rfd = { workspace = true, optional = true }
-
-[build-dependencies]
-ssx-winres.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-libc.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = [
-    "Win32_Foundation",
-    "Win32_Devices_Display",
-    "Win32_Graphics_Gdi",
-    "Win32_System_ProcessStatus",
-    "Win32_System_Threading",
-] }
+shader-check = ["ssx-bevy-shell/shader-check"]
+net = ["ssx-bevy-shell/net"]
+scripts = ["ssx-bevy-shell/scripts"]
+preview-server = ["ssx-bevy-shell/preview-server"]
 
 [dev-dependencies]
-png.workspace = true
-ssx-core = { workspace = true, features = ["dev-master"] }
-ssx-formats = { workspace = true, features = ["test-fixtures"] }
+ssx-bevy-render.workspace = true
+ssx-bevy-shell.workspace = true
+bevy = { workspace = true, features = ["std", "bevy_asset", "bevy_render", "bevy_core_pipeline", "bevy_pbr"] }
+naga.workspace = true
+wesl.workspace = true
+ssx-core.workspace = true
 wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
 
 [lints]

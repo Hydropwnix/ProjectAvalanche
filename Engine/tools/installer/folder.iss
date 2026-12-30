@@ -12,6 +12,8 @@ var
   { What prepare said: a new install may be taken back, the files of 0.4.x have to go. }
   NewInstall, OldFiles: Boolean;
   Installed: Boolean;
+  { The player has switched our links off, or his settings cannot be read. }
+  LinksOff: Boolean;
   HelperFailure: String;
   FoundPage: TInputOptionWizardPage;
   FoundFolders: TArrayOfString;
@@ -161,6 +163,15 @@ begin
   Result := ExpandConstant('{param:' + Name + '|}') <> '';
 end;
 
+{ Our links are ticked unless the player has switched them off, for a new install and for one that is there: the launcher
+  registers them at its start by the same rule. }
+procedure ChooseLinks(const Answer: TAnswer);
+begin
+  LinksOff := Value(Answer, 'links') = 'off';
+  if not Given('TASKS') and not Given('MERGETASKS') then
+    if LinksOff then WizardSelectTasks('!links') else WizardSelectTasks('links');
+end;
+
 { The parts and shortcuts an install has are chosen beforehand, so repairing it changes none of them. }
 procedure ChooseAsInstalled(const Answer: TAnswer; const Folder: String);
 var
@@ -173,7 +184,6 @@ begin
     WizardSelectComponents(Parts);
   end;
   if not Given('TASKS') and not Given('MERGETASKS') then begin
-    if LinksAreOurs(Folder) then WizardSelectTasks('links') else WizardSelectTasks('!links');
     if FileExists(ExpandConstant('{userdesktop}\Project Avalanche.lnk')) then
       WizardSelectTasks('desktop')
     else
@@ -245,6 +255,7 @@ begin
       if MsgBox(CustomMessage('Warned_Note') + #13#10#13#10 + Mild, mbInformation, MB_OKCANCEL) <> IDOK then
         Exit;
   end;
+  ChooseLinks(Answer);
   WizardForm.DirEdit.Text := Folder;
   Accepted := Folder;
   Result := True;
@@ -351,13 +362,14 @@ begin
     RaiseException(FmtMessage(CustomMessage('Launcher_Failed'), [Why(Answer)]));
 end;
 
-{ The launcher turns our links on or off itself, so the registry's entry has one author. }
+{ The launcher turns our links on or off itself, so the registry's entry has one author, and keeps what was ticked as the
+  player's choice. It leaves another program's links alone. }
 procedure SetLinks(const Wanted: Boolean);
 var
   Code: Integer;
   Word: String;
 begin
-  if Wanted = LinksAreOurs(ExpandConstant('{app}')) then
+  if (Wanted = LinksAreOurs(ExpandConstant('{app}'))) and (Wanted <> LinksOff) then
     Exit;
   if Wanted then Word := 'on' else Word := 'off';
   if not Exec(ExpandConstant('{app}\Project Avalanche.exe'), '--link-handler ' + Word, ExpandConstant('{app}'), SW_HIDE,

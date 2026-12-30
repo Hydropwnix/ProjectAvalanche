@@ -120,6 +120,15 @@ pub struct TextDef {
     pub wrap: bool,
     pub html: bool,
     pub text: String,
+    pub shadow: Option<ShadowDef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowDef {
+    pub color: [u8; 4],
+    pub blur: f32,
+    pub strength: f32,
+    pub passes: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +136,15 @@ pub struct RectDef {
     pub width: f32,
     pub height: f32,
     pub color: [u8; 4],
+    pub form: RectForm,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum RectForm {
+    #[default]
+    Whole,
+    Cut(f32),
+    Slant(f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -612,8 +630,19 @@ fn read_text(cx: &Cx, n: &Node) -> Result<TextDef, LayoutError> {
         Some(t) => cx.str(t, "text", limits::TEXT)?.to_string(),
         None => String::new(),
     };
+    let shadow = o.opt("shadow").map(|s| read_shadow(cx, s)).transpose()?;
     o.finish(cx)?;
-    Ok(TextDef { font, size, color, align, width, height, multiline, wrap, html, text })
+    Ok(TextDef { font, size, color, align, width, height, multiline, wrap, html, text, shadow })
+}
+
+fn read_shadow(cx: &Cx, n: &Node) -> Result<ShadowDef, LayoutError> {
+    let mut o = cx.obj(n, "shadow")?;
+    let color = cx.color(o.req(cx, "color")?, "color")?;
+    let blur = cx.num(o.req(cx, "blur")?, "blur", 0.0, 32.0)? as f32;
+    let strength = cx.num(o.req(cx, "strength")?, "strength", 0.0, 16.0)? as f32;
+    let passes = cx.int(o.req(cx, "passes")?, "passes", 1, 3)? as u8;
+    o.finish(cx)?;
+    Ok(ShadowDef { color, blur, strength, passes })
 }
 
 fn read_rect(cx: &Cx, n: &Node) -> Result<RectDef, LayoutError> {
@@ -621,6 +650,13 @@ fn read_rect(cx: &Cx, n: &Node) -> Result<RectDef, LayoutError> {
     let width = cx.num(o.req(cx, "width")?, "width", 1.0, limits::COORD)? as f32;
     let height = cx.num(o.req(cx, "height")?, "height", 1.0, limits::COORD)? as f32;
     let color = cx.color(o.req(cx, "color")?, "color")?;
+    let most = f64::from(width.min(height));
+    let form = match (o.opt("cut"), o.opt("slant")) {
+        (None, None) => RectForm::Whole,
+        (Some(c), None) => RectForm::Cut(cx.num(c, "cut", 1.0, most)? as f32),
+        (None, Some(s)) => RectForm::Slant(cx.num(s, "slant", 1.0, most)? as f32),
+        (Some(_), Some(s)) => return Err(cx.err(s.pos, "slant: not with `cut`")),
+    };
     o.finish(cx)?;
-    Ok(RectDef { width, height, color })
+    Ok(RectDef { width, height, color, form })
 }

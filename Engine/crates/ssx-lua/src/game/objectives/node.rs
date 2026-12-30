@@ -14,6 +14,7 @@ pub enum Node {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatsBlock {
+    pub id: u32,
     pub badge: Name,
     pub waits: Vec<Wait>,
     pub closed: bool,
@@ -41,6 +42,8 @@ pub enum Wait {
     BadgeSet { badge: Name, kind: i32, value: bool },
     Stat(StatWait),
 }
+
+pub const H2H_READY_UP_BODY: &str = "TXT_H2H_READY_UP_HUD_TUTORIAL";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectiveMessageWait {
@@ -332,9 +335,14 @@ impl ObjectiveMessageWait {
                 return true;
             }
         }
-        if show && let Some(m) = &self.message {
-            let (title, body) = (m.title.clone().unwrap_or_default(), m.body.clone().unwrap_or_default());
-            cx.effect(Effect::ObjectiveMessage { title, body, seconds: self.time, parameter: m.parameter });
+        if show && let Some(m) = self.message.clone() {
+            let title = m.title.unwrap_or_default();
+            let (body, parameter) = if cx.ask("head-to-head event", |w| w.head_to_head_event()) == Some(true) {
+                (H2H_READY_UP_BODY.to_string(), None)
+            } else {
+                (m.body.unwrap_or_default(), Some(m.parameter))
+            };
+            cx.effect(Effect::ObjectiveMessage { title, body, seconds: self.time, parameter });
             self.shown = true;
         }
         false

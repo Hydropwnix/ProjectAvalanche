@@ -1,9 +1,13 @@
+use std::path::Path;
+
+use ssx_assets::content::title_update::{self, TuSet};
 use ssx_assets::folder::State;
 use ssx_assets::launcher_start::{self, Once};
 
 use crate::args::Args;
 use crate::jobs::{self, Program};
 use crate::settings::Settings;
+use crate::tu_list::TuPage;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Back {
@@ -26,6 +30,12 @@ pub fn due(args: &Args, settings: &Settings, back: &Back, data: &State) -> bool 
     settings.skip_launcher && args.is_plain() && !back.asks() && data.is_complete()
 }
 
+// (the game stops at its start without title update 3.02, and the launcher's window is where it is downloaded)
+pub fn has_title_update(settings: &Settings, app: &Path) -> bool {
+    let header = title_update::retail_header(&settings.big_root());
+    title_update::require_3_02(&TuSet::load(&TuPage::root(app), header.as_deref())).is_ok()
+}
+
 pub fn play(settings: &Settings) -> Option<Back> {
     let app = crate::settings::app_dir();
     let ended = match started(settings, &app) {
@@ -40,7 +50,7 @@ fn after(once: Option<Once>, ended: String) -> Option<Back> {
     (once.is_some() || ended.is_some()).then_some(Back { once, ended, error: None })
 }
 
-fn started(settings: &Settings, app: &std::path::Path) -> Result<String, String> {
+fn started(settings: &Settings, app: &Path) -> Result<String, String> {
     if crate::updater::start::half_done() {
         return Err("not started: an update is being put in place. Start the launcher again".into());
     }
@@ -95,6 +105,16 @@ mod tests {
         for data in [State::Missing, State::Unfinished] {
             assert!(!due(&plain, &on, &nothing, &data), "{data:?}");
         }
+    }
+
+    #[test]
+    fn without_the_title_update_the_window_opens() {
+        let app = std::env::temp_dir().join(format!("ava-skip-tu-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        assert!(!has_title_update(&Settings::default(), &app), "no folder");
+        std::fs::create_dir_all(TuPage::root(&app).join("tu00000002")).unwrap();
+        assert!(!has_title_update(&Settings::default(), &app), "an empty one");
+        std::fs::remove_dir_all(&app).unwrap();
     }
 
     #[test]

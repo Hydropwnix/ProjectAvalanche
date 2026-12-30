@@ -61,6 +61,88 @@
             "actions": [
               ["popPopup", ["ava_mods_notice"]]
             ]
+          },
+          {
+            "event": "fe_online_user_required_gate",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["fe_online_user_required_gate"]]
+            ]
+          },
+          {
+            "event": "fe_online_user_requred_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["fe_online_user_required_gate"]]
+            ]
+          },
+          {
+            "event": "go_to_fereconnect",
+            "targets": ["FEReconnect"]
+          },
+          {
+            "event": "go_to_global_wall_menu",
+            "targets": ["GlobalWallMenu"]
+          },
+          {
+            "event": "ava_ridernet_signin",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_ridernet_signin"]]
+            ]
+          },
+          {
+            "event": "ava_ridernet_signin_yes",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_signin"]],
+              ["do_ava_ridernet_signin", []]
+            ]
+          },
+          {
+            "event": "ava_ridernet_signin_no",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_signin"]],
+              ["do_ava_ridernet_closed", []]
+            ]
+          },
+          {
+            "event": "ava_ridernet_wait",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_ridernet_wait"]]
+            ]
+          },
+          {
+            "event": "ava_ridernet_wait_cancel",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_wait"]],
+              ["do_ava_ridernet_cancel", []]
+            ]
+          },
+          {
+            "event": "ava_ridernet_wait_close",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_wait"]]
+            ]
+          },
+          {
+            "event": "ava_ridernet_message",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_ridernet_message"]]
+            ]
+          },
+          {
+            "event": "ava_ridernet_message_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_ridernet_message"]],
+              ["do_ava_ridernet_closed", []]
+            ]
           }
         ]
       }
@@ -93,6 +175,18 @@
               ["do_ava_maps_message_ok", []]
             ]
           }
+        ]
+      }
+    },
+    {
+      "parent": "ActivityFeed",
+      "state": {
+        "name": "AvaEvents",
+        "onEnter": [
+          ["loadView", ["avaevents"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avaevents"]]
         ]
       }
     },
@@ -704,6 +798,32 @@
       }
     },
     {
+      "parent": "eventtimer",
+      "state": {
+        "name": "eventtimer_example",
+        "onEnter": [
+          ["loadView", ["eventtimer"]]
+        ],
+        "onExit": [
+          ["unloadView", ["eventtimer"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_hud_examples_off",
+            "targets": ["eventtimer_off"]
+          },
+          {
+            "event": "eventtimer_enable",
+            "targets": ["eventtimer_on"]
+          },
+          {
+            "event": "eventtimer_disable",
+            "targets": ["eventtimer_off"]
+          }
+        ]
+      }
+    },
+    {
       "parent": "root",
       "state": {
         "name": "AvaModsNotice",
@@ -718,9 +838,118 @@
           }
         ]
       }
+    },
+    {
+      "parent": "root",
+      "state": {
+        "name": "avaquitback",
+        "initial": {"targets": ["avaquitback_off"]},
+        "type": "state",
+        "states": [
+          {
+            "name": "avaquitback_on",
+            "type": "state",
+            "onEnter": [
+              ["loadView", ["avaquitback"]]
+            ],
+            "onExit": [
+              ["unloadView", ["avaquitback"]]
+            ],
+            "transitions": [
+              {
+                "event": "ava_quitback_disable",
+                "targets": ["avaquitback_off"]
+              }
+            ]
+          },
+          {
+            "name": "avaquitback_off",
+            "type": "state",
+            "transitions": [
+              {
+                "event": "ava_quitback_enable",
+                "targets": ["avaquitback_on"]
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "transitions": [
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_share_event_open",
+        "targets": [],
+        "actions": [
+          ["loadView", ["avashareevent"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_share_event_close",
+        "targets": [],
+        "actions": [
+          ["unloadView", ["avashareevent"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_confirm",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_join_confirm"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_confirm_yes",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_join_confirm"]],
+          ["do_ava_join_yes", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_confirm_no",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_join_confirm"]],
+          ["do_ava_join_no", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_message",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_join_message"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_join_message_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_join_message"]],
+          ["do_ava_join_ok", []]
+        ]
+      }
+    },
     {
       "state": "bootlogo",
       "transition": {
@@ -768,6 +997,13 @@
       "transition": {
         "event": "go_to_ava_maps",
         "targets": ["AvaMaps"]
+      }
+    },
+    {
+      "state": "ActivityFeed",
+      "transition": {
+        "event": "go_to_ava_events",
+        "targets": ["AvaEvents"]
       }
     },
     {
@@ -823,6 +1059,31 @@
       }
     },
     {
+      "state": "eventtimer_off",
+      "transition": {
+        "event": "ava_hud_examples_on",
+        "targets": ["eventtimer_example"]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_feed_events_open",
+        "actions": [
+          ["loadView", ["avafeedevents"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_feed_events_close",
+        "actions": [
+          ["unloadView", ["avafeedevents"]]
+        ]
+      }
+    },
+    {
       "state": "main",
       "transition": {
         "event": "ava_keyboard_open",
@@ -859,6 +1120,48 @@
           ["popPopup", ["ava_level_lost"]],
           ["do_ava_level_lost_ok", []]
         ]
+      }
+    },
+    {
+      "state": "EquipmentLoading",
+      "transition": {
+        "event": "go_to_globaldrop",
+        "targets": ["GlobalDrop"]
+      }
+    },
+    {
+      "state": "EquipmentLoading",
+      "transition": {
+        "event": "globalevent_quitstage_disconnect",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["globalevent_quitstage_disconnect_popup", "pop_all"]]
+        ]
+      }
+    },
+    {
+      "state": "EquipmentLoading",
+      "transition": {
+        "event": "globalevent_quitstage_disconnect_close_popup",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["globalevent_quitstage_disconnect_popup"]],
+          ["setQuitToMainMenu", ["disconnect", "do_quit_action"]]
+        ]
+      }
+    },
+    {
+      "state": "EquipmentLoading",
+      "transition": {
+        "event": "go_to_ava_hub",
+        "targets": ["AvaHub"]
+      }
+    },
+    {
+      "state": "Gameplay",
+      "transition": {
+        "event": "go_to_ava_hub",
+        "targets": ["AvaHub"]
       }
     },
     {
@@ -910,6 +1213,390 @@
         "targets": [],
         "actions": [
           ["popPopup", ["ava_hud_settings_newer"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_ridernet_account",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_ridernet_account"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_ridernet_account_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_ridernet_account"]],
+          ["do_ava_ridernet_account_closed", []]
+        ]
+      }
+    },
+    {
+      "state": "MainMenu",
+      "transition": {
+        "event": "ava_ridernet_signin",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_ridernet_signin"]]
+        ]
+      }
+    },
+    {
+      "state": "MainMenu",
+      "transition": {
+        "event": "ava_ridernet_signin_yes",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_ridernet_signin"]],
+          ["do_ava_ridernet_signin", []]
+        ]
+      }
+    },
+    {
+      "state": "MainMenu",
+      "transition": {
+        "event": "ava_ridernet_signin_no",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_ridernet_signin"]],
+          ["do_ava_ridernet_closed", []]
+        ]
+      }
+    },
+    {
+      "state": "MainMenu",
+      "transition": {
+        "event": "ava_ridernet_wait",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_ridernet_wait"]]
+        ]
+      }
+    },
+    {
+      "state": "MainMenu",
+      "transition": {
+        "event": "ava_ridernet_wait_cancel",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_ridernet_wait"]],
+          ["do_ava_ridernet_cancel", []]
+        ]
+      }
+    },
+    {
+      "state": "MainMenu",
+      "transition": {
+        "event": "ava_ridernet_wait_close",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_ridernet_wait"]]
+        ]
+      }
+    },
+    {
+      "state": "MainMenu",
+      "transition": {
+        "event": "ava_ridernet_message",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_ridernet_message"]]
+        ]
+      }
+    },
+    {
+      "state": "MainMenu",
+      "transition": {
+        "event": "ava_ridernet_message_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_ridernet_message"]],
+          ["do_ava_ridernet_closed", []]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_friend",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_friends_card_friend"]]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_friend_remove",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_friend"]],
+          ["do_ava_friends_remove", []]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_friend_back",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_friend"]],
+          ["do_ava_friends_closed", []]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_pending",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_friends_card_pending"]]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_pending_accept",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_pending"]],
+          ["do_ava_friends_accept", []]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_pending_decline",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_pending"]],
+          ["do_ava_friends_decline", []]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_pending_back",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_pending"]],
+          ["do_ava_friends_closed", []]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_sent",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_friends_card_sent"]]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_sent_withdraw",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_sent"]],
+          ["do_ava_friends_withdraw", []]
+        ]
+      }
+    },
+    {
+      "state": "ActivityFeedEnabled",
+      "transition": {
+        "event": "ava_friends_card_sent_back",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_sent"]],
+          ["do_ava_friends_closed", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_friends_card_potential",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_friends_card_potential"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_friends_card_potential_request",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_potential"]],
+          ["do_ava_friends_request", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_friends_card_potential_back",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_card_potential"]],
+          ["do_ava_friends_closed", []]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_friends_message",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_friends_message"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_friends_message_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_friends_message"]],
+          ["do_ava_friends_done", []]
+        ]
+      }
+    },
+    {
+      "state": "Gameplay",
+      "transition": {
+        "event": "ava_event_removed",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_event_removed", "pop_all"]]
+        ]
+      }
+    },
+    {
+      "state": "Gameplay",
+      "transition": {
+        "event": "ava_event_removed_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_event_removed"]],
+          ["invoke", ["go_to_quit_stage_for_disconnection"]]
+        ]
+      }
+    },
+    {
+      "state": "FEReconnect",
+      "transition": {
+        "event": "go_to_ava_hub",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["setBackoutToMainMenu", ["Reconnect"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalWallMenu",
+      "transition": {
+        "event": "fe_online_user_requred_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_user_required_gate"]],
+          ["setBackoutToMainMenu", ["online_user_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalWallMenu",
+      "transition": {
+        "event": "fe_online_privilege_required_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_privilege_required_gate"]],
+          ["setBackoutToMainMenu", ["online_privilege_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalRange",
+      "transition": {
+        "event": "fe_online_user_requred_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_user_required_gate"]],
+          ["setBackoutToMainMenu", ["online_user_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalRange",
+      "transition": {
+        "event": "fe_online_privilege_required_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_privilege_required_gate"]],
+          ["setBackoutToMainMenu", ["online_privilege_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalPeak",
+      "transition": {
+        "event": "fe_online_user_requred_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_user_required_gate"]],
+          ["setBackoutToMainMenu", ["online_user_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalPeak",
+      "transition": {
+        "event": "fe_online_privilege_required_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_privilege_required_gate"]],
+          ["setBackoutToMainMenu", ["online_privilege_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalDrop",
+      "transition": {
+        "event": "fe_online_user_requred_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_user_required_gate"]],
+          ["setBackoutToMainMenu", ["online_user_required"]]
+        ]
+      }
+    },
+    {
+      "state": "GlobalDrop",
+      "transition": {
+        "event": "fe_online_privilege_required_ok",
+        "targets": ["AvaHub"],
+        "actions": [
+          ["popPopup", ["fe_online_privilege_required_gate"]],
+          ["setBackoutToMainMenu", ["online_privilege_required"]]
         ]
       }
     }

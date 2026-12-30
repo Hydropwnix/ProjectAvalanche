@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use super::format::{ChildKind, Layout};
+use super::format::{ChildKind, Layout, SymbolDef};
 use super::json::{Node, Pos};
 use super::read::Cx;
 use super::{LayoutError, limits};
@@ -52,6 +52,7 @@ pub const ICONS: &[&str] = &[
     "CALLOUT_R1",
     "CALLOUT_L2",
     "CALLOUT_R2",
+    "CALLOUT_L3",
     "CALLOUT_R3",
     "CALLOUT_ADVANCE",
     "CALLOUT_BACK",
@@ -142,6 +143,45 @@ pub struct Logic {
     pub consume_unmapped: bool,
     pub scrollbars: Vec<ScrollBarDef>,
     pub sd: Option<SdDef>,
+    pub sides: Vec<SideDef>,
+    pub feeds: Vec<FeedDef>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SideDef {
+    pub pos: Pos,
+    pub target: String,
+    pub data: String,
+    pub field: String,
+    pub left: f32,
+    pub right: f32,
+    pub both_right: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FeedDef {
+    pub pos: Pos,
+    pub data: String,
+    pub items: String,
+    pub rows: Vec<String>,
+    pub text: String,
+    pub strip: String,
+    pub bars: Vec<String>,
+    pub entry: String,
+    pub bottom: f32,
+    pub gap: f32,
+    pub hang: f32,
+    pub panel: FeedPanel,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FeedPanel {
+    pub target: String,
+    pub shown: String,
+    pub grow: Vec<String>,
+    pub foot: Vec<String>,
+    pub fill: Vec<String>,
+    pub margin: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -282,12 +322,15 @@ pub enum PanelHeight {
     FitMenu(String),
 }
 
+pub const CALLOUT_STYLES: &[&str] = &["STYLE_NORMAL", "STYLE_HUD"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CalloutsDef {
     pub pos: Pos,
     pub target: String,
     pub buttons: Vec<(&'static str, String)>,
     pub shown: Vec<Option<(String, String)>>,
+    pub style: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -442,6 +485,10 @@ impl Logic {
         if let Some(c) = o.opt("callouts") {
             let mut co = cx.obj(c, "callouts")?;
             let target = target(cx, co.req(cx, "target")?, layout, Want::Import("components.ButtonCalloutBar"))?;
+            let style = match co.opt("style") {
+                Some(s) => cx.choice(s, "callouts style", CALLOUT_STYLES)?,
+                None => "STYLE_NORMAL",
+            };
             let (mut buttons, mut shown) = (Vec::new(), Vec::new());
             for b in cx.array(co.req(cx, "buttons")?, "buttons", limits::CALLOUTS)? {
                 let mut bo = cx.obj(b, "button")?;
@@ -465,7 +512,7 @@ impl Logic {
                 shown.push(when);
             }
             co.finish(cx)?;
-            logic.callouts = Some(CalloutsDef { pos: c.pos, target, buttons, shown });
+            logic.callouts = Some(CalloutsDef { pos: c.pos, target, buttons, shown, style });
         }
         if let Some(n) = o.opt("sd") {
             let mut so = cx.obj(n, "sd")?;
@@ -537,6 +584,24 @@ impl Logic {
                 return Err(cx.err(b.pos, format!("scrollbar {:?}: a bar or its menu is given twice", def.target)));
             }
             logic.scrollbars.push(def);
+        }
+        for s in o.opt("sides").map_or(Ok(&[][..]), |a| cx.array(a, "sides", limits::BINDINGS))? {
+            let mut so = cx.obj(s, "side")?;
+            let target = target(cx, so.req(cx, "target")?, layout, Want::Any)?;
+            let data = known(cx, so.req(cx, "data")?, "side data", &logic.data)?;
+            let field = cx.name(so.req(cx, "field")?, "field", "", limits::NAME)?.to_string();
+            let right = cx.num(so.req(cx, "right")?, "right", 0.0, limits::COORD)? as f32;
+            let both_right = match so.opt("edge") {
+                Some(v) => cx.choice(v, "edge", &["right"])? == "right",
+                None => false,
+            };
+            so.finish(cx)?;
+            let left = layout.resolve_path(&target).map_or(0.0, |c| c.x);
+            logic.sides.push(SideDef { pos: s.pos, target, data, field, left, right, both_right });
+        }
+        for f in o.opt("feeds").map_or(Ok(&[][..]), |a| cx.array(a, "feeds", limits::MENUS))? {
+            let def = read_feed(cx, f, layout, &logic.data, &known)?;
+            logic.feeds.push(def);
         }
         let mut keys = HashSet::new();
         for i in o.opt("inputs").map_or(Ok(&[][..]), |a| cx.array(a, "inputs", limits::INPUTS))? {
@@ -763,6 +828,73 @@ fn read_input(cx: &Cx, n: &Node, logic: &Logic) -> Result<InputDef, LayoutError>
     let lock_ms = io.opt("lock_ms").map(|v| cx.num(v, "lock_ms", 1.0, 5000.0)).transpose()?;
     io.finish(cx)?;
     Ok(InputDef { pos: n.pos, key, what, lock_ms })
+}
+
+fn read_feed(cx: &Cx, n: &Node, layout: &Layout, data: &[String], known: &Known) -> Result<FeedDef, LayoutError> {
+    let mut fo = cx.obj(n, "feed")?;
+    let data = known(cx, fo.req(cx, "data")?, "feed data", data)?;
+    let items = cx.name(fo.req(cx, "items")?, "feed items", "", limits::NAME)?.to_string();
+    let rows_node = fo.req(cx, "rows")?;
+    let mut rows = Vec::new();
+    let mut symbol = None;
+    for r in cx.array(rows_node, "feed rows", limits::BINDINGS)? {
+        let row = target(cx, r, layout, Want::Any)?;
+        let of = layout.resolve_path(&row).and_then(|c| match &c.kind {
+            ChildKind::Symbol(s) => layout.symbol(s),
+            _ => None,
+        });
+        let Some(of) = of.filter(|s| symbol.is_none_or(|name: &str| name == s.name)) else {
+            return Err(cx.err(r.pos, format!("feed row {row:?}: the rows are placements of one symbol of the layout")));
+        };
+        symbol = Some(&of.name);
+        rows.push(row);
+    }
+    let Some(row) = symbol.and_then(|s| layout.symbol(s)) else {
+        return Err(cx.err(rows_node.pos, "feed rows: none"));
+    };
+    let text_node = fo.req(cx, "text")?;
+    let text = cx.name(text_node, "feed text", "", limits::NAME)?.to_string();
+    let field = row.children.iter().find(|c| c.instance == text).map(|c| &c.kind);
+    if !matches!(field, Some(ChildKind::Text(t)) if t.html && t.wrap && t.multiline) {
+        return Err(cx.err(text_node.pos, format!("feed text {text:?}: a wrapped, multiline HTML field of the row")));
+    }
+    let rect = |cx: &Cx, n: &Node, of: &SymbolDef, what: &str| -> Result<String, LayoutError> {
+        let name = cx.name(n, what, "", limits::NAME)?.to_string();
+        if !of.children.iter().any(|c| c.instance == name && matches!(c.kind, ChildKind::Rect(_))) {
+            return Err(cx.err(n.pos, format!("{what} {name:?}: a rectangle of the symbol {:?}", of.name)));
+        }
+        Ok(name)
+    };
+    let rects = |cx: &Cx, n: &Node, of: &SymbolDef, what: &str| -> Result<Vec<String>, LayoutError> {
+        cx.array(n, what, limits::BINDINGS)?.iter().map(|r| rect(cx, r, of, what)).collect()
+    };
+    let strip = rect(cx, fo.req(cx, "strip")?, row, "feed strip")?;
+    let bars = rects(cx, fo.req(cx, "bars")?, row, "feed bars")?;
+    let entry = rect(cx, fo.req(cx, "entry")?, row, "feed entry")?;
+    let bottom = cx.num(fo.req(cx, "bottom")?, "feed bottom", 0.0, limits::COORD)? as f32;
+    let gap = cx.num(fo.req(cx, "gap")?, "feed gap", 0.0, 64.0)? as f32;
+    let hang = cx.num(fo.req(cx, "hang")?, "feed hang", 0.0, 64.0)? as f32;
+    let mut po = cx.obj(fo.req(cx, "panel")?, "feed panel")?;
+    let panel_node = po.req(cx, "target")?;
+    let panel_target = target(cx, panel_node, layout, Want::Any)?;
+    let of = layout.resolve_path(&panel_target).and_then(|c| match &c.kind {
+        ChildKind::Symbol(s) => layout.symbol(s),
+        _ => None,
+    });
+    let Some(of) = of else {
+        return Err(cx.err(panel_node.pos, format!("feed panel {panel_target:?}: a symbol of the layout")));
+    };
+    let panel = FeedPanel {
+        shown: cx.name(po.req(cx, "shown")?, "feed panel shown", "", limits::NAME)?.to_string(),
+        grow: rects(cx, po.req(cx, "grow")?, of, "feed panel grow")?,
+        foot: rects(cx, po.req(cx, "foot")?, of, "feed panel foot")?,
+        fill: rects(cx, po.req(cx, "fill")?, of, "feed panel fill")?,
+        margin: cx.num(po.req(cx, "margin")?, "feed panel margin", 0.0, limits::COORD)? as f32,
+        target: panel_target,
+    };
+    po.finish(cx)?;
+    fo.finish(cx)?;
+    Ok(FeedDef { pos: n.pos, data, items, rows, text, strip, bars, entry, bottom, gap, hang, panel })
 }
 
 fn read_scrollbar(

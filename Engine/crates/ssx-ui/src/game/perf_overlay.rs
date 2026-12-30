@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use ssx_assets::port_options::{FrameLimit, PerfOverlay};
+use ssx_config::port_options::{FrameLimit, PerfOverlay};
 
 use crate::game::fe::ava::port_settings::frame_limit_label;
 use crate::game::loc::Localization;

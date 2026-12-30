@@ -53,7 +53,7 @@ jobs:
       code: ${{ steps.filter.outputs.code || 'true' }}
     steps:
       - if: github.event_name == 'pull_request'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@v3
         id: filter
@@ -70,12 +70,28 @@ jobs:
               - '!.github/release.yml'
 
   # The one required check. It runs even when its jobs were skipped, and fails if any of them failed or
-  # was cancelled: the fast `check` and the shader test's shards (`wesl`) gate a PR and the merge queue, the full matrix
-  # only a snapshot or a manual run.
+  # was cancelled: the fast gate (`lint`, `check`, `integration`, `wesl-build`, `wesl`) gates a PR and the merge queue, the
+  # full matrix only a snapshot or a manual run.
   ci-ok:
     name: CI
     if: always() && github.ref_type != 'tag'
-    needs: [changes, check, wesl, windows, windows-server, windows-package, windows-tests, linux, server-headless]
+    needs:
+      - changes
+      - lint
+      - check
+      - integration
+      - wesl-build
+      - wesl
+      - windows
+      - windows-tools
+      - windows-server
+      - windows-package
+      - windows-tests
+      - linux
+      - linux-tools
+      - linux-server
+      - linux-package
+      - server-headless
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # this job checks out nothing; the workflow's Engine working directory does not exist here
@@ -89,8 +105,10 @@ jobs:
       - name: Done
         run: echo "every required job passed or was skipped"
 
-  check:
-    name: fmt, clippy, tests (Linux)
+  # The fast gate is five jobs side by side (one of 13 to 19 min until round cispeed2, beside the shader test's shards):
+  # "lint", the tests in "check" and "integration", and the shader test in "wesl-build" and "wesl".
+  lint:
+    name: fmt, clippy, single crates' tests (Linux)
     needs: changes
     # The fast gate: every PR that changes code, the merge queue, snapshot pushes and manual runs. The full
     # Windows/Linux matrix is below and only runs on a deliberate `Snapshot …` push or a manual dispatch — never
@@ -106,14 +124,10 @@ jobs:
         github.event.pull_request.draft == false &&
         needs.changes.outputs.code == 'true'))
     runs-on: ubuntu-24.04
-    # Warm cache: ~24 min (2026-11-12: clippy 1.6 min, tests 19 min). A cold cache (a new toolchain: the cache key holds
-    # rustc's version) took 6.7 min for clippy and was still building the tests when 30 min ran out (2026-11-13).
-    # A snapshot usually starts cold: GitHub drops a cache unused for 7 days, and snapshots come weeks apart. Cold, with
-    # the mod tools' shader check: ~60 min (v0.4.3's run 47705168000: fmt and the three clippy runs 9.3 min, tests
-    # 47.1, doc tests and the rest ~3).
-    timeout-minutes: 90
+    # predicted warm ~5 min (build 14's steps); cold, clippy alone took 9.3 (v0.4.3's run 47705168000)
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System libraries for Bevy
         working-directory: .
         run: |
@@ -123,32 +137,25 @@ jobs:
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: Engine
-          # named, not the job's own name: the job "wesl" restores this entry too (the key stays the one the job's
-          # name gave it, v0-rust-check-<system>-<hashes>)
-          shared-key: check
+          shared-key: lint
           # kept when the run fails too, so the next run builds on it
           cache-on-failure: true
           # PRs and queue runs restore the release cache but never write it
           save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: lint
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # the movie decoder's sandbox probe and the targets that start it (feature `sandbox-probe`), which the workspace's
       # targets above leave out
-      - run: cargo clippy -p ssx-movie --all-targets --features sandbox-probe -- -D warnings
-      # the mod tools' shader check (feature `shader-check`, which the workspace's targets above leave out)
-      - run: cargo clippy -p ssx-bevy --features shader-check --bin ssx-shader-check -- -D warnings
-      - uses: taiki-e/install-action@nextest
-      # every test but the shader test's one long case, which the job "wesl" runs in shards side by side (that test
-      # binary's other cases stay here); every test runs whatever another one did (`--no-fail-fast`: one run reports
-      # every failure; no retries, which would hide a flaky test)
-      - run: >-
-          cargo nextest run --workspace --no-fail-fast
-          -E 'not (binary_id(ssx-bevy::wesl_compose)
-          & test(=every_wesl_module_composes_and_validates_for_every_def_set))'
-      - run: cargo test --workspace --doc
+      - run: cargo clippy -p avalanche-movie --all-targets --features sandbox-probe -- -D warnings
       # gilrs's and gilrs-core's own tests (vendor/PATCHES.md, "Tests of the patched crates"): the bundled database,
       # SDL's lookup order, the automatic mapping. gilrs is built against the vendored gilrs-core, as the workspace's
       # [patch] builds it; its published Cargo.lock names the registry's gilrs-core, so that one entry is resolved
@@ -158,19 +165,25 @@ jobs:
           cargo test --manifest-path vendor/gilrs-core-0.6.8/Cargo.toml --lib --locked
           cargo test --manifest-path vendor/gilrs-0.11.2/Cargo.toml --lib \
             --config "patch.crates-io.gilrs-core.path=\"$PWD/vendor/gilrs-core-0.6.8\""
-      # the movie decoder's sandbox on Linux (crates/ssx-movie/tests/sandbox.rs): its program read from outside while
-      # it decodes the test card; each attempt of the probe stopped by the seccomp filter or its limits
+      # the movie decoder's sandbox on Linux (tools/avalanche-movie/tests/sandbox.rs): its program read from outside
+      # while it decodes the test card; each attempt of the probe stopped by the seccomp filter or its limits
       - name: The movie decoder's sandbox (Linux)
-        run: cargo test -p ssx-movie --features sandbox-probe --test sandbox
+        run: cargo test -p avalanche-movie --features sandbox-probe --test sandbox
       # ssx-core as the release programs build it: the workspace's tests turn its `dev-master` on, this run does not
       - run: cargo test -p ssx-core --lib
+      - name: Keep the vendored crates' build
+        uses: ./.github/actions/vendored
+        with:
+          mode: save
+          key: ${{ steps.vendored.outputs.key }}
+          hit: ${{ steps.vendored.outputs.hit }}
 
-  # The shader test's long case (crates/ssx-bevy/tests/wesl_compose.rs: every WESL module composed and validated for
-  # every shader-def set, 519,837 jobs; 1,773 s of the check job's run 50365916280 on its own four cores) in shards side
-  # by side: shard k of n checks every n-th job from the k-th (SSX_WESL_SHARD), so the shards together check exactly the
-  # whole list, and each module's combinations are spread over all of them. On the check job's events and conditions.
-  wesl:
-    name: Shader test ${{ matrix.shard }}/${{ strategy.job-total }} (Linux)
+  # Every test runs in exactly one of "check" (the libraries' and programs' own tests, `--lib --bins`, and the doc
+  # tests), "integration" (the test targets, in slices) and "wesl" (the shader test's one long case); a
+  # new test of any crate falls into one of them by its kind. Every test runs whatever another one did
+  # (`--no-fail-fast`: one run reports every failure; no retries, which would hide a flaky test).
+  check:
+    name: Unit and doc tests (Linux)
     needs: changes
     if: |
       github.ref_type != 'tag' &&
@@ -181,16 +194,10 @@ jobs:
         github.event.pull_request.draft == false &&
         needs.changes.outputs.code == 'true'))
     runs-on: ubuntu-24.04
-    # predicted with a warm cache: ~1 min setting up, ~7 to build the test (the workspace's crates; the dependencies
-    # come from the check job's cache), a quarter of the 1,773 s run (~7.4 min); 60 leaves room for a cold cache
-    timeout-minutes: 60
-    strategy:
-      # every shard reports, whatever another one found
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
+    # predicted warm ~6 min; a cold cache (a new toolchain: the key holds rustc's version) builds every dependency
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System libraries for Bevy
         working-directory: .
         run: |
@@ -200,26 +207,193 @@ jobs:
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: Engine
-          # the check job's entry: its `cargo nextest run --workspace` builds the same test-profile dependencies as the
-          # `--workspace` selection below (the same features); restored, never written, so the shards add nothing to
-          # the repository's 10 GB of caches
+          # named, not the job's own name: "integration" and "wesl-build" restore this entry too (the key stays the one
+          # the job's name gave it, v0-rust-check-<system>-<hashes>)
+          shared-key: check
+          # kept when the run fails too, so the next run builds on it
+          cache-on-failure: true
+          # PRs and queue runs restore the release cache but never write it
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') }}
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: check
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest run --workspace --lib --bins --no-fail-fast
+      - run: cargo test --workspace --doc
+      - name: Keep the vendored crates' build
+        uses: ./.github/actions/vendored
+        with:
+          mode: save
+          key: ${{ steps.vendored.outputs.key }}
+          hit: ${{ steps.vendored.outputs.hit }}
+
+  integration:
+    name: Integration tests ${{ matrix.slice }}/${{ strategy.job-total }} (Linux)
+    needs: changes
+    if: |
+      github.ref_type != 'tag' &&
+      (github.event_name == 'push' ||
+       github.event_name == 'merge_group' ||
+       github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.draft == false &&
+        needs.changes.outputs.code == 'true'))
+    runs-on: ubuntu-24.04
+    # predicted warm ~6 min
+    timeout-minutes: 90
+    strategy:
+      # every slice reports, whatever another one found
+      fail-fast: false
+      matrix:
+        slice: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries for Bevy
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libgtk-3-dev nasm
+      - name: Rust toolchain
+        # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: Engine
+          # the job "check"'s entry: every one of these jobs selects `--workspace`, so their dependencies are built with
+          # the same features; restored, never written, so they add nothing to the repository's 10 GB of caches
           shared-key: check
           save-if: false
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: check
       - uses: taiki-e/install-action@nextest
+      # slice k of n runs every n-th test from the k-th, over all test programs (many wait in real time: two machines
+      # rather than more threads). The shader test's one long case is the job "wesl"'s; that program's other cases stay
+      # The test targets by name: all of the workspace's but those that want a feature it does not turn on, as
+      # `cargo nextest run --workspace` has it (`--test '*'` stops at such a one: the movie decoder's `sandbox`, which
+      # the job "lint" runs with its feature). cargo's resolve names every feature the workspace turns on anywhere; were
+      # it one too many, cargo would stop here and name the target, not leave it out
+      - name: The slice
+        shell: bash
+        env:
+          SLICE: slice:${{ matrix.slice }}/${{ strategy.job-total }}
+        run: |
+          cargo metadata --format-version 1 > ../metadata.json
+          mapfile -t targets < <(jq -r '
+            (.resolve.nodes | map({(.id): .features}) | add) as $on | .workspace_members as $ours
+            | [.packages[] | select(.id | IN($ours[])) | .id as $id | .targets[]
+              | select(.kind == ["test"] and .test and (.["required-features"] // []) - $on[$id] == [])
+              | "--test=" + .name] | unique[]' ../metadata.json)
+          echo "${#targets[@]} test targets' names"
+          [ ${#targets[@]} -gt 0 ]
+          cargo nextest run --workspace "${targets[@]}" --no-fail-fast --partition "$SLICE" \
+            -E 'not (binary_id(ssx-bevy::wesl_compose)
+                & test(=every_wesl_module_composes_and_validates_for_every_def_set))'
+
+  # The shader test's long case (crates/ssx-bevy/tests/wesl_compose.rs: every WESL module composed and validated for
+  # every shader-def set, 519,837 jobs) in shards side by side: shard k of n checks every n-th job from the k-th
+  # (SSX_WESL_SHARD), so the shards together check exactly the whole list, and each module's combinations are spread
+  # over all of them. The program is built once and the shards only run it, beside a checkout: it reads the layers'
+  # shader files and sources at the path it was built at (`CARGO_MANIFEST_DIR`), which is the same on every runner.
+  wesl-build:
+    name: Shader test, build (Linux)
+    needs: changes
+    if: |
+      github.ref_type != 'tag' &&
+      (github.event_name == 'push' ||
+       github.event_name == 'merge_group' ||
+       github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.draft == false &&
+        needs.changes.outputs.code == 'true'))
+    runs-on: ubuntu-24.04
+    # predicted warm ~3.5 min; 60 leaves room for a cold cache
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries for Bevy
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libgtk-3-dev nasm
+      - name: Rust toolchain
+        # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: Engine
+          # the job "check"'s entry: every one of these jobs selects `--workspace`, so their dependencies are built with
+          # the same features; restored, never written, so they add nothing to the repository's 10 GB of caches
+          shared-key: check
+          save-if: false
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: check
       # `--workspace` keeps the features of the check job's build (a narrower selection resolves other features and
-      # builds the dependencies again); only the one test binary is built, and the one case is run (none: a failure)
+      # builds the dependencies again); only the one test program is built
+      - name: Build
+        shell: bash
+        run: |
+          cargo test --workspace --test wesl_compose --no-run --message-format=json-render-diagnostics > ../built.json
+          program=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "wesl_compose") | .executable' \
+            ../built.json)
+          mkdir ../wesl
+          cp "$program" ../wesl/wesl_compose
+      # for the shards only (kept a day; an artifact drops the right to run)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: wesl-compose-program
+          path: wesl/wesl_compose
+          if-no-files-found: error
+          retention-days: 1
+
+  wesl:
+    name: Shader test ${{ matrix.shard }}/${{ strategy.job-total }} (Linux)
+    # (skipped when the build is; the build has the fast gate's conditions)
+    needs: wesl-build
+    runs-on: ubuntu-24.04
+    # a tenth of the four shards' 4 x 400 s (run 52168214301)
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: .
+    strategy:
+      # every shard reports, whatever another one found
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: wesl-compose-program
+          digest-mismatch: error
+      # the one case, and a failure when it was not there to run
       - name: The shard
+        shell: bash
         env:
           SSX_WESL_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: >-
-          cargo nextest run --workspace --test wesl_compose --no-fail-fast --no-tests=fail --no-capture
-          -E 'binary_id(ssx-bevy::wesl_compose) & test(=every_wesl_module_composes_and_validates_for_every_def_set)'
+        run: |
+          chmod +x wesl_compose
+          ./wesl_compose --exact every_wesl_module_composes_and_validates_for_every_def_set --nocapture 2>&1 | tee ran.txt
+          grep -q '^test result: ok. 1 passed; 0 failed; 0 ignored' ran.txt
 
-  # The three Windows jobs run side by side: the game's build and package, the dedicated server's, and the tests (the
-  # movie decoder's sandbox, the crash-safe writes), which need neither build and report within minutes. In each job a
+  # The four Windows jobs run side by side: the game's build, the mod tools', the dedicated server's, and the tests (the
+  # movie decoder's sandbox, the crash-safe writes), which need no build and report within minutes. In each job a
   # check runs when what it reads was built, whatever an earlier check said, so one run shows every failure.
   windows:
     name: Windows build (launcher + game)
@@ -234,7 +408,7 @@ jobs:
     # by a third.
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # rav1d's assembly (the mod movies' AV1 decoder, decision M-D9) is assembled by NASM
       - name: NASM
         shell: pwsh
@@ -244,11 +418,17 @@ jobs:
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: Engine
           # kept when the run fails too, so the next run builds on it
           cache-on-failure: true
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: windows
       # the build number the export wrote; without one the programs call themselves a local build (`ssx_core::build`)
       - name: Build number
         shell: bash
@@ -262,19 +442,25 @@ jobs:
             # the commit's time: the launcher takes no date before it from a computer whose clock is wrong
             echo "PROJECT_AVALANCHE_BUILT=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           fi
-      # ssx-movie: the movie decoder's program `avalanche-movie`, which the game starts from beside itself for a mod's
-      # movie (its sandbox probe needs the feature `sandbox-probe` and is not built here); ssx-install: Setup's helper
-      # `avalanche-setup`, which Setup carries and never installs (the job "setup"; the launcher's dependency already,
-      # so nothing else is built differently). ssx-assets, ssx-script and ssx-physics: three of the mod tools,
-      # `ssx-assets` (mod new, check, pack, install; content ids, export) and two of the programs its `mod check` runs
-      # from beside itself, `ssx-script-check` and `ssx-map-check` (each package's one program). The game and the
-      # launcher compile every crate of theirs with the same features as without them (the step "The mod tools change
-      # nothing of the programs' build"), so the tools only link what the programs' build compiled.
+      # avalanche-movie: the movie decoder's program `avalanche-movie`, which the game starts from beside itself for a
+      # mod's movie (its sandbox probe needs the feature `sandbox-probe` and is not built here); ssx-install: Setup's
+      # helper `avalanche-setup`, which Setup carries and never installs (the job "setup"; the launcher's dependency
+      # already, so nothing else is built differently). ssx-map-check and ssx-script-check: two of the mod tools, the
+      # two programs `ssx-assets`'s `mod check` runs from beside it; the third tool (`ssx-assets`, whose movie decoding
+      # is its own feature) and the shader check build in the job "windows-tools". The game and the launcher compile
+      # every crate of theirs with the same features as without them (the step "The mod tools change nothing of the
+      # programs' build"), so the tools only link what the programs' build compiled.
       - name: Build
         id: build
         run: >-
-          cargo build --release -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install
-          -p ssx-assets -p ssx-script -p ssx-physics
+          cargo build --release -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-install
+          -p ssx-map-check -p ssx-script-check
+      - name: Keep the vendored crates' build
+        uses: ./.github/actions/vendored
+        with:
+          mode: save
+          key: ${{ steps.vendored.outputs.key }}
+          hit: ${{ steps.vendored.outputs.hit }}
       # Cargo resolves the features of one invocation together: every package the four programs compile, with its
       # features (cargo tree, normal and build dependencies), is the same with the mod tools selected as without them,
       # and the tools add no other build of such a package (cargo tree, no second build)
@@ -287,9 +473,9 @@ jobs:
           resolved() {
             cargo tree --color never "$@" -e normal,build --prefix none --format '{p} {f}' | sed 's/ (\*)$//' | sort -u
           }
-          resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install > ../programs-alone.txt
-          resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install \
-            -p ssx-assets -p ssx-script -p ssx-physics > ../programs-with-tools.txt
+          resolved -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-install > ../programs-alone.txt
+          resolved -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-install \
+            -p ssx-map-check -p ssx-script-check > ../programs-with-tools.txt
           awk 'NR == FNR { alone[$0]; package[$1 " " $2]; next }
                { together[$0] }
                !($0 in alone) && ($1 " " $2) in package { print "the mod tools add a build of " $0; wrong = 1 }
@@ -298,12 +484,6 @@ jobs:
                  exit wrong
                }' ../programs-alone.txt ../programs-with-tools.txt
           echo "$(wc -l < ../programs-alone.txt) packages and features, the same with the mod tools"
-      # the shader hooks' check, the fourth mod tool, in an invocation of its own: its feature (wgpu's noop backend) is
-      # its program's alone
-      - name: Build the shader check
-        id: tools
-        if: ${{ !cancelled() }}
-        run: cargo build --release -p ssx-bevy --features shader-check --bin ssx-shader-check
       # the C runtime is linked statically (Engine/.cargo/config.toml): no program may import the Visual C++ runtime's
       # DLLs (vcruntime140, msvcp140) or the Universal CRT's (ucrtbase, api-ms-win-crt-*)
       - name: No C runtime DLLs
@@ -315,24 +495,8 @@ jobs:
           # (llvm-objdump for the later steps too)
           Split-Path $objdump | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           $found = @()
-          foreach ($exe in "project-avalanche", "avalanche-game", "avalanche-movie", "avalanche-setup", "ssx-assets",
+          foreach ($exe in "project-avalanche", "avalanche-game", "avalanche-movie", "avalanche-setup",
               "ssx-script-check", "ssx-map-check") {
-            $dlls = & $objdump -p "target/release/$exe.exe" | Select-String "DLL Name:" |
-              ForEach-Object { ($_.Line -split "DLL Name:")[1].Trim() }
-            if ($LASTEXITCODE -ne 0 -or -not $dlls) { "llvm-objdump read no imports of $exe.exe"; exit 1 }
-            "$exe.exe imports: $($dlls -join ', ')"
-            $found += $dlls | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt-)' } |
-              ForEach-Object { "$exe.exe imports $_" }
-          }
-          if ($found) { $found; exit 1 }
-      - name: No C runtime DLLs in the shader check
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          rustup component add llvm-tools
-          $objdump = Join-Path (rustc --print sysroot) "lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-objdump.exe"
-          $found = @()
-          foreach ($exe in "ssx-shader-check") {
             $dlls = & $objdump -p "target/release/$exe.exe" | Select-String "DLL Name:" |
               ForEach-Object { ($_.Line -split "DLL Name:")[1].Trim() }
             if ($LASTEXITCODE -ne 0 -or -not $dlls) { "llvm-objdump read no imports of $exe.exe"; exit 1 }
@@ -344,13 +508,13 @@ jobs:
       # the version data their build scripts put in (`ssx_winres`), read as Windows reads it: the project's name and this
       # build's number
       - name: Version data
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           $number = if ($env:PROJECT_AVALANCHE_BUILD) { [int]$env:PROJECT_AVALANCHE_BUILD } else { 0 }
           $wrong = @()
-          foreach ($exe in "project-avalanche", "avalanche-game", "avalanche-movie", "ssx-assets",
-              "ssx-script-check", "ssx-map-check", "ssx-shader-check") {
+          foreach ($exe in "project-avalanche", "avalanche-game", "avalanche-movie", "ssx-script-check",
+              "ssx-map-check") {
             $v = (Get-Item "target/release/$exe.exe").VersionInfo
             "$exe.exe: $($v.FileDescription); $($v.ProductName) $($v.ProductVersion); file version $($v.FileVersion)"
             if ($v.ProductName -ne "Project Avalanche" -or $v.CompanyName -ne "Project Avalanche" -or
@@ -381,7 +545,7 @@ jobs:
             "$hash  $exe.exe" | Out-File -FilePath ../passed.txt -Encoding utf8NoBOM -Append
           }
           if ($wrong) { $wrong; exit 1 }
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: passed-windows-game
           path: passed.txt
@@ -418,26 +582,16 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
-          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install \
-              -p ssx-assets -p ssx-script -p ssx-physics | grep -q dev-master; then
+          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p avalanche-movie \
+              -p ssx-install -p ssx-map-check -p ssx-script-check | grep -q dev-master; then
             echo "a release program's or a mod tool's build turns on ssx-core/dev-master"; exit 1
           fi
-          for exe in project-avalanche avalanche-game avalanche-movie ssx-assets ssx-script-check ssx-map-check; do
+          for exe in project-avalanche avalanche-game avalanche-movie ssx-script-check ssx-map-check; do
             if grep -aq SSX_DEV_MASTER "target/release/$exe.exe"; then echo "$exe.exe carries the development master's switch"; exit 1; fi
           done
-      - name: No development master in the shader check
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        shell: bash
-        run: |
-          if cargo tree -e features,normal,build -p ssx-bevy --features shader-check | grep -q dev-master; then
-            echo "the shader check's build turns on ssx-core/dev-master"; exit 1
-          fi
-          if grep -aq SSX_DEV_MASTER target/release/ssx-shader-check.exe; then
-            echo "ssx-shader-check.exe carries the development master's switch"; exit 1
-          fi
       - name: Package
         id: package
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tools.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dist = "../dist/ProjectAvalanche"
@@ -445,14 +599,18 @@ jobs:
           Copy-Item target/release/project-avalanche.exe "$dist/Project Avalanche.exe"
           Copy-Item target/release/avalanche-game.exe "$dist/avalanche-game.exe"
           Copy-Item target/release/avalanche-movie.exe "$dist/avalanche-movie.exe"
-          # the mod tools, beside the game: ssx-assets finds its three checks beside itself
-          foreach ($exe in "ssx-assets", "ssx-script-check", "ssx-map-check", "ssx-shader-check") {
+          # the mod tools, beside the game: ssx-assets finds its three checks beside itself (it and the shader check
+          # are built by the job "windows-tools"; "Windows package" puts them beside these)
+          foreach ($exe in "ssx-script-check", "ssx-map-check") {
             Copy-Item "target/release/$exe.exe" "$dist/$exe.exe"
           }
           # avalanche-server.exe is built by the dedicated server's job; "Windows package" puts it beside these
           Copy-Item assets/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES.txt"
           Copy-Item assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-server.txt"
           Copy-Item assets/tools/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-tools.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          Copy-Item ../LICENSE "$dist/LICENSE.txt"
+          Copy-Item ../LICENSING.md "$dist/LICENSING.txt"
           # RecompLauncher's manifest of the game, beside the programs it names (the repository's root; the
           # launcher's tests check it against the code)
           Copy-Item ../recomplauncher.json "$dist/recomplauncher.json"
@@ -499,10 +657,15 @@ jobs:
           the launcher). If a start fails, its output is shown under Extras, Output and kept in
           %LOCALAPPDATA%\Project Avalanche\game.log (the tools': asset-viewer.log).
 
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
+
           No game data is included in this download.
           "@ | Set-Content -Encoding utf8 "$dist/README.txt"
-      # for "Windows package" only (not a download: it has no server; kept a day)
-      - uses: actions/upload-artifact@v7
+      # for "Windows package" only (not a download: it has no server and two of the four mod tools; kept a day)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: windows-game-programs
@@ -518,6 +681,121 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The two mod tools that no other invocation can build (the shader check's wgpu feature, the asset tools' movie
+  # decoding): beside the game's job, which they followed until round cispeed2 (11 of its 26 min, build 14).
+  windows-tools:
+    name: Windows mod tools (shader check, asset tools)
+    if: |
+      github.ref_type != 'tag' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Snapshot ') &&
+        github.event.head_commit.committer.email != 'noreply@github.com'))
+    runs-on: windows-latest
+    # Warm: the shader check 8.0 min, the asset tools 3.1 (build 14); cold 23.7 and 7.1 (build 13).
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # rav1d's assembly (the mod movies' AV1 decoder, decision M-D9) is assembled by NASM
+      - name: NASM
+        shell: pwsh
+        run: |
+          choco install nasm --no-progress -y
+          "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Rust toolchain
+        # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: Engine
+          # kept when the run fails too, so the next run builds on it
+          cache-on-failure: true
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: windows-tools
+      # the build number the export wrote; without one the programs call themselves a local build (`ssx_core::build`)
+      - name: Build number
+        shell: bash
+        run: |
+          if [ -f build-number.txt ]; then
+            number=$(tr -d '\r\n' < build-number.txt)
+            case "$number" in
+              "" | *[!0-9]*) echo "build-number.txt holds no number"; exit 1 ;;
+            esac
+            echo "PROJECT_AVALANCHE_BUILD=$number" >> "$GITHUB_ENV"
+            # the commit's time: the launcher takes no date before it from a computer whose clock is wrong
+            echo "PROJECT_AVALANCHE_BUILT=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          fi
+      # each in an invocation of its own: the shader hooks' check (its feature, wgpu's noop backend, is its program's
+      # alone) and `ssx-assets` (whose movie decoding is not the programs' build)
+      - name: Build the shader check and the asset tools
+        id: tools
+        run: |
+          cargo build --release -p ssx-shader-check
+          cargo build --release -p ssx-assets-cli
+      - name: Keep the vendored crates' build
+        uses: ./.github/actions/vendored
+        with:
+          mode: save
+          key: ${{ steps.vendored.outputs.key }}
+          hit: ${{ steps.vendored.outputs.hit }}
+      - name: No C runtime DLLs in the shader check and the asset tools
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          rustup component add llvm-tools
+          $objdump = Join-Path (rustc --print sysroot) "lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-objdump.exe"
+          $found = @()
+          foreach ($exe in "ssx-shader-check", "ssx-assets") {
+            $dlls = & $objdump -p "target/release/$exe.exe" | Select-String "DLL Name:" |
+              ForEach-Object { ($_.Line -split "DLL Name:")[1].Trim() }
+            if ($LASTEXITCODE -ne 0 -or -not $dlls) { "llvm-objdump read no imports of $exe.exe"; exit 1 }
+            "$exe.exe imports: $($dlls -join ', ')"
+            $found += $dlls | Where-Object { $_ -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt-)' } |
+              ForEach-Object { "$exe.exe imports $_" }
+          }
+          if ($found) { $found; exit 1 }
+      # the version data their build scripts put in (`ssx_winres`), read as Windows reads it: the project's name and this
+      # build's number
+      - name: Version data
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $number = if ($env:PROJECT_AVALANCHE_BUILD) { [int]$env:PROJECT_AVALANCHE_BUILD } else { 0 }
+          $wrong = @()
+          foreach ($exe in "ssx-shader-check", "ssx-assets") {
+            $v = (Get-Item "target/release/$exe.exe").VersionInfo
+            "$exe.exe: $($v.FileDescription); $($v.ProductName) $($v.ProductVersion); file version $($v.FileVersion)"
+            if ($v.ProductName -ne "Project Avalanche" -or $v.CompanyName -ne "Project Avalanche" -or
+                -not $v.FileDescription -or $v.FilePrivatePart -ne $number) { $wrong += "$exe.exe" }
+          }
+          if ($wrong) { "without this build's version data: $($wrong -join ', ')"; exit 1 }
+      - name: No development master in the shader check and the asset tools
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        shell: bash
+        run: |
+          for package in ssx-shader-check ssx-assets-cli; do
+            if cargo tree -e features,normal,build -p $package | grep -q dev-master; then
+              echo "$package's build turns on ssx-core/dev-master"; exit 1
+            fi
+          done
+          for exe in ssx-shader-check ssx-assets; do
+            if grep -aq SSX_DEV_MASTER "target/release/$exe.exe"; then
+              echo "$exe.exe carries the development master's switch"; exit 1
+            fi
+          done
+      # for "Windows package" only (kept a day)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-tools-programs
+          path: |
+            Engine/target/release/ssx-shader-check.exe
+            Engine/target/release/ssx-assets.exe
+          if-no-files-found: error
+          retention-days: 1
+
   windows-server:
     name: Windows dedicated server
     if: |
@@ -528,15 +806,21 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: Engine
           # kept when the run fails too, so the next run builds on it
           cache-on-failure: true
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: windows-server
       # the build number the export wrote; without one the programs call themselves a local build (`ssx_core::build`)
       - name: Build number
         shell: bash
@@ -554,6 +838,12 @@ jobs:
       - name: Build the dedicated server
         id: build
         run: cargo build --release -p avalanche-server
+      - name: Keep the vendored crates' build
+        uses: ./.github/actions/vendored
+        with:
+          mode: save
+          key: ${{ steps.vendored.outputs.key }}
+          hit: ${{ steps.vendored.outputs.hit }}
       # the C runtime is linked statically (Engine/.cargo/config.toml), as in the game's job
       - name: No C runtime DLLs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -610,7 +900,7 @@ jobs:
             "$hash  $exe.exe" | Out-File -FilePath ../passed.txt -Encoding utf8NoBOM -Append
           }
           if ($wrong) { $wrong; exit 1 }
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: passed-windows-server
           path: passed.txt
@@ -633,6 +923,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item target/release/avalanche-server.exe "$dist/avalanche-server.exe"
           Copy-Item assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          Copy-Item ../LICENSE "$dist/LICENSE.txt"
+          Copy-Item ../LICENSING.md "$dist/LICENSING.txt"
           Copy-Item assets/server/deploy/server.toml.example "$dist/server.toml.example"
           Copy-Item assets/server/deploy/windows-service.txt "$dist/windows-service.txt"
           @"
@@ -655,17 +948,22 @@ jobs:
           help lists each with its arguments.
           Ctrl-C (or closing the console) stops it gracefully; a second Ctrl-C ends it at once.
 
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
+
           No game data is included: setup reads your own disc image.
           "@ | Set-Content -Encoding utf8 "$dist/README.txt"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: ProjectAvalanche-server-windows-x64
           path: dist/ProjectAvalancheServer
           if-no-files-found: error
 
-  # The game's Windows download: the game's job's programs and the dedicated server's job's avalanche-server.exe (the
-  # launcher's HOST starts it), each built once; it runs when both have passed.
+  # The game's Windows download: the game's job's programs, the mod tools' job's two and the dedicated server's job's
+  # avalanche-server.exe (the launcher's HOST starts it), each built once; it runs when the three have passed.
   windows-package:
     name: Windows package (game + its server)
     if: |
@@ -673,32 +971,37 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Snapshot ') &&
         github.event.head_commit.committer.email != 'noreply@github.com'))
-    needs: [windows, windows-server]
+    needs: [windows, windows-tools, windows-server]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
         working-directory: .
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: windows-game-programs
           path: dist/ProjectAvalanche
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: ProjectAvalanche-server-windows-x64
           path: server
-      - name: The server beside the launcher
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: windows-tools-programs
+          path: tools
+      - name: The server and the mod tools beside the launcher
         run: |
+          cp tools/ssx-shader-check.exe tools/ssx-assets.exe dist/ProjectAvalanche/
           cp server/avalanche-server.exe dist/ProjectAvalanche/avalanche-server.exe
           for f in "Project Avalanche.exe" avalanche-game.exe avalanche-movie.exe avalanche-server.exe \
               ssx-assets.exe ssx-script-check.exe ssx-map-check.exe ssx-shader-check.exe \
               THIRD_PARTY_NOTICES.txt THIRD_PARTY_NOTICES-server.txt THIRD_PARTY_NOTICES-tools.txt README.txt \
-              recomplauncher.json fonts; do
+              LICENSE.txt LICENSING.txt recomplauncher.json fonts; do
             if [ ! -e "dist/ProjectAvalanche/$f" ]; then echo "the package has no $f"; exit 1; fi
           done
           ls -l dist/ProjectAvalanche
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ProjectAvalanche-windows-x64
           path: dist/ProjectAvalanche
@@ -714,7 +1017,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # rav1d's assembly (the mod movies' AV1 decoder, decision M-D9) is assembled by NASM
       - name: NASM
         shell: pwsh
@@ -724,7 +1027,7 @@ jobs:
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: Engine
           # kept when the run fails too, so the next run builds on it
@@ -738,7 +1041,7 @@ jobs:
       # the sandbox proof's probe and the decoder's program it runs beside (this job builds nothing that is shipped)
       - name: Build the movie decoder's sandbox probe
         id: probe
-        run: cargo build --release -p ssx-movie --features sandbox-probe --bins
+        run: cargo build --release -p avalanche-movie --features sandbox-probe --bins
       # the programs the sandbox proof starts import only these system DLLs (as the shipped one, checked in the game's
       # job), the probe Winsock besides (its connect attempt)
       - name: The sandbox proof's imports
@@ -762,12 +1065,12 @@ jobs:
           check target/release/avalanche-movie.exe ""
           check target/release/avalanche-movie-probe.exe "ws2_32.dll"
           exit $failed
-      # the movie decoder's sandbox run on Windows (crates/ssx-movie/tests/sandbox.rs): its program in its AppContainer,
-      # its job, token and mitigation policies, read from outside while it decodes the test card; each attempt of the
-      # probe refused or ended by the code of what stopped it
+      # the movie decoder's sandbox run on Windows (tools/avalanche-movie/tests/sandbox.rs): its program in its
+      # AppContainer, its job, token and mitigation policies, read from outside while it decodes the test card; each
+      # attempt of the probe refused or ended by the code of what stopped it
       - name: The movie decoder's sandbox
         if: ${{ !cancelled() && steps.probe.outcome == 'success' }}
-        run: cargo test --release -p ssx-movie --features sandbox-probe --test sandbox
+        run: cargo test --release -p avalanche-movie --features sandbox-probe --test sandbox
       # the crash-safe writes on Windows (crates/ssx-files): each step's failure leaving the old file, a crash's partial
       # file taken back and a live writer's left alone, writers in threads and in processes at once (the write-through
       # rename and, over an open file, the POSIX-semantics rename), a write inside a folder handle
@@ -781,6 +1084,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --release -p ssx-install
 
+  # The three Linux builds run side by side, as the Windows ones: the game's, the mod tools' and the dedicated server's
+  # (one job until round cispeed2: 27 min in build 14); "Linux packages" puts their programs into the downloads.
   linux:
     name: Linux build (launcher + game)
     if: |
@@ -789,12 +1094,10 @@ jobs:
        (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Snapshot ') &&
         github.event.head_commit.committer.email != 'noreply@github.com'))
     runs-on: ubuntu-24.04
-    # The game, the server and the mod tools: 28.6 min of 30 without the mod tools (v0.4.2's snapshot run 44966573354:
-    # build 20.8, server 6.2); with them (v0.4.3's 47705168000: build 16.5, server 5.0) the mod tools were still
-    # building at 7.7 min when 30 min ran out; cold caches, as a snapshot usually starts (see the check job).
+    # Warm 10.9 min of building (build 14), cold 13.9 (build 13) to 20.8 (v0.4.2's snapshot run 44966573354).
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: System libraries for Bevy
         working-directory: .
         run: |
@@ -804,11 +1107,17 @@ jobs:
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: Engine
           # kept when the run fails too, so the next run builds on it
           cache-on-failure: true
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: linux
       # the build number the export wrote; without one the programs call themselves a local build (`ssx_core::build`)
       - name: Build number
         shell: bash
@@ -822,12 +1131,19 @@ jobs:
             # the commit's time: the launcher takes no date before it from a computer whose clock is wrong
             echo "PROJECT_AVALANCHE_BUILT=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           fi
-      # ssx-movie: the movie decoder's program `avalanche-movie`; ssx-assets, ssx-script, ssx-physics: three of the mod
-      # tools, `ssx-assets`, `ssx-script-check` and `ssx-map-check` (as in the Windows job)
+      # avalanche-movie: the movie decoder's program; ssx-map-check, ssx-script-check: two of the mod tools (as in the
+      # Windows job); `ssx-assets` and the shader check build in the job
+      # "linux-tools"
       - name: Build
         run: >-
-          cargo build --release -p avalanche-game -p avalanche-launcher -p ssx-movie
-          -p ssx-assets -p ssx-script -p ssx-physics
+          cargo build --release -p avalanche-game -p avalanche-launcher -p avalanche-movie
+          -p ssx-map-check -p ssx-script-check
+      - name: Keep the vendored crates' build
+        uses: ./.github/actions/vendored
+        with:
+          mode: save
+          key: ${{ steps.vendored.outputs.key }}
+          hit: ${{ steps.vendored.outputs.hit }}
       # as in the Windows job: the programs' packages and features the same with the mod tools as without them
       - name: The mod tools change nothing of the programs' build
         run: |
@@ -836,9 +1152,9 @@ jobs:
           resolved() {
             cargo tree --color never "$@" -e normal,build --prefix none --format '{p} {f}' | sed 's/ (\*)$//' | sort -u
           }
-          resolved -p avalanche-game -p avalanche-launcher -p ssx-movie > ../programs-alone.txt
-          resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-assets -p ssx-script -p ssx-physics \
-            > ../programs-with-tools.txt
+          resolved -p avalanche-game -p avalanche-launcher -p avalanche-movie > ../programs-alone.txt
+          resolved -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-map-check \
+            -p ssx-script-check > ../programs-with-tools.txt
           awk 'NR == FNR { alone[$0]; package[$1 " " $2]; next }
                { together[$0] }
                !($0 in alone) && ($1 " " $2) in package { print "the mod tools add a build of " $0; wrong = 1 }
@@ -847,12 +1163,6 @@ jobs:
                  exit wrong
                }' ../programs-alone.txt ../programs-with-tools.txt
           echo "$(wc -l < ../programs-alone.txt) packages and features, the same with the mod tools"
-      # its own cargo invocation: the game's and the launcher's features stay resolved as without the server
-      - name: Build the dedicated server
-        run: cargo build --release -p avalanche-server
-      # the shader check, in an invocation of its own (as in the Windows job)
-      - name: Build the shader check
-        run: cargo build --release -p ssx-bevy --features shader-check --bin ssx-shader-check
       # the shipped movie decoder carries none of the sandbox probe's attempts (only the check job builds the probe)
       - name: The movie decoder is the shipped one
         run: |
@@ -864,15 +1174,11 @@ jobs:
       - name: No development master in the release programs
         shell: bash
         run: |
-          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p ssx-movie -p avalanche-server \
-              -p ssx-assets -p ssx-script -p ssx-physics | grep -q dev-master; then
+          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p avalanche-movie \
+              -p ssx-map-check -p ssx-script-check | grep -q dev-master; then
             echo "a release program's or a mod tool's build turns on ssx-core/dev-master"; exit 1
           fi
-          if cargo tree -e features,normal,build -p ssx-bevy --features shader-check | grep -q dev-master; then
-            echo "the shader check's build turns on ssx-core/dev-master"; exit 1
-          fi
-          for exe in project-avalanche avalanche-game avalanche-movie avalanche-server ssx-assets ssx-script-check \
-              ssx-map-check ssx-shader-check; do
+          for exe in project-avalanche avalanche-game avalanche-movie ssx-script-check ssx-map-check; do
             if grep -aq SSX_DEV_MASTER "target/release/$exe"; then echo "$exe carries the development master's switch"; exit 1; fi
           done
       # Each program's symbols in a file of its own, the programs packed without them (a third of their size). A panic's
@@ -885,8 +1191,7 @@ jobs:
           mkdir -p ../dist/programs ../dist/symbols
           built=$PWD/target/release
           cd ../dist/symbols
-          for exe in project-avalanche avalanche-game avalanche-movie avalanche-server ssx-assets ssx-script-check \
-              ssx-map-check ssx-shader-check; do
+          for exe in project-avalanche avalanche-game avalanche-movie ssx-script-check ssx-map-check; do
             objcopy --only-keep-debug "$built/$exe" "$exe.debug"
             objcopy --strip-all --add-gnu-debuglink="$exe.debug" "$built/$exe" "../programs/$exe"
             chmod 0644 "$exe.debug"
@@ -901,7 +1206,7 @@ jobs:
         shell: bash
         run: |
           home=$(mktemp -d)
-          for exe in project-avalanche avalanche-game avalanche-movie avalanche-server; do
+          for exe in project-avalanche avalanche-game avalanche-movie; do
             alone=$(mktemp -d)
             cp "../dist/programs/$exe" "$alone/"
             (cd "$alone" && env -i HOME="$home" timeout 120 "./$exe" --self-check) || { echo "$exe ended with $?"; exit 1; }
@@ -911,17 +1216,275 @@ jobs:
             sha256sum "../dist/programs/$exe" >> ../passed.txt
           done
           rmdir "$home"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: passed-linux
           path: passed.txt
           if-no-files-found: error
       # beside the downloads, in none of them (the release takes the artifacts named ProjectAvalanche-*)
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: symbols-linux-x64
           path: dist/symbols/*.debug
           if-no-files-found: error
+      # for "Linux packages" only (kept a day; an artifact drops the right to run, which that job gives back)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-game-programs
+          path: dist/programs
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-tools:
+    name: Linux mod tools (shader check, asset tools)
+    if: |
+      github.ref_type != 'tag' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Snapshot ') &&
+        github.event.head_commit.committer.email != 'noreply@github.com'))
+    runs-on: ubuntu-24.04
+    # Warm: the shader check 6.5 min, the asset tools 3.1 (build 14); cold 10.0 and 3.2 (build 13).
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries for Bevy
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libgtk-3-dev nasm
+      - name: Rust toolchain
+        # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: Engine
+          # kept when the run fails too, so the next run builds on it
+          cache-on-failure: true
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: linux-tools
+      # the build number the export wrote; without one the programs call themselves a local build (`ssx_core::build`)
+      - name: Build number
+        shell: bash
+        run: |
+          if [ -f build-number.txt ]; then
+            number=$(tr -d '\r\n' < build-number.txt)
+            case "$number" in
+              "" | *[!0-9]*) echo "build-number.txt holds no number"; exit 1 ;;
+            esac
+            echo "PROJECT_AVALANCHE_BUILD=$number" >> "$GITHUB_ENV"
+            # the commit's time: the launcher takes no date before it from a computer whose clock is wrong
+            echo "PROJECT_AVALANCHE_BUILT=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          fi
+      # each in an invocation of its own (as in the job "windows-tools")
+      - name: Build the shader check and the asset tools
+        run: |
+          cargo build --release -p ssx-shader-check
+          cargo build --release -p ssx-assets-cli
+      - name: Keep the vendored crates' build
+        uses: ./.github/actions/vendored
+        with:
+          mode: save
+          key: ${{ steps.vendored.outputs.key }}
+          hit: ${{ steps.vendored.outputs.hit }}
+      # the master is fixed in every release program: the development switch (ssx-core's `dev-master`, which the crates'
+      # tests and examples turn on) is in neither their builds' features nor their binaries
+      - name: No development master in the shader check and the asset tools
+        shell: bash
+        run: |
+          if cargo tree -e features,normal,build -p ssx-assets-cli | grep -q dev-master; then
+            echo "the asset tools' build turns on ssx-core/dev-master"; exit 1
+          fi
+          if cargo tree -e features,normal,build -p ssx-shader-check | grep -q dev-master; then
+            echo "the shader check's build turns on ssx-core/dev-master"; exit 1
+          fi
+          for exe in ssx-assets ssx-shader-check; do
+            if grep -aq SSX_DEV_MASTER "target/release/$exe"; then echo "$exe carries the development master's switch"; exit 1; fi
+          done
+      # Each program's symbols in a file of its own, the programs packed without them (a third of their size). A panic's
+      # message and place stay as they were; a backtrace (RUST_BACKTRACE=full) lists addresses, which the build's symbol
+      # file names: `addr2line -Cfe <program>.debug <address less "loaded at">`, or the file beside the program (its
+      # .gnu_debuglink), where the standard library and gdb find it.
+      - name: Symbols apart from the programs
+        shell: bash
+        run: |
+          mkdir -p ../dist/programs ../dist/symbols
+          built=$PWD/target/release
+          cd ../dist/symbols
+          for exe in ssx-assets ssx-shader-check; do
+            objcopy --only-keep-debug "$built/$exe" "$exe.debug"
+            objcopy --strip-all --add-gnu-debuglink="$exe.debug" "$built/$exe" "../programs/$exe"
+            chmod 0644 "$exe.debug"
+            if readelf -SW "../programs/$exe" | grep -q '\.symtab' || ! readelf -SW "$exe.debug" | grep -q '\.symtab'; then
+              echo "$exe: its symbols are not apart"; exit 1
+            fi
+            echo "$exe: $(stat -c %s "$built/$exe") bytes, $(stat -c %s "../programs/$exe") without symbols"
+          done
+      # beside the downloads, in none of them (the release takes the artifacts named ProjectAvalanche-*)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: symbols-linux-x64-tools
+          path: dist/symbols/*.debug
+          if-no-files-found: error
+      # for "Linux packages" only (kept a day; an artifact drops the right to run, which that job gives back)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-tools-programs
+          path: dist/programs
+          if-no-files-found: error
+          retention-days: 1
+
+  linux-server:
+    name: Linux dedicated server
+    if: |
+      github.ref_type != 'tag' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Snapshot ') &&
+        github.event.head_commit.committer.email != 'noreply@github.com'))
+    runs-on: ubuntu-24.04
+    # Warm 4.7 min of building (build 14).
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries for Bevy
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev \
+            libwayland-dev libxkbcommon-dev libgtk-3-dev nasm
+      - name: Rust toolchain
+        # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: Engine
+          # kept when the run fails too, so the next run builds on it
+          cache-on-failure: true
+      - name: The vendored crates' build
+        id: vendored
+        uses: ./.github/actions/vendored
+        with:
+          mode: restore
+          job: linux-server
+      # the build number the export wrote; without one the programs call themselves a local build (`ssx_core::build`)
+      - name: Build number
+        shell: bash
+        run: |
+          if [ -f build-number.txt ]; then
+            number=$(tr -d '\r\n' < build-number.txt)
+            case "$number" in
+              "" | *[!0-9]*) echo "build-number.txt holds no number"; exit 1 ;;
+            esac
+            echo "PROJECT_AVALANCHE_BUILD=$number" >> "$GITHUB_ENV"
+            # the commit's time: the launcher takes no date before it from a computer whose clock is wrong
+            echo "PROJECT_AVALANCHE_BUILT=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          fi
+      # its own cargo invocation: the game's and the launcher's features stay resolved as without the server
+      - name: Build the dedicated server
+        run: cargo build --release -p avalanche-server
+      - name: Keep the vendored crates' build
+        uses: ./.github/actions/vendored
+        with:
+          mode: save
+          key: ${{ steps.vendored.outputs.key }}
+          hit: ${{ steps.vendored.outputs.hit }}
+      # the master is fixed in every release program: the development switch (ssx-core's `dev-master`, which the crates'
+      # tests and examples turn on) is in neither their builds' features nor their binaries
+      - name: No development master in the server
+        shell: bash
+        run: |
+          if cargo tree -e features,normal,build -p avalanche-server | grep -q dev-master; then
+            echo "the server's build turns on ssx-core/dev-master"; exit 1
+          fi
+          for exe in avalanche-server; do
+            if grep -aq SSX_DEV_MASTER "target/release/$exe"; then echo "$exe carries the development master's switch"; exit 1; fi
+          done
+      # Each program's symbols in a file of its own, the programs packed without them (a third of their size). A panic's
+      # message and place stay as they were; a backtrace (RUST_BACKTRACE=full) lists addresses, which the build's symbol
+      # file names: `addr2line -Cfe <program>.debug <address less "loaded at">`, or the file beside the program (its
+      # .gnu_debuglink), where the standard library and gdb find it.
+      - name: Symbols apart from the programs
+        shell: bash
+        run: |
+          mkdir -p ../dist/programs ../dist/symbols
+          built=$PWD/target/release
+          cd ../dist/symbols
+          for exe in avalanche-server; do
+            objcopy --only-keep-debug "$built/$exe" "$exe.debug"
+            objcopy --strip-all --add-gnu-debuglink="$exe.debug" "$built/$exe" "../programs/$exe"
+            chmod 0644 "$exe.debug"
+            if readelf -SW "../programs/$exe" | grep -q '\.symtab' || ! readelf -SW "$exe.debug" | grep -q '\.symtab'; then
+              echo "$exe: its symbols are not apart"; exit 1
+            fi
+            echo "$exe: $(stat -c %s "$built/$exe") bytes, $(stat -c %s "../programs/$exe") without symbols"
+          done
+      # what an installer does with a new build's programs before they take the old ones' place: each started alone in an
+      # empty folder with the one argument, exit code 0 within two minutes, the folders as they were
+      - name: The programs' self-check
+        shell: bash
+        run: |
+          home=$(mktemp -d)
+          for exe in avalanche-server; do
+            alone=$(mktemp -d)
+            cp "../dist/programs/$exe" "$alone/"
+            (cd "$alone" && env -i HOME="$home" timeout 120 "./$exe" --self-check) || { echo "$exe ended with $?"; exit 1; }
+            rm "$alone/$exe"
+            rmdir "$alone" || { echo "$exe left a file"; exit 1; }
+            # (a storage release takes a program only with this line)
+            sha256sum "../dist/programs/$exe" >> ../passed.txt
+          done
+          rmdir "$home"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: passed-linux-server
+          path: passed.txt
+          if-no-files-found: error
+      # beside the downloads, in none of them (the release takes the artifacts named ProjectAvalanche-*)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: symbols-linux-x64-server
+          path: dist/symbols/*.debug
+          if-no-files-found: error
+      # for "Linux packages" only (kept a day; an artifact drops the right to run, which that job gives back)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-server-programs
+          path: dist/programs
+          if-no-files-found: error
+          retention-days: 1
+
+  # The Linux downloads: the three jobs' programs, each built once and without its symbols, with the texts and the fonts.
+  linux-package:
+    name: Linux packages (game, server)
+    if: |
+      github.ref_type != 'tag' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Snapshot ') &&
+        github.event.head_commit.committer.email != 'noreply@github.com'))
+    needs: [linux, linux-tools, linux-server]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: dist/programs
+          pattern: linux-*-programs
+          merge-multiple: true
+          digest-mismatch: error
+      - name: The programs
+        run: |
+          cd ../dist/programs
+          for exe in project-avalanche avalanche-game avalanche-movie avalanche-server ssx-assets ssx-script-check \
+              ssx-map-check ssx-shader-check; do
+            if [ ! -f "$exe" ]; then echo "no job built $exe"; exit 1; fi
+            chmod 0755 "$exe"
+          done
+          ls -l
       - name: Package
         run: |
           dist=../dist/ProjectAvalanche
@@ -933,6 +1496,9 @@ jobs:
             ../dist/programs/ssx-shader-check "$dist/"
           cp assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-server.txt"
           cp assets/tools/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-tools.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          cp ../LICENSE "$dist/LICENSE.txt"
+          cp ../LICENSING.md "$dist/LICENSING.txt"
           # RecompLauncher's manifest of the game, beside the programs it names (as on Windows)
           cp ../recomplauncher.json "$dist/"
           # the fallback fonts, one copy for the game and the launcher (each file checked against the manifest the
@@ -979,6 +1545,11 @@ jobs:
           If a start fails, its output is shown under Extras, Output and kept in
           ~/.local/share/project-avalanche/game.log.
 
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA
+
           No game data is included in this download.
           EOF
           # without a top-level folder, as the Windows updater's archive: the launcher 0.2.0's updater takes a file
@@ -986,7 +1557,7 @@ jobs:
           # skips ./fonts/… as a name it does not replace
           tar -C "$dist" -czf ../dist/ProjectAvalanche-linux-x64.tar.gz .
       # The tarball keeps the executable bits, which an artifact's zip would drop.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ProjectAvalanche-linux-x64
           path: dist/ProjectAvalanche-linux-x64.tar.gz
@@ -997,6 +1568,9 @@ jobs:
           mkdir -p "$dist"
           cp ../dist/programs/avalanche-server "$dist/"
           cp assets/server/THIRD_PARTY_NOTICES.txt "$dist/"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          cp ../LICENSE "$dist/LICENSE.txt"
+          cp ../LICENSING.md "$dist/LICENSING.txt"
           cp assets/server/deploy/server.toml.example assets/server/deploy/avalanche-server.service "$dist/"
           cat > "$dist/README.txt" <<EOF
           Project Avalanche dedicated server, test build $GITHUB_SHA
@@ -1020,10 +1594,15 @@ jobs:
           help lists each with its arguments.
           SIGINT / SIGTERM stop it gracefully; a second signal ends it at once.
 
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA
+
           No game data is included: setup reads your own disc image.
           EOF
           tar -C ../dist -czf ../dist/ProjectAvalanche-server-linux-x64.tar.gz ProjectAvalancheServer
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ProjectAvalanche-server-linux-x64
           path: dist/ProjectAvalanche-server-linux-x64.tar.gz
@@ -1049,7 +1628,7 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates curl gcc g++ libc6-dev git
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install
@@ -1090,7 +1669,22 @@ jobs:
       vars.BUILDS_REPOSITORY != '' && github.event_name == 'push' && github.ref_type == 'branch' &&
       startsWith(github.event.head_commit.message, 'Snapshot build ') &&
       github.event.head_commit.committer.email != 'noreply@github.com'
-    needs: [check, wesl, windows, windows-server, windows-package, windows-tests, linux, server-headless]
+    needs:
+      - lint
+      - check
+      - integration
+      - wesl-build
+      - wesl
+      - windows
+      - windows-tools
+      - windows-server
+      - windows-package
+      - windows-tests
+      - linux
+      - linux-tools
+      - linux-server
+      - linux-package
+      - server-headless
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # (the attestation is signed for this run, and nothing else is written; it checks out nothing)
@@ -1119,9 +1713,37 @@ jobs:
         with:
           subject-checksums: subjects.txt
 
+  # The program that makes the storage release, compiled beside the packages' builds (until round cispeed2 the job
+  # "storage" compiled it while everything waited: 2 min). Needs no secret; the job "draft" and dev.yml take it too.
+  publisher:
+    name: The publisher's program
+    if: |
+      vars.BUILDS_REPOSITORY != '' && github.event_name == 'push' && github.ref_type == 'branch' &&
+      startsWith(github.event.head_commit.message, 'Snapshot build ') &&
+      github.event.head_commit.committer.email != 'noreply@github.com'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: Engine
+      # (with its number the program makes this build and no other)
+      - name: Build
+        run: PROJECT_AVALANCHE_BUILD=$(tr -d '\r\n' < build-number.txt) cargo build --release -p avalanche-publish
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: publisher
+          path: Engine/target/release/avalanche-publish
+          if-no-files-found: error
+
   storage:
     name: Storage release (files, patches, lists)
-    needs: [attest]
+    needs: [attest, publisher]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -1146,24 +1768,22 @@ jobs:
           path: packages
           pattern: passed-*
           digest-mismatch: error
-      - name: Rust toolchain
-        working-directory: Engine
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # (compiled by the job "publisher": with its number it makes this build and no other)
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          workspaces: Engine
-      # (with its number the program makes this build and no other)
+          name: publisher
+          path: program
+          digest-mismatch: error
       - name: The publisher's program
         id: program
-        working-directory: Engine
         run: |
-          PROJECT_AVALANCHE_BUILD=$(tr -d '\r\n' < build-number.txt) cargo build --release -p avalanche-publish
+          chmod +x program/avalanche-publish
           echo "created=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"
       - name: The storage release
         env:
           BUILDS_REPOSITORY: ${{ vars.BUILDS_REPOSITORY }}
           GH_TOKEN: ${{ github.token }}
-          PUBLISH: Engine/target/release/avalanche-publish
+          PUBLISH: program/avalanche-publish
           RECORD: builds
           COMMIT: ${{ github.sha }}
           CREATED: ${{ steps.program.outputs.created }}
@@ -1171,7 +1791,7 @@ jobs:
       # what Setup for Windows is made of (the job "setup"): the package's files in the new layout with the build's list
       - name: The finished folder for Windows
         env:
-          PUBLISH: Engine/target/release/avalanche-publish
+          PUBLISH: program/avalanche-publish
         run: |
           "$PUBLISH" folder storage --package windows-x64=packages/ProjectAvalanche-windows-x64 --out finished-windows-x64
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1186,11 +1806,6 @@ jobs:
           path: storage
           if-no-files-found: error
           compression-level: 0
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: publisher
-          path: Engine/target/release/avalanche-publish
-          if-no-files-found: error
 
   draft:
     name: Draft in the builds repository
@@ -1343,7 +1958,7 @@ jobs:
           echo "($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run)"
           echo "run=$run" >> "$GITHUB_OUTPUT"
       # the downloads (each in dist/<name>/), not the game's job's programs for "Windows package"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: dist
           pattern: ProjectAvalanche-*

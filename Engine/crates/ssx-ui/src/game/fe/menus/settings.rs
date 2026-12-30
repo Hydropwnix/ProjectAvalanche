@@ -1,4 +1,4 @@
-use ssx_assets::port_options::MenuFocus;
+use ssx_config::port_options::MenuFocus;
 
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
@@ -349,8 +349,9 @@ pub fn scheme_unlocked(fe: &FrontEnd) -> bool {
 pub const ENTRIES: [&str; 4] = ["gameplay", "audio", "calibration", "hud"];
 
 // PORT(choice): a ride's pause menu's settings list a fourth page, HUD Layout (the HUD layout screen,
-// `ava::hud_layout`; issue 154): in an online ride shown but not enabled, "HUD Layout (Single Player Only)", as the ride
-// goes on under the pause menu there; the game's settings menu has its three pages, the front end's the same three.
+// `ava::hud_layout`; issue 154): in a dedicated server's session shown but not enabled, "HUD Layout (Not on Servers)",
+// as the ride goes on under the pause menu there; the game's settings menu has its three pages, the front end's the same
+// three.
 const LABELS: [&str; 4] = ["TXT_GAMEPLAY_SETTINGS", "TXT_AUDIO_SETTINGS", "TXT_VIDEO_CALIBRATION", "TXT_AVA_HUD"];
 const HUD_PAGE: i32 = 4;
 const HUD_ONLINE: &str = "TXT_AVA_HUD_OFFLINE";

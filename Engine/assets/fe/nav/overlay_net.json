@@ -229,6 +229,30 @@
               {
                 "event": "ava_chat_enable",
                 "targets": ["avachat_on"]
+              },
+              {
+                "event": "ava_hud_examples_on",
+                "targets": ["avachat_example"]
+              }
+            ]
+          },
+          {
+            "name": "avachat_example",
+            "type": "state",
+            "onEnter": [
+              ["loadView", ["avachat"]]
+            ],
+            "onExit": [
+              ["unloadView", ["avachat"]]
+            ],
+            "transitions": [
+              {
+                "event": "ava_hud_examples_off",
+                "targets": ["avachat_off"]
+              },
+              {
+                "event": "ava_chat_enable",
+                "targets": ["avachat_on"]
               }
             ]
           }
@@ -302,6 +326,26 @@
       "transition": {
         "event": "go_to_quit_stage",
         "targets": ["QuitStaging"]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_chat_entry_open",
+        "targets": [],
+        "actions": [
+          ["loadView", ["avachatentry"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_chat_entry_close",
+        "targets": [],
+        "actions": [
+          ["unloadView", ["avachatentry"]]
+        ]
       }
     },
     {

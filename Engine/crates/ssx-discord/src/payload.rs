@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::activity::Activity;
+use crate::join::valid_word;
 
 pub const RPC_VERSION: u64 = 1;
 pub const MESSAGE_CHARS: usize = 160;
@@ -25,10 +26,34 @@ pub fn set_activity(pid: u32, activity: &Activity, nonce: u64) -> Vec<u8> {
     .into_bytes()
 }
 
+pub const EVENTS: [&str; 2] = ["ACTIVITY_JOIN", "ACTIVITY_JOIN_REQUEST"];
+
+pub fn subscribe(event: &str, nonce: u64) -> Vec<u8> {
+    serde_json::json!({ "cmd": "SUBSCRIBE", "evt": event, "nonce": nonce.to_string() }).to_string().into_bytes()
+}
+
+pub fn answer_request(user: UserId, invite: bool, nonce: u64) -> Vec<u8> {
+    let cmd = if invite { "SEND_ACTIVITY_JOIN_INVITE" } else { "CLOSE_ACTIVITY_REQUEST" };
+    serde_json::json!({ "cmd": cmd, "args": { "user_id": user.0.to_string() }, "nonce": nonce.to_string() })
+        .to_string()
+        .into_bytes()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct UserId(u64);
+
+impl std::fmt::Debug for UserId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UserId(..)")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Inbound {
     Ready,
     Reply { nonce: u64, error: Option<RpcError> },
+    Join(String),
+    JoinRequest(UserId),
     Other,
 }
 
@@ -88,6 +113,16 @@ pub fn inbound(bytes: &[u8]) -> Result<Inbound, PayloadError> {
     let nonce = name(&m, "nonce", NONCE_MAX)?;
     if cmd == Some("DISPATCH") && evt == Some("READY") {
         return Ok(Inbound::Ready);
+    }
+    if cmd == Some("DISPATCH") && evt == Some("ACTIVITY_JOIN") {
+        let secret = m.get("data").and_then(|d| d.get("secret")).and_then(Value::as_str);
+        let secret = secret.filter(|s| valid_word(s)).ok_or(PayloadError::Member("secret"))?;
+        return Ok(Inbound::Join(secret.to_string()));
+    }
+    if cmd == Some("DISPATCH") && evt == Some("ACTIVITY_JOIN_REQUEST") {
+        let id = m.get("data").and_then(|d| d.get("user")).and_then(|u| u.get("id")).and_then(Value::as_str);
+        let id = id.filter(|id| valid_client_id(id)).and_then(|id| id.parse().ok());
+        return Ok(Inbound::JoinRequest(UserId(id.ok_or(PayloadError::Member("user"))?)));
     }
     let Some(nonce) = nonce.and_then(|n| n.parse::<u64>().ok()) else {
         return Ok(Inbound::Other);

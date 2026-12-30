@@ -1,15 +1,27 @@
 use super::{HudEditor, Part, load_once};
 use crate::avm1::Ctx;
+#[cfg(feature = "net")]
+use crate::avm1::Vm;
+#[cfg(feature = "net")]
+use crate::display::Player;
 use crate::display::hit::{Drawn, drawn_bounds_with};
 use crate::display::{HudPlaced, InstanceId};
+#[cfg(feature = "net")]
+use crate::game::fe::ava::session::chat::OverRide;
 use crate::game::hud::layout::{self, ELEMENTS, Rest, SideMoves};
 use crate::geom::{Mat2d, RectF};
+#[cfg(feature = "net")]
+use crate::library::Library;
 
 const STILL_FRAMES: u32 = 10;
 const SETTLE_MAX_FRAMES: u32 = 90;
 // PORT(choice): the score's box takes in what it draws in a lightening blend (its flow bar and the lines out from it,
 // drawn as light), which a box otherwise leaves out as a passing glow; the console's HUD has no layout screen.
 const LIT: [&str; 1] = ["score"];
+// PORT(choice): the event timer follows the layout while the ride's HUD is up (the nav's `HUD` state) and on the layout
+// screen; on the Global Events drop screen, the equipment screen, the pause menu and the results, which show the same
+// clip, it stays at the place those screens leave free for it. The console's timer has the one place.
+const RIDE_ONLY: (&str, &str) = ("event_timer", "HUD");
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Frozen {
@@ -90,6 +102,62 @@ fn centre(r: &RectF) -> [f32; 2] {
     [(r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0]
 }
 
+#[derive(Clone, Copy)]
+struct Window {
+    visible: RectF,
+    sd: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Look {
+    fade: bool,
+    rest: Option<RectF>,
+    room: Option<RectF>,
+}
+
+fn place_part(cx: &mut Ctx, h: &mut HudEditor, k: usize, id: InstanceId, window: Window, look: Look) -> Option<Part> {
+    let (e, editing, visible) = (&ELEMENTS[k], h.open, window.visible);
+    let p = h.live().get(e.id);
+    let world = cx.player.world_matrix(id);
+    let moves = side_moves(cx, id, window.sd);
+    let wide = crate::render::wide_shift(cx.lib, cx.player, id);
+    let measured = if editing {
+        let rules = Drawn { as_example: true, light: LIT.contains(&e.id) };
+        let b = drawn_bounds_with(cx.player, cx.lib, id, rules);
+        let now = (!b.is_empty()).then(|| RectF::new(b.x0 / 20.0, b.y0 / 20.0, b.x1 / 20.0, b.y1 / 20.0));
+        h.frozen[k].take(id, now).and_then(|r| Rest::kept(r, moves))
+    } else {
+        None
+    };
+    let given = || look.rest.and_then(|r| Rest::kept(r, moves));
+    let rest = if p.is_default() { measured } else { p.rest.or(measured).or_else(given) };
+    let vis = RectF::new(visible.x0 - wide, visible.y0, visible.x1 - wide, visible.y1);
+    let (pivot, scale, offset, drawn) = match rest {
+        Some(r) => {
+            let stage = on_stage(r.at_window(moves), &world);
+            let pivot = centre(&stage);
+            let (scale, offset) = layout::limited(stage, pivot, p.scale(), [p.x, p.y], vis);
+            let d = layout::placed_box(stage, pivot, scale, offset);
+            (pivot, scale, offset, Some((stage, RectF::new(d.x0 + wide, d.y0, d.x1 + wide, d.y1))))
+        }
+        None => {
+            let (x, y) = world.apply(0.0, 0.0);
+            let o = [x / 20.0, y / 20.0];
+            let point = RectF::new(o[0], o[1], o[0], o[1]);
+            let (scale, offset) = layout::limited(point, o, p.scale(), [p.x, p.y], vis);
+            (o, scale, offset, None)
+        }
+    };
+    let (scale, offset) = match look.room {
+        Some(room) => layout::limited(on_stage(room, &world), pivot, scale, offset, vis),
+        None => (scale, offset),
+    };
+    let alpha = if look.fade { p.alpha() } else { 1.0 };
+    cx.player.hud_placements.insert(id, HudPlaced { offset, alpha, scale, pivot, example: editing });
+    let (rest, (stage, drawn)) = (measured?, drawn?);
+    Some(Part { element: k, rest, moves, stage, visible: vis, drawn })
+}
+
 impl crate::game::GameUi {
     // PORT(choice): every frame the HUD parts the player placed (`hud::layout`) are told to the draw and the pointer by
     // their clips (`Player::hud_placements`): each sized about its box's centre, moved, both limited to what the window
@@ -116,50 +184,21 @@ impl crate::game::GameUi {
         h.frozen.resize(ELEMENTS.len(), Frozen::default());
         h.visible = visible;
         let mut parts = Vec::new();
-        for (k, e) in ELEMENTS.iter().enumerate() {
+        for (k, e) in ELEMENTS.iter().enumerate().filter(|(_, e)| e.id != layout::CHAT) {
             let p = h.live().get(e.id);
-            if !editing && p.is_default() {
+            if !editing && (p.is_default() || e.id == RIDE_ONLY.0 && !self.nav.is_active(RIDE_ONLY.1)) {
                 continue;
             }
             let Some(id) = self.hud.bound_instance(cx, e.binding) else { continue };
-            let world = cx.player.world_matrix(id);
-            let moves = side_moves(cx, id, sd);
-            let wide = crate::draw::render::wide_shift(cx.lib, cx.player, id);
-            let measured = if editing {
-                let rules = Drawn { as_example: true, light: LIT.contains(&e.id) };
-                let b = drawn_bounds_with(cx.player, cx.lib, id, rules);
-                let now = (!b.is_empty()).then(|| RectF::new(b.x0 / 20.0, b.y0 / 20.0, b.x1 / 20.0, b.y1 / 20.0));
-                h.frozen[k].take(id, now).and_then(|r| Rest::kept(r, moves))
-            } else {
-                None
-            };
-            let rest = if p.is_default() { measured } else { p.rest.or(measured) };
-            let vis = RectF::new(visible.x0 - wide, visible.y0, visible.x1 - wide, visible.y1);
-            let (pivot, scale, offset, drawn) = match rest {
-                Some(r) => {
-                    let stage = on_stage(r.at_window(moves), &world);
-                    let pivot = centre(&stage);
-                    let (scale, offset) = layout::limited(stage, pivot, p.scale(), [p.x, p.y], vis);
-                    let d = layout::placed_box(stage, pivot, scale, offset);
-                    (pivot, scale, offset, Some((stage, RectF::new(d.x0 + wide, d.y0, d.x1 + wide, d.y1))))
-                }
-                None => {
-                    let (x, y) = world.apply(0.0, 0.0);
-                    let o = [x / 20.0, y / 20.0];
-                    let point = RectF::new(o[0], o[1], o[0], o[1]);
-                    let (scale, offset) = layout::limited(point, o, p.scale(), [p.x, p.y], vis);
-                    (o, scale, offset, None)
-                }
-            };
-            let placed = HudPlaced { offset, alpha: p.alpha(), scale, pivot, example: editing };
-            cx.player.hud_placements.insert(id, placed);
-            if let (Some(rest), Some((stage, drawn))) = (measured, drawn) {
-                parts.push(Part { element: k, rest, moves, stage, visible: vis, drawn });
+            let window = Window { visible, sd };
+            if let Some(part) = place_part(cx, h, k, id, window, Look { fade: true, rest: None, room: None }) {
+                parts.push(part);
             }
         }
         if !editing {
             return;
         }
+        parts.extend(h.parts.iter().filter(|p| ELEMENTS[p.element].id == layout::CHAT));
         h.parts = parts;
         if let Some(focused) = h.parts.iter().find(|p| p.element == h.focus).map(|p| super::focus::box4(&p.drawn)) {
             let others: Vec<[f32; 4]> = h
@@ -178,7 +217,44 @@ impl crate::game::GameUi {
         }
         put_panel(cx, spot);
     }
+
+    // PORT(choice): the chat follows the layout over a ride's HUD, closed and open, and nowhere else: beside the pause
+    // and the results and in the menus it stands where those screens leave room for it. It stays whole on the screen
+    // open too (its panel is higher than the closed lines) and at the text size the player has now, not only at the one
+    // its box was measured with; open it is not faded, so that what the player reads and writes in can be read at any
+    // opacity. Placed after the frame's publishes, which put the view's box over the HUD or beside a screen, so no frame
+    // is drawn with the other's place. The console had no text chat.
+    #[cfg(feature = "net")]
+    pub(in crate::game) fn place_chat(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player) {
+        let Some(fe) = self.fe.as_ref() else { return };
+        let placed = fe.ava.hud.open || !fe.ava.hud.saved.get(layout::CHAT).is_default();
+        let over = fe.ava.session.chat.over_ride().filter(|_| placed);
+        let at = over.and_then(|over| Some((self.chat_box(vm, lib, player)?, over)));
+        self.place_chat_at(&mut vm.ctx(lib, player), at);
+    }
+
+    #[cfg(feature = "net")]
+    pub(super) fn place_chat_at(&mut self, cx: &mut Ctx, at: Option<(InstanceId, OverRide)>) {
+        let window = Window { visible: layout::visible(self.window_ratio), sd: 0.0 };
+        let Some(h) = self.fe.as_mut().map(|fe| &mut fe.ava.hud) else { return };
+        h.parts.retain(|p| ELEMENTS[p.element].id != layout::CHAT);
+        let (Some((id, over)), Some(k)) = (at, layout::element(layout::CHAT)) else { return };
+        let room = over.panel.or((!h.open).then_some(over.lines));
+        let look = Look { fade: over.panel.is_none(), rest: Some(over.lines), room };
+        h.frozen.resize(ELEMENTS.len(), Frozen::default());
+        let part = place_part(cx, h, k, id, window, look);
+        h.parts.extend(part);
+    }
+
+    #[cfg(feature = "net")]
+    fn chat_box(&self, vm: &mut Vm, lib: &mut Library, player: &mut Player) -> Option<InstanceId> {
+        let mount = self.nav_mount(vm, lib, player)?;
+        CHAT_BOX.into_iter().try_fold(mount, |clip, name| player.child_by_name(clip, name, true))
+    }
 }
+
+#[cfg(feature = "net")]
+const CHAT_BOX: [&str; 4] = ["ssx_loginbanner", "ava_chat", "mView", "mcBox"];
 
 const VIEWS: [&str; 2] = ["ava_hudlayout", "ava_hudlayout_pause"];
 

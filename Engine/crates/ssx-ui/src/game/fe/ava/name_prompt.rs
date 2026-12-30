@@ -169,6 +169,7 @@ fn run(fe: &mut FrontEnd, env: &mut FeEnv, ready: bool) {
                 password: false,
                 initial,
                 page: keyboard::Page::Letters,
+                line: false,
             };
             match keyboard::request_with_note(fe, env, req, NOTE) {
                 Ok(()) => fe.note("name prompt: asked"),
@@ -256,7 +257,10 @@ impl GameUi {
             // republishes `dp_user_data` (the dock's `username`); the console writes `USER_gamertag` (UI 0x22B) with
             // 0x82393A18 from the dashboard profile's gamertag, at the sign-in and again when that profile's settings
             // change (`XN_SYS_PROFILESETTINGCHANGED`, the FE meta notifier 0x82393B20), the name being the dashboard's.
-            self.values.set_str(USER_GAMERTAG, name);
+            self.values.set_str(USER_GAMERTAG, name.clone());
+            let controller = i64::from(self.values.int(crate::game::fe::pads::USER_CONTROLLER_ID));
+            let picture = crate::game::gamerpic::local(controller, &name, crate::game::gamerpic::LARGE);
+            self.values.set_str(crate::game::gamerpic::USER_IMAGEURL, picture);
         }
         self.name_prompt_waiting()
     }

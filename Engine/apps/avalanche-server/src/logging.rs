@@ -17,6 +17,8 @@ use bevy::log::tracing_subscriber::layer::{Context, Filter};
 use bevy::log::{BoxedFmtLayer, BoxedLayer, tracing_subscriber};
 use ssx_core::output::{Keep, Output, Running, Stream};
 
+use crate::http::limits::{Bucket, Rate, Verdict};
+
 pub const LOG_FOLDER: &str = "logs";
 
 // PORT(choice): 16 MiB per file; tuning: the log volume of phase 4's servers over a week; the original has no dedicated
@@ -27,6 +29,7 @@ pub const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 // sessions (joins and kicks of a full server); the original has no dedicated server.
 pub const LINES_PER_SECOND: f64 = 20.0;
 pub const LINE_BURST: f64 = 100.0;
+const LINES: Rate = Rate { per_second: LINES_PER_SECOND, burst: LINE_BURST };
 
 pub static SUPPRESSED_LINES: AtomicU64 = AtomicU64::new(0);
 
@@ -76,13 +79,24 @@ fn start_file(path: &Path) -> Result<(Option<Running>, LogFile), String> {
 }
 
 struct RateLimit {
-    buckets: Mutex<HashMap<Identifier, (f64, Instant)>>,
+    buckets: Mutex<HashMap<Identifier, Bucket>>,
     count_suppressed: bool,
 }
 
 impl RateLimit {
     fn new(count_suppressed: bool) -> Self {
         Self { buckets: Mutex::new(HashMap::new()), count_suppressed }
+    }
+
+    fn passes(&self, callsite: Identifier, now: Instant) -> bool {
+        let Ok(mut buckets) = self.buckets.lock() else { return true };
+        let bucket = buckets.entry(callsite).or_insert_with(|| Bucket::full(LINES, now));
+        bucket.refill(LINES, now);
+        let passes = bucket.take(LINES) == Verdict::Allowed;
+        if !passes && self.count_suppressed {
+            SUPPRESSED_LINES.fetch_add(1, Ordering::Relaxed);
+        }
+        passes
     }
 }
 
@@ -91,20 +105,7 @@ impl<S> Filter<S> for RateLimit {
         if !meta.is_event() || meta.target() == crate::systems::CHAT_LOG {
             return true;
         }
-        let now = Instant::now();
-        let Ok(mut buckets) = self.buckets.lock() else { return true };
-        let (tokens, at) = buckets.entry(meta.callsite()).or_insert((LINE_BURST, now));
-        *tokens = (*tokens + now.saturating_duration_since(*at).as_secs_f64() * LINES_PER_SECOND).min(LINE_BURST);
-        *at = now;
-        if *tokens >= 1.0 {
-            *tokens -= 1.0;
-            true
-        } else {
-            if self.count_suppressed {
-                SUPPRESSED_LINES.fetch_add(1, Ordering::Relaxed);
-            }
-            false
-        }
+        self.passes(meta.callsite(), Instant::now())
     }
 
     fn callsite_enabled(&self, _meta: &'static Metadata<'static>) -> Interest {

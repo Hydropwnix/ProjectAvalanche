@@ -6,6 +6,9 @@ use crate::game::input::reader::{self as r, DEVICES, PadValues};
 use crate::game::loc::{Language, Localization};
 use crate::game::values::UiValues;
 
+#[cfg(feature = "net")]
+mod chat;
+
 struct Screen {
     fe: FrontEnd,
     values: UiValues,
@@ -22,7 +25,19 @@ impl Screen {
 
     fn call<R>(&mut self, f: impl FnOnce(&mut FrontEnd, &mut FeEnv) -> R) -> R {
         let (values, loc, nav_events) = (&mut self.values, &mut self.loc, &mut self.nav);
-        f(&mut self.fe, &mut FeEnv { values, loc, nav_events, nav_idle: true })
+        let ridernet = &mut crate::game::ridernet::NoRiderNet::default();
+        f(
+            &mut self.fe,
+            &mut FeEnv {
+                values,
+                loc,
+                nav_events,
+                nav_idle: true,
+                ridernet,
+                live_events: (&mut Default::default(), 0),
+                geocache: &crate::game::geocache::GeoCache::new(0),
+            },
+        )
     }
 
     fn act(&mut self, action: &str, number: f64) {
@@ -53,13 +68,13 @@ fn time() -> &'static str {
 }
 
 #[test]
-fn the_screen_is_a_single_player_pauses_only() {
+fn the_screen_is_a_pauses_only_and_no_server_sessions() {
     let mut s = Screen::new();
     assert!(offered(&s.fe));
     s.fe.network_session = true;
     assert!(!offered(&s.fe));
     s.call(super::open);
-    assert!(!s.fe.ava.hud.open && s.nav.is_empty(), "refused online");
+    assert!(!s.fe.ava.hud.open && s.nav.is_empty(), "refused in a server's session");
     assert_eq!(s.fe.ui_sounds.last(), Some(&SOUND_REFUSED));
     s.fe.network_session = false;
     s.fe.settings.from_pause = false;
@@ -71,7 +86,7 @@ fn the_settings_menu_lists_the_hud_page_in_a_pause() {
     let menu = ssx_content::ui::flow::menus::MENUS.iter().find(|m| m.name == "settings").unwrap();
     assert_eq!(menu.entries, settings::ENTRIES);
     assert!(!menu.keep_one_of.contains(&"hud"), "the page is listed only in a pause: never the one kept open");
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let mut s = Screen::new();
@@ -286,7 +301,7 @@ fn a_move_stops_at_the_windows_edge() {
 
 #[test]
 fn the_views_data_names_the_devices_controls() {
-    let mut lib = crate::display::tests::empty_lib();
+    let mut lib = ssx_gfx::testkit::empty_lib();
     let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
     let mut cx = vm.ctx(&mut lib, &mut player);
     let mut s = Screen::open();
@@ -308,4 +323,96 @@ fn the_views_data_names_the_devices_controls() {
     assert_eq!(field(&s, &mut cx, "keys"), "TXT_AVA_HUD_MOUSE");
     s.fe.ava.hud.open = false;
     assert!(build(&s.fe, &mut cx).is_none());
+}
+
+fn drawn_edges(cx: &Ctx, size: (u32, u32)) -> (f32, f32) {
+    use crate::render::{Command, Renderer, ScaleMode};
+    let extra = crate::game::display_class::hud_extra_for(size.0, size.1) as f32;
+    let list = Renderer::new().build(cx.lib, cx.player, size, ScaleMode::ShowAll);
+    let mut edges = (f32::MAX, f32::MIN);
+    for c in &list.commands {
+        let Command::Draw(d) = c else { continue };
+        for v in &d.mesh.vertices {
+            let x = d.transform.apply(v[0], v[1]).0 - extra;
+            edges = (edges.0.min(x), edges.1.max(x));
+        }
+    }
+    edges
+}
+
+fn shape_movie(lib: &mut crate::library::Library, path: &str, size: (i32, i32), at: (i32, i32)) -> usize {
+    use crate::library::{Character, FrameDef, FrameTag, MovieDef, TimelineDef};
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    let id = lib.movies().len();
+    let place = FrameTag::Place(Arc::new(ssx_gfx::testkit::at(1, 1, "mcShape", at.0, at.1, 1.0)));
+    let shape = ssx_gfx::testkit::rect_shape(1, size.0 * 20, size.1 * 20);
+    lib.insert_movie(MovieDef {
+        path: path.into(),
+        dir: String::new(),
+        version: 8,
+        frame_rate: 30.0,
+        stage: RectF::new(0.0, 0.0, 25600.0, 14400.0),
+        background: None,
+        swf_name: "Shape".into(),
+        root: Arc::new(TimelineDef {
+            movie: id,
+            id: 0,
+            frames: vec![FrameDef { tags: vec![place], ..Default::default() }],
+        }),
+        chars: HashMap::from([(1, Character::Shape(Arc::new(shape)))]),
+        exports: HashMap::new(),
+        imports: HashMap::new(),
+        scaling_grids: HashMap::new(),
+    })
+}
+
+#[test]
+fn both_standings_are_drawn_in_their_box_at_every_size_and_window() {
+    let boards = [
+        ("standings", "db_hud_leaderboard", "components/hud/leaderboard.gfx"),
+        ("leaderboard", "db_hud_dynamic_leaderboard", "components/hud/dynamicleaderboard.gfx"),
+    ];
+    for (part, binding, path) in boards {
+        for (window, extra) in [((1280, 720), 0.0), ((1720, 720), 220.0), ((2560, 720), 640.0)] {
+            for (size, x) in [(50, 0.0), (100, 0.0), (100, -400.0), (150, -400.0), (200, -400.0), (200, 4096.0)] {
+                let at = format!("{part}, {window:?}, {size} %, {x}");
+                let mut lib = ssx_gfx::testkit::empty_lib();
+                let movie = shape_movie(&mut lib, path, (200, 40), (950, 0));
+                let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
+                vm.load_level(&mut lib, &mut player, movie, 0);
+                player.hud_extra = crate::game::display_class::hud_extra_for(window.0, window.1);
+                assert_eq!(player.hud_extra, extra);
+                let root = player.levels[&0];
+                let mut cx = vm.ctx(&mut lib, &mut player);
+
+                let mut ui = crate::game::GameUi::for_tests(crate::game::nav::Nav::default());
+                ui.set_window_ratio(window.0, window.1);
+                let mut fe = FrontEnd::without_data(ssx_assets::career::CareerDb::default());
+                (fe.ava.hud.loaded, fe.ava.hud.open) = (true, true);
+                fe.ava.hud.draft.set(part, Placement { x, size, ..Placement::default() });
+                ui.fe = Some(fe);
+                ui.hud
+                    .bind_for_tests(binding, crate::game::clip::Clip::resolve(&mut cx, "_level0").expect("the board"));
+                for _ in 0..12 {
+                    ui.place_hud(&mut cx);
+                }
+                let hud = &mut ui.fe.as_mut().expect("a front end").ava.hud;
+                let element = layout::element(part).expect("a part");
+                let shown = hud.part(element).unwrap_or_else(|| panic!("{at}: no box"));
+                let (b, rest) = (shown.drawn, shown.rest);
+                let near = |(l, r): (f32, f32)| (l - b.x0).abs() <= 1.0 && (r - b.x1).abs() <= 1.0;
+                let edges = drawn_edges(&cx, window);
+                assert!(near(edges), "{at}: drawn {edges:?}, its box {:?}", (b.x0, b.x1));
+                assert!(((b.x1 - b.x0) - 2.0 * f32::from(size)).abs() <= 2.0, "{at}: {} wide", b.x1 - b.x0);
+                assert!(b.x0 >= -extra as f32 - 1.0 && b.x1 <= 1280.0 + extra as f32 + 1.0, "{at}: on the screen");
+                hud.open = false;
+                hud.saved.set(part, Placement { x, size, rest: Some(rest), ..Placement::default() });
+                ui.place_hud(&mut cx);
+                assert_eq!(cx.player.hud_placements.contains_key(&root), (size, x) != (100, 0.0), "{at}");
+                let edges = drawn_edges(&cx, window);
+                assert!(near(edges), "{at}: drawn {edges:?} in the ride, its box {:?}", (b.x0, b.x1));
+            }
+        }
+    }
 }

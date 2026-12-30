@@ -91,6 +91,7 @@ pub mod id {
     pub const BOOT: u32 = 1;
     pub const MAIN_MENU: u32 = 2;
     pub const EXPLORE_WALL_MENU: u32 = 3;
+    pub const GLOBAL_WALL_MENU: u32 = 4;
     pub const WELCOME_HUB: u32 = 5;
     pub const EXPLORE_RANGE: u32 = 0xC;
     pub const EXPLORE_PEAK: u32 = 0xD;
@@ -103,6 +104,7 @@ pub mod id {
     pub const PAUSE: u32 = 0x1E;
     pub const TUTORIAL_PAUSE: u32 = 0x1F;
     pub const RESULTS: u32 = 0x21;
+    pub const LIVE_EVENT_RESULTS: u32 = 0x22;
     pub const EXPLORE_RESULTS: u32 = 0x23;
     pub const EXPLORE_POST_MENU: u32 = 0x25;
     pub const DEATH_SCREEN: u32 = 0x27;

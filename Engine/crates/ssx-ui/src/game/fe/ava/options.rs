@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value as Json;
-use ssx_assets::display::DisplaySettings;
+use ssx_config::display::DisplaySettings;
 
 #[cfg(feature = "net")]
 use super::keyboard::{self, Outcome, Requester, TextRequest};
@@ -30,17 +30,19 @@ pub enum Category {
     Launcher,
     #[cfg(feature = "net")]
     PlayerName,
+    #[cfg(feature = "net")]
+    Blocked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphicsRequest {
-    pub frame_limit: ssx_assets::port_options::FrameLimit,
-    pub resolution_scale: ssx_assets::port_options::ResolutionScale,
-    pub shadow_quality: ssx_assets::port_options::ShadowQuality,
+    pub frame_limit: ssx_config::port_options::FrameLimit,
+    pub resolution_scale: ssx_config::port_options::ResolutionScale,
+    pub shadow_quality: ssx_config::port_options::ShadowQuality,
     pub bloom: bool,
-    pub anti_aliasing: ssx_assets::port_options::AntiAliasing,
-    pub anisotropic_filtering: ssx_assets::port_options::AnisotropicFiltering,
-    pub ui_anti_aliasing: ssx_assets::port_options::UiAntiAliasing,
+    pub anti_aliasing: ssx_config::port_options::AntiAliasing,
+    pub anisotropic_filtering: ssx_config::port_options::AnisotropicFiltering,
+    pub ui_anti_aliasing: ssx_config::port_options::UiAntiAliasing,
 }
 
 impl GraphicsRequest {
@@ -85,14 +87,17 @@ pub const CATEGORIES: &[(Category, &str)] = &{
 };
 #[cfg(feature = "net")]
 pub const CATEGORIES: &[(Category, &str)] = &{
-    let mut all = [(Category::PlayerName, "TXT_AVA_OPTIONS_PLAYER_NAME"); BASE_CATEGORIES.len() + 3];
+    let mut all = [(Category::PlayerName, "TXT_AVA_OPTIONS_PLAYER_NAME"); BASE_CATEGORIES.len() + 6];
     let mut k = 0;
     while k < BASE_CATEGORIES.len() {
         all[k] = BASE_CATEGORIES[k];
         k += 1;
     }
     all[BASE_CATEGORIES.len() + 1] = (Category::Port(Page::Multiplayer), "TXT_AVA_OPTIONS_MULTIPLAYER");
-    all[BASE_CATEGORIES.len() + 2] = LAUNCHER;
+    all[BASE_CATEGORIES.len() + 2] = (Category::Port(Page::Chat), "TXT_AVA_OPTIONS_CHAT");
+    all[BASE_CATEGORIES.len() + 3] = (Category::Port(Page::ChatChannels), "TXT_AVA_OPTIONS_CHANNELS");
+    all[BASE_CATEGORIES.len() + 4] = (Category::Blocked, "TXT_AVA_OPTIONS_BLOCKED");
+    all[BASE_CATEGORIES.len() + 5] = LAUNCHER;
     all
 };
 
@@ -107,11 +112,11 @@ pub struct Options {
     pub host_window: Option<WindowChoice>,
     pub host_refresh_mhz: Option<u32>,
     pub window_request: Option<DisplaySettings>,
-    pub view_distance_request: Option<ssx_assets::port_options::ViewDistance>,
+    pub view_distance_request: Option<ssx_config::port_options::ViewDistance>,
     pub graphics_request: Option<GraphicsRequest>,
-    pub perf_overlay_request: Option<ssx_assets::port_options::PerfOverlay>,
-    pub host_perf_overlay: ssx_assets::port_options::PerfOverlay,
-    pub host_graphics: ssx_assets::port_options::GraphicsSupport,
+    pub perf_overlay_request: Option<ssx_config::port_options::PerfOverlay>,
+    pub host_perf_overlay: ssx_config::port_options::PerfOverlay,
+    pub host_graphics: ssx_config::port_options::GraphicsSupport,
     pub refused: Option<(String, &'static str, String)>,
     pub originals: PortSettings,
     pub page: Option<Page>,
@@ -182,7 +187,7 @@ pub fn tell_refresh(fe: &mut FrontEnd, mhz: Option<u32>) {
     }
 }
 
-pub fn tell_perf_overlay(fe: &mut FrontEnd, level: ssx_assets::port_options::PerfOverlay) {
+pub fn tell_perf_overlay(fe: &mut FrontEnd, level: ssx_config::port_options::PerfOverlay) {
     let o = &mut fe.ava.options;
     if o.host_perf_overlay == level {
         return;
@@ -196,7 +201,7 @@ pub fn tell_perf_overlay(fe: &mut FrontEnd, level: ssx_assets::port_options::Per
     }
 }
 
-pub fn tell_graphics_support(fe: &mut FrontEnd, support: ssx_assets::port_options::GraphicsSupport) {
+pub fn tell_graphics_support(fe: &mut FrontEnd, support: ssx_config::port_options::GraphicsSupport) {
     let o = &mut fe.ava.options;
     if o.host_graphics == support {
         return;
@@ -249,6 +254,8 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                 }
                 Category::Launcher => env.nav_events.push(super::launcher::OPEN.into()),
                 #[cfg(feature = "net")]
+                Category::Blocked => super::session::chat::people::open_blocked(fe, env),
+                #[cfg(feature = "net")]
                 Category::PlayerName => {
                     let saving = fe.ava.profile.saving().map(str::to_owned);
                     let initial = saving.or_else(|| super::profile::stored_name(fe)).unwrap_or_default();
@@ -259,6 +266,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                         password: false,
                         initial,
                         page: keyboard::Page::Letters,
+                        line: false,
                     };
                     if let Err(e) = keyboard::request(fe, env, req) {
                         fe.note(format!("options: the keyboard: {e}"));
@@ -585,8 +593,8 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
         // picked); the original has no such menu.
         DP_MENU_INDEX => {
             let row = match fe.menu_focus {
-                ssx_assets::port_options::MenuFocus::FirstItem => None,
-                ssx_assets::port_options::MenuFocus::LastItem => {
+                ssx_config::port_options::MenuFocus::FirstItem => None,
+                ssx_config::port_options::MenuFocus::LastItem => {
                     o.last.filter(|&k| k < CATEGORIES.len() + usize::from(fe.ava.mods.listed()))
                 }
             };

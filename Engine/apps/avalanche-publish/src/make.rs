@@ -221,7 +221,8 @@ pub(crate) fn object<const N: usize>(members: [(&str, Value); N]) -> Object {
 }
 
 pub fn data() -> Result<Object> {
-    use ssx_assets::{career::save::packages, content::mods, profiles, settings_file, setup};
+    use ssx_assets::{career::save::packages, content::mods, profiles, setup};
+    use ssx_config::settings_file;
     let signed = |format: i64| u64::try_from(format).context("a format below zero");
     let formats = [
         (Data::Profiles.name(), signed(profiles::FORMAT.max(packages::FORMAT))?),

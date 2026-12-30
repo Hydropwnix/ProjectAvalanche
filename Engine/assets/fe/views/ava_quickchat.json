@@ -36,7 +36,7 @@
       "cell": {
         "text": "txtItem",
         "highlight": "mcHighlight",
-        "width": 264,
+        "width": 368,
         "height": 50,
         "look": "listing"
       },
@@ -54,7 +54,7 @@
             "font": "DIN Engschrift Std",
             "size": 20,
             "color": "#c3fdf9",
-            "width": 244,
+            "width": 348,
             "height": 30
           }
         }
@@ -65,34 +65,58 @@
       "export": true,
       "children": [
         {
+          "instance": "mcFill",
+          "x": 454,
+          "y": 200,
+          "rect": {
+            "width": 372,
+            "height": 444,
+            "color": "#061722e0"
+          }
+        },
+        {
           "instance": "mcPanel",
           "symbol": "Panel",
-          "x": 606,
-          "y": 160
+          "x": 454,
+          "y": 200
         },
         {
           "instance": "txtTitle",
-          "x": 618,
-          "y": 170,
+          "x": 466,
+          "y": 210,
           "text": {
             "font": "DIN Engschrift Std",
             "size": 26,
             "color": "#b8f3ff",
-            "width": 244,
-            "height": 34
+            "width": 348,
+            "height": 36
+          }
+        },
+        {
+          "instance": "txtNote",
+          "x": 466,
+          "y": 528,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3dbe0",
+            "width": 348,
+            "height": 72,
+            "multiline": true,
+            "wrap": true
           }
         },
         {
           "instance": "mcLines",
           "symbol": "ListMenu",
-          "x": 608,
-          "y": 210
+          "x": 456,
+          "y": 250
         },
         {
           "instance": "mcCallouts",
           "symbol": "Callouts",
-          "x": 618,
-          "y": 528
+          "x": 466,
+          "y": 602
         }
       ]
     }
@@ -105,10 +129,12 @@
     "consume_unmapped": true,
     "sd": {
       "left": [
+        "mcFill",
         "mcPanel",
         "txtTitle",
         "mcLines",
-        "mcCallouts"
+        "mcCallouts",
+        "txtNote"
       ]
     },
     "data": [
@@ -121,13 +147,18 @@
         "target": "txtTitle",
         "data": "ava_quickchat",
         "field": "title"
+      },
+      {
+        "target": "txtNote",
+        "data": "ava_quickchat",
+        "field": "note"
       }
     ],
     "menus": [
       {
         "target": "mcLines",
-        "rows": 9,
-        "cell_width": 264,
+        "rows": 10,
+        "cell_width": 368,
         "cell_height": 34,
         "spacing": 0,
         "wrap": true,
@@ -139,8 +170,8 @@
     "panels": [
       {
         "target": "mcPanel",
-        "width": 268,
-        "height": 410,
+        "width": 372,
+        "height": 444,
         "dimmer": 70
       }
     ],
@@ -149,11 +180,19 @@
       "buttons": [
         {
           "icon": "CALLOUT_ADVANCE",
-          "label": "TXT_AVA_QUICK_SEND"
+          "label": "TXT_AVA_CHAT_SELECT"
         },
         {
           "icon": "CALLOUT_BACK",
           "label": "TXT_AVA_QUICK_CLOSE"
+        },
+        {
+          "icon": "CALLOUT_R1",
+          "label": "TXT_AVA_CHANNEL_NEXT",
+          "shown": {
+            "data": "ava_quickchat",
+            "field": "bSwitch"
+          }
         }
       ]
     },
@@ -187,6 +226,16 @@
         "key": "BACK",
         "action": "A_AvaQuickChatClose",
         "sound": "menu_back"
+      },
+      {
+        "key": "RIGHT_BUMPER",
+        "action": "A_AvaQuickChatChannel",
+        "sound": "menu_highlight"
+      },
+      {
+        "key": "LEFT_BUMPER",
+        "action": "A_AvaQuickChatChannelBack",
+        "sound": "menu_highlight"
       }
     ]
   }

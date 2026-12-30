@@ -1,0 +1,22 @@
+[package]
+name = "ssx-shader-check"
+description = "The `ssx-shader-check` program: `mod check`'s composition of a package's shader hooks for every def set, validated as the renderer validates them."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+ssx-bevy-shell = { workspace = true, features = ["shader-check"] }
+ssx-bevy-render.workspace = true
+ssx-content.workspace = true
+ssx-core.workspace = true
+wgpu = { version = "30.0.1", default-features = false }
+
+[build-dependencies]
+ssx-winres.workspace = true
+
+[lints]
+workspace = true

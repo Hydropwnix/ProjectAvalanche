@@ -1,3 +1,9 @@
+//! Project Avalanche's asset viewer: a track's terrain and placed objects with a fly camera; `--ride` adds the rider
+//! simulated by `ssx_physics` (`ssx_bevy_world::ride`). A development tool and the base for modding tools later; the
+//! game is `apps/game`. `--screenshot` saves the window once the scene is fully drawn and exits (unattended checks).
+//! `--preview-server` draws a package's models into PNG files for a modding tool, headless
+//! (`ssx_bevy_shell::preview_server`).
+
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -5,7 +11,9 @@ use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::{App, AppExit, DefaultPlugins, PluginGroup, Startup, Vec2, Vec3, Window, WindowPlugin, default};
 use bevy::window::PresentMode;
 use clap::Parser;
-use ssx_bevy::{DebugViewArgs, RenderArgs, WINDOW_SIZE, level, lighting, music, screenshot, sfx};
+use ssx_bevy_audio::{music, sfx};
+use ssx_bevy_render::lighting;
+use ssx_bevy_shell::{DebugViewArgs, RenderArgs, WINDOW_SIZE, level, screenshot};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -182,6 +190,7 @@ impl GrabDir {
 
 fn main() -> AppExit {
     ssx_core::program_build!();
+    // (before the parse: the game's command lines carry options this program no longer has)
     if std::env::args_os().skip(1).any(|a| a == "--game") {
         ssx_core::eprintln!(
             "error: the game is its own program now: run avalanche-game (next to the launcher), not asset-viewer --game"
@@ -189,6 +198,7 @@ fn main() -> AppExit {
         return AppExit::error();
     }
     let cli = Cli::parse();
+    // the app folder resolved as the game resolves it (`ssx_assets::app_folder`; the viewer only reads its mods)
     if let Err(e) = ssx_assets::app_folder::resolved() {
         ssx_core::eprintln!("error: {e}");
         return AppExit::error();
@@ -196,12 +206,14 @@ fn main() -> AppExit {
     match run(cli) {
         Ok(exit) => exit,
         Err(e) => {
+            // the error may quote a package's text: escaped and bounded
             ssx_core::eprintln!("error: {}", ssx_core::text::one_line(e.as_ref()));
             AppExit::error()
         }
     }
 }
 
+/// `--preview-server`: the data folder, the app folder's mods and DLC, the server run.
 fn preview(cli: Cli) -> Result<AppExit> {
     let app_dir = ssx_assets::setup::app_dir();
     let big_root = match (cli.big_root, cli.data) {
@@ -209,7 +221,7 @@ fn preview(cli: Cli) -> Result<AppExit> {
         (None, data) => ssx_assets::setup::big_root(&data.unwrap_or_else(ssx_assets::setup::launcher_data_dir)),
     };
     let dlc = cli.dlc.unwrap_or_else(|| app_dir.join(ssx_assets::content::dlc::DLC_DIR));
-    ssx_bevy::preview_server::run(ssx_bevy::preview_server::PreviewServerOptions {
+    ssx_bevy_shell::preview_server::run(ssx_bevy_shell::preview_server::PreviewServerOptions {
         package: cli.package.context("--preview-server needs --package")?,
         big_root,
         app_dir,
@@ -231,7 +243,7 @@ fn run(cli: Cli) -> Result<AppExit> {
     }
     let track_dir = match cli.track_dir.clone() {
         Some(dir) => dir,
-        None => ssx_bevy::find_default_track().context("no TRACK_DIR given")?,
+        None => ssx_bevy_shell::find_default_track().context("no TRACK_DIR given")?,
     };
     let ride = cli.ride.then(|| level::RideOptions {
         spawn: cli.spawn,
@@ -248,12 +260,15 @@ fn run(cli: Cli) -> Result<AppExit> {
         classic: cli.ride_classic,
         fly_camera: cli.camera.is_some(),
         screenshot_steps: cli.screenshot.as_ref().map(|_| cli.frames),
-        viewer: ssx_bevy::viewer_controls::ViewerRide::from_env(),
+        // the test gear and the rail debug (`SSX_RIDE_LOADOUT`, `SSX_RIDE_GEAR`, `SSX_RIDE_RAIL_DEBUG`): the viewer's
+        viewer: ssx_bevy_core::world_bridge::ViewerRide::from_env(),
         ..default()
     });
-    let big_root = cli.big_root.clone().or_else(|| ssx_bevy::terrain_look::find_big_root(&track_dir));
+    // the root every part reads: the one given, else searched for once here (the level's loaders never search)
+    let big_root = cli.big_root.clone().or_else(|| ssx_bevy_render::terrain::look::find_big_root(&track_dir));
     if cli.mods {
         let big = big_root.as_deref().context("--mods needs the extracted archive root (--big-root)")?;
+        // the packages' tuning passes the simulation's readers from the first read on (as in the game)
         ssx_assets::content::data::tuning::set_bundle_reader(ssx_physics::tuning::read_check);
         let report = ssx_assets::content::GameContent::of(big).mount_client_mods(&ssx_assets::setup::app_dir());
         report.lines().iter().for_each(|l| ssx_core::eprintln!("{l}"));
@@ -266,6 +281,7 @@ fn run(cli: Cli) -> Result<AppExit> {
     let spec = level::LevelSpec {
         track_dir,
         big_root,
+        // The game always refines ×2 (`ssx_assets::subdiv::GAME_LEVELS`); `--subdivide 0` shows the stored cage.
         subdivide: cli.render.subdivide.unwrap_or(ssx_assets::subdiv::GAME_LEVELS as u32),
         shading: level::TerrainShading::Viewer(cli.views.shading),
         objects: !cli.render.no_objects,
@@ -280,10 +296,13 @@ fn run(cli: Cli) -> Result<AppExit> {
         ride,
         character: cli.character.clone(),
         screenshot: cli.screenshot.is_some(),
-        colour_cubes: ssx_bevy::debug_views::colour_cubes(),
+        // the viewer's debug view: `SSX_POST_LUT=identity` draws without the colour cubes (the game reads no switch)
+        colour_cubes: ssx_bevy_render::debug_views::colour_cubes(),
         map: None,
     };
-    ssx_bevy::anisotropy::set(cli.render.anisotropic_filtering);
+    // (before the level's surfaces are built)
+    ssx_bevy_render::anisotropy::set(cli.render.anisotropic_filtering);
+    // Load before opening a window so bad input fails fast with a plain error.
     let data = level::LevelData::load(&spec)?;
     let name = data.name.clone();
     let big_root = data.big_root.clone();
@@ -291,6 +310,7 @@ fn run(cli: Cli) -> Result<AppExit> {
 
     let mut app = App::new();
     let window = Window {
+        // a folder's name from the disk
         title: format!("SSX-Rust asset viewer — {}", ssx_core::text::shown(&name)),
         resolution: WINDOW_SIZE.into(),
         present_mode: if cli.render.no_vsync { PresentMode::AutoNoVsync } else { PresentMode::default() },
@@ -300,13 +320,12 @@ fn run(cli: Cli) -> Result<AppExit> {
         DefaultPlugins
             .set(WindowPlugin { primary_window: Some(window), ..default() })
             .set(if cli.screenshot.is_some() && screenshot::fixed_clock() {
-                screenshot::on_fixed_clock(ssx_bevy::debug_views::render_plugin())
+                screenshot::on_fixed_clock(ssx_bevy_render::debug_views::render_plugin())
             } else {
-                ssx_bevy::debug_views::render_plugin()
+                ssx_bevy_render::debug_views::render_plugin()
             })
             .set(level::log_plugin())
-            .set(level::task_pool_plugin())
-            .disable::<bevy::audio::AudioPlugin>(),
+            .set(level::task_pool_plugin()),
         FrameTimeDiagnosticsPlugin::default(),
     ));
     level::register(
@@ -318,19 +337,26 @@ fn run(cli: Cli) -> Result<AppExit> {
             post_levels: cli.render.post_levels(),
         },
     );
-    app.add_plugins(ssx_bevy::debug_views::DebugViewsPlugin { wireframe: cli.views.wireframe });
-    app.add_plugins(ssx_bevy::viewer_controls::ViewerControlsPlugin);
+    // the viewer's own: the wireframe (F) and the terrain's debug shadings; the game has neither
+    app.add_plugins(ssx_bevy_render::debug_views::DebugViewsPlugin { wireframe: cli.views.wireframe });
+    // and its controls: the fly camera, Tab (chase / fly), G (the distance fades), R (a restart), N (the rail debug)
+    app.add_plugins(ssx_bevy_shell::viewer_controls::ViewerControlsPlugin);
     level::begin(app.world_mut());
     data.insert(app.world_mut())?;
     app.add_systems(Startup, level::startup_system);
     music::insert(&mut app, big_root.as_deref(), &name, drop_key, cli.screenshot.is_some());
-    sfx::insert(&mut app, big_root.as_deref(), &name, &cli.character, cli.screenshot.is_some());
+    let ride = ssx_bevy_shell::audio_bridge::ride_view;
+    sfx::insert(&mut app, big_root.as_deref(), &name, &cli.character, cli.screenshot.is_some(), ride);
+    // their frames, which read the ride (the world's, above the audio; pull request #185)
+    ssx_bevy_shell::audio_bridge::register(&mut app);
     if let Some(path) = cli.screenshot {
         app.add_plugins(screenshot::AutoScreenshotPlugin { path, frames: cli.frames });
     }
     Ok(app.run())
 }
 
+/// Parses `x,y` into a vector.
+/// Parses a `+`-separated set of `lb`, `rb`, `lt`, `rt` into the held shoulder buttons (LB, RB, LT, RT).
 fn parse_shoulders(s: &str) -> Result<[bool; 4], String> {
     let mut held = [false; 4];
     for b in s.split('+') {
@@ -358,6 +384,7 @@ fn parse_vec2(s: &str) -> Result<Vec2, String> {
     }
 }
 
+/// Parses `x,y,z` into a vector.
 fn parse_vec3(s: &str) -> Result<Vec3, String> {
     let parts = s
         .split(',')
@@ -377,6 +404,8 @@ mod tests {
 
     use super::Cli;
 
+    /// `--help` / `-h` are clap's usage with exit code 0, a word that is no option (a second track folder too) is
+    /// refused with its name and exit code 2; `main` parses before anything else, so neither opens a window.
     #[test]
     fn help_is_the_usage_and_an_unknown_word_is_refused() {
         Cli::command().debug_assert();
@@ -394,6 +423,7 @@ mod tests {
         }
     }
 
+    /// `--preview-server` takes its package and its picture folder; its words need it; it is no viewer run.
     #[test]
     fn the_preview_server_needs_its_package_and_its_folder() {
         let ok = Cli::try_parse_from(["asset-viewer", "--preview-server", "--package", "p", "--out-dir", "o"]);

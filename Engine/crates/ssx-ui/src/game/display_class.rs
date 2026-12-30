@@ -96,12 +96,29 @@ fn reposition_if_sd(cx: &mut Ctx, _this: Value, a: &[Value]) -> R {
         // `ssx_hud*` clip) move out by the window's extra stage width towards their side; the console's displays are
         // 16:9 or 4:3.
         if in_hud(cx.player, id) {
-            let extra = cx.player.hud_extra;
-            if extra > 0.0 {
-                let x = number(cx, &clip, "_x")?;
-                cx.set_member(&clip, "_x", Value::Number(if anchored_left { x - extra } else { x + extra }))?;
-            }
-            keep(&mut cx.vm.natives.hud_wide, cx.player, id, (anchored_left, extra));
+            move_out(cx, &clip, id, anchored_left)?;
+        }
+    }
+    Ok(Value::Undefined)
+}
+
+fn move_out(cx: &mut Ctx, clip: &Value, id: InstanceId, left: bool) -> Result<(), Fault> {
+    let extra = cx.player.hud_extra;
+    if extra > 0.0 {
+        let x = number(cx, clip, "_x")?;
+        cx.set_member(clip, "_x", Value::Number(if left { x - extra } else { x + extra }))?;
+    }
+    keep(&mut cx.vm.natives.hud_wide, cx.player, id, (left, extra));
+    Ok(())
+}
+
+// PORT(choice): for windows wider than 16:9 the chat over the HUD keeps the HUD's left edge and the chat beside the
+// pause or the results keeps its distance to them; the console's displays are 16:9 or 4:3 and it had no text chat.
+pub fn place_side(cx: &mut Ctx, clip: &Value, over_hud: bool) -> R {
+    if let Some(id) = cx.display_of(clip) {
+        cx.vm.natives.hud_wide.remove(&id);
+        if over_hud {
+            move_out(cx, clip, id, true)?;
         }
     }
     Ok(Value::Undefined)
@@ -218,6 +235,7 @@ impl GameUi {
         self.display = class;
         let (w, h) = class.size();
         super::set_display(&mut self.values, w as i32, h as i32);
+        self.values.set_bool(super::hud::eventtimer::IS_WIDESCREEN, class.widescreen);
         let mut cx = vm.ctx(lib, player);
         crate::avm1::natives::set_game_globals(&mut cx, w, h, class.widescreen);
         let vu = view_util(&mut cx);
@@ -231,13 +249,15 @@ impl GameUi {
             return;
         }
         // PORT(choice): a window crossing the 1.55 bound gets the new display at once in `_global`, the UI values
-        // `FE_Display*` and `ViewUtil.mIsWidescreen` (the per-update readers), the kept `RepositionIfSD` clips (205
+        // `FE_Display*` and `RENDER_isWideScreen` and `ViewUtil.mIsWidescreen` (the per-update readers), the event
+        // timer's copy of UI 0x1C7 (its provider reads it at its construction), the kept `RepositionIfSD` clips (205
         // calls in 54 movies) moved by 136, the hint panel's places and the globe's shots for it (the scene's and the
         // peaks'), and every loaded view unloaded and loaded again at the front end's next rest (35 `IsWidescreen`
         // reads in 27 movies, most at a view's initialisation); the port's window; the console's display never changed
         // while the game ran (`XGetVideoMode` once, 0x82FB57A0).
         let moved = move_kept(&mut cx, class.widescreen);
         self.hud.hint.set_wide(&mut cx, class.widescreen);
+        self.hud.eventtimer.set_widescreen(&mut cx, class.widescreen);
         if let Some(fe) = self.fe.as_mut() {
             fe.set_widescreen(class.widescreen);
         }
@@ -267,8 +287,8 @@ impl GameUi {
 mod tests {
     use super::*;
     use crate::avm1::natives::set_game_globals;
-    use crate::display::hit::tests::{at, hit_movie};
-    use crate::display::tests::empty_lib;
+    use ssx_gfx::testkit::empty_lib;
+    use ssx_gfx::testkit::{at, hit_movie};
 
     fn is_widescreen_global(cx: &mut Ctx, _: Value, _: &[Value]) -> R {
         let global = Value::Object(cx.vm.global);
@@ -308,6 +328,21 @@ mod tests {
     fn place(cx: &mut Ctx, name: &str) -> (f64, f64, f64) {
         let c = clip(cx, name);
         (number(cx, &c, "_x").unwrap(), number(cx, &c, "_y").unwrap(), number(cx, &c, "_xscale").unwrap())
+    }
+
+    #[test]
+    fn a_side_goes_out_with_the_hud_and_stays_beside_a_screen() {
+        let (mut vm, mut lib, mut player) = world(true);
+        player.hud_extra = 100.0;
+        let mut cx = vm.ctx(&mut lib, &mut player);
+        let a = clip(&mut cx, "a");
+        let id = cx.display_of(&a).unwrap();
+        for (x, over_hud, shown) in [(96.0, true, -4.0), (830.0, false, 830.0), (96.0, true, -4.0)] {
+            cx.set_member(&a, "_x", Value::Number(x)).unwrap();
+            place_side(&mut cx, &a, over_hud).unwrap();
+            assert_eq!(place(&mut cx, "a").0, shown);
+            assert_eq!(cx.vm.natives.hud_wide.get(&id).copied(), over_hud.then_some((true, 100.0)));
+        }
     }
 
     #[test]

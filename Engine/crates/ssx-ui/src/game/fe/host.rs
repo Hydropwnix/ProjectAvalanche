@@ -153,8 +153,15 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
                         "end" => T::End,
                         "enter" => T::Enter,
                         "escape" => T::Escape,
+                        "tab" => T::Line(super::ava::keyboard::LineKey::Next),
+                        "backtab" => T::Line(super::ava::keyboard::LineKey::Previous),
+                        "pageup" => T::Line(super::ava::keyboard::LineKey::Older),
+                        "pagedown" => T::Line(super::ava::keyboard::LineKey::Newer),
+                        "up" => T::Line(super::ava::keyboard::LineKey::Up),
+                        "down" => T::Line(super::ava::keyboard::LineKey::Down),
                         k => anyhow::bail!(
-                            "script step key={k}: backspace, delete, left, right, home, end, enter, escape"
+                            "script step key={k}: backspace, delete, left, right, up, down, home, end, enter, escape, \
+                             tab, backtab, pageup, pagedown"
                         ),
                     })
                 }
@@ -291,6 +298,7 @@ pub fn forced_win(event: &ssx_physics::event::EventManager, rows: &[u32]) -> ssx
         points: if trick { value } else { 0 },
         time_ms: if race { value } else { clock_ms },
         descent_mm: if race || trick { 0 } else { value },
+        heat_ms: if race { value } else { clock_ms },
         rewinds: 0,
         loops: 0,
         failed: false,
@@ -452,7 +460,13 @@ impl Host {
                     self.note(format!("key {k:?} (script)"));
                     ui.text_input(k);
                 }
-                Step::Chat(quick) => self.note(format!("chat key (quick {quick}) outside a level: nothing (script)")),
+                Step::Chat(quick) => {
+                    let opened = ui.chat_open(quick);
+                    self.note(format!(
+                        "chat key (quick {quick}, script): {}",
+                        if opened { "opened" } else { "nothing" }
+                    ));
+                }
                 Step::PointerMove(x, y) => {
                     self.note(format!("pointer at ({x}, {y}) (script)"));
                     ui.pointer_move(x, y);
@@ -507,9 +521,6 @@ impl Host {
         if !ui.press(SCRIPT_DEVICE, b) {
             self.note(format!("press {b:?}: no button of a pad"));
         }
-        if b == Button::Start && self.phase == Phase::Riding {
-            ui.game_input(true);
-        }
     }
 
     fn movies(&mut self, ui: &mut GameUi, dt: f64) {
@@ -544,9 +555,6 @@ impl Host {
         if let Some(paused) = ui.fe.as_mut().filter(|_| !self.external_pause).and_then(|fe| fe.pause_step()) {
             self.note(format!("the game {}", if paused { "pauses" } else { "runs again" }));
             self.paused = paused;
-        }
-        if self.phase == Phase::Riding {
-            ui.game_input(false);
         }
         // PORT(choice): the headless host keeps the profile in memory and writes no save file: the save library's device
         // write it is asked for ends well at once (a game's host writes the file, `ssx-bevy`'s shell).
@@ -628,6 +636,7 @@ impl Host {
                     self.reported = true;
                     self.note("level loaded: the camera's streaming report (0xDAE83AFD {0})".into());
                     ui.fe_call(|fe, _| super::flow::simulation_begins(fe));
+                    ui.hud_ready();
                     ui.fe_call(super::flow::stream_ready);
                 }
                 if self.reported && ui.fe.as_ref().is_some_and(|f| f.screen == super::screens::id::HUD) {

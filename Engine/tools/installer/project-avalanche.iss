@@ -21,7 +21,7 @@ AppPublisherURL=https://projavalanche.com/
 AppSupportURL=https://github.com/MnkyArts/ProjectAvalanche/issues
 VersionInfoVersion={#FileVersion}
 VersionInfoDescription=Project Avalanche Setup
-VersionInfoCopyright=Copyright (c) 2026 MnkyArts and the Project Avalanche contributors (MIT License)
+VersionInfoCopyright=Copyright (c) 2026 MnkyArts and the Project Avalanche contributors (GPL-3.0-or-later)
 UninstallDisplayName=Project Avalanche
 UninstallDisplayIcon={app}\Project Avalanche.exe
 Uninstallable=not IsPortable
@@ -47,7 +47,7 @@ AllowNetworkDrive=yes
 AllowRootDirectory=yes
 UsePreviousAppDir=yes
 
-; The parts an install has and whether it opens our links are read from the install, not from an older Setup's answers.
+; The parts an install has are read from the install, whether our links are on from the player's settings, not from an older Setup's answers.
 UsePreviousSetupType=no
 UsePreviousTasks=no
 
@@ -93,7 +93,7 @@ Name: "tools"; Description: "{cm:Part_Tools}"
 
 [Tasks]
 Name: "desktop"; Description: "{cm:Task_Desktop}"; Flags: unchecked; Check: not IsPortable
-Name: "links"; Description: "{cm:Task_Links}"; Flags: unchecked
+Name: "links"; Description: "{cm:Task_Links}"
 
 [Dirs]
 ; (recorded, so the uninstaller takes the folder away when nothing is left in it)

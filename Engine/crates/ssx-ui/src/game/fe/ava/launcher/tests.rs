@@ -50,7 +50,11 @@ impl Rig {
     fn act(&mut self, name: &str, number: f64) {
         let (values, loc, nav_events) = (&mut self.values, &mut self.loc, &mut self.nav);
         let param = ActionParam { number, ..ActionParam::default() };
-        action(&mut self.fe, &mut FeEnv { values, loc, nav_events, nav_idle: true }, name, &param);
+        let ridernet = &mut crate::game::ridernet::NoRiderNet::default();
+        let geocache = &crate::game::geocache::GeoCache::new(0);
+        let live_events = (&mut Default::default(), 0);
+        let mut env = FeEnv { values, loc, nav_events, nav_idle: true, ridernet, live_events, geocache };
+        action(&mut self.fe, &mut env, name, &param);
     }
 
     fn select(&mut self, row: Row) {
@@ -62,7 +66,11 @@ impl Rig {
     fn settle(&mut self) {
         self.fe.settle_files();
         let (values, loc, nav_events) = (&mut self.values, &mut self.loc, &mut self.nav);
-        super::super::options::saved(&mut self.fe, &mut FeEnv { values, loc, nav_events, nav_idle: true });
+        let ridernet = &mut crate::game::ridernet::NoRiderNet::default();
+        let geocache = &crate::game::geocache::GeoCache::new(0);
+        let live_events = (&mut Default::default(), 0);
+        let mut env = FeEnv { values, loc, nav_events, nav_idle: true, ridernet, live_events, geocache };
+        super::super::options::saved(&mut self.fe, &mut env);
     }
 
     fn saved(&mut self) -> bool {
