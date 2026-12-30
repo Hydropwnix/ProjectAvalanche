@@ -176,14 +176,14 @@
         {
           "instance": "txtTile",
           "x": -4,
-          "y": 2,
+          "y": 1,
           "text": {
             "font": "DIN Mittelschrift Std",
-            "size": 16,
+            "size": 18,
             "color": "#9ae3f7",
             "align": "center",
             "width": 36,
-            "height": 23
+            "height": 26
           }
         }
       ]
@@ -290,21 +290,21 @@
             "color": "#ffffff",
             "align": "left",
             "width": 176,
-            "height": 31,
+            "height": 30.5,
             "html": true
           }
         },
         {
           "instance": "txtRider",
           "x": 272,
-          "y": 8,
+          "y": 6,
           "text": {
             "font": "DIN Engschrift Std",
-            "size": 16,
+            "size": 18,
             "color": "#93a0ab",
             "align": "left",
             "width": 112,
-            "height": 23,
+            "height": 26,
             "html": true
           }
         },
@@ -385,27 +385,27 @@
         {
           "instance": "txtLeft",
           "x": 12,
-          "y": 3,
+          "y": 1,
           "text": {
             "font": "DIN Engschrift Std",
-            "size": 16,
+            "size": 18,
             "color": "#93a0ab",
             "align": "left",
             "width": 240,
-            "height": 23
+            "height": 26
           }
         },
         {
           "instance": "txtRight",
           "x": 328,
-          "y": 3,
+          "y": 1,
           "text": {
             "font": "DIN Engschrift Std",
-            "size": 16,
+            "size": 18,
             "color": "#93a0ab",
             "align": "right",
             "width": 160,
-            "height": 23
+            "height": 26
           }
         }
       ]
@@ -465,27 +465,27 @@
         {
           "instance": "txtLeft",
           "x": 12,
-          "y": 3,
+          "y": 1,
           "text": {
             "font": "DIN Engschrift Std",
-            "size": 16,
+            "size": 18,
             "color": "#93a0ab",
             "align": "left",
             "width": 240,
-            "height": 23
+            "height": 26
           }
         },
         {
           "instance": "txtRight",
           "x": 328,
-          "y": 3,
+          "y": 1,
           "text": {
             "font": "DIN Engschrift Std",
-            "size": 16,
+            "size": 18,
             "color": "#93a0ab",
             "align": "right",
             "width": 160,
-            "height": 23
+            "height": 26
           }
         }
       ]
