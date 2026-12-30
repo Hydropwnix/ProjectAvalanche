@@ -909,6 +909,9 @@ fn feeds_sides_and_text_shadows_read_and_are_checked() {
     let top = l.resolve_path("mcPanel").unwrap().y;
     assert_eq!((d.target.as_str(), d.field.as_str(), d.across, d.from), ("mcPanel", "down", false, top));
     assert_eq!((l.logic.drops[1].across, l.logic.drops[1].from), (true, 90.0));
+    assert!(!s.both_right);
+    let both = FEED.replacen(r#""right": 800"#, r#""right": 800, "edge": "right""#, 1);
+    assert!(Layout::parse("f.json", &both).unwrap().logic.sides[0].both_right);
     let bad = |from: &str, to: &str, want: &str| {
         assert!(FEED.contains(from), "{from}");
         let e = match Layout::parse("f.json", &FEED.replacen(from, to, 1)) {
@@ -918,6 +921,7 @@ fn feeds_sides_and_text_shadows_read_and_are_checked() {
         assert!(e.message.contains(want), "{to}: {e}");
     };
     bad(r#""data": "ava_f", "field": "down""#, r#""data": "ava_x", "field": "down""#, "not in the logic's `data`");
+    bad(r#""right": 800"#, r#""right": 800, "edge": "left""#, "edge");
     bad(r#""data": "ava_f", "items""#, r#""data": "ava_x", "items""#, "not in the logic's `data`");
     bad(r#"["mcLine0", "mcLine1"]"#, "[]", "none");
     bad(r#"["mcLine0", "mcLine1"]"#, r#"["mcLine0", "mcPanel"]"#, "one symbol");

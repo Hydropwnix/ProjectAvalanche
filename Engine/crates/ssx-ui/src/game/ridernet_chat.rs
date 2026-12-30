@@ -7,14 +7,18 @@ use ssx_ridernet_proto::chat::{
     Body, Enter, EnterRequest, Entered, Leave, Muted, Room, RoomLine, Send, SendRequest, Sent,
 };
 use ssx_ridernet_proto::error::{ErrorCode, Refusal};
+use ssx_ridernet_proto::event_riders::{RiderNews, Riders};
 use ssx_ridernet_proto::liveevents::EventId;
-use ssx_ridernet_proto::notifications::{CHAT_LINE, CHAT_LINE_REMOVED, Notification};
+use ssx_ridernet_proto::notifications::{CHAT_LINE, CHAT_LINE_REMOVED, CHAT_RIDERS, Notification};
 use ssx_ridernet_proto::online::{self, Online, OnlineError, Pending, Status};
 
 use super::notifications::{Lane, Notifications, Subscription};
 
-const LINES: Lane = Lane { component: ssx_ridernet_proto::Component::LiveEvents, id: CHAT_LINE };
-const REMOVED: Lane = Lane { component: ssx_ridernet_proto::Component::LiveEvents, id: CHAT_LINE_REMOVED };
+const LANES: [Lane; 3] = [
+    Lane { component: ssx_ridernet_proto::Component::LiveEvents, id: CHAT_LINE },
+    Lane { component: ssx_ridernet_proto::Component::LiveEvents, id: CHAT_LINE_REMOVED },
+    Lane { component: ssx_ridernet_proto::Component::LiveEvents, id: CHAT_RIDERS },
+];
 
 // PORT(choice): 5 s doubling to 60 s: a service that is down or a chat that is full or switched off is asked at most
 // once a minute, and the chat comes back within a minute of it. The console had no text chat here.
@@ -22,6 +26,9 @@ const RETRY_S: (f64, f64) = (5.0, 60.0);
 // PORT(choice): 4: the service takes about a line a second of a player, so more under way means it does not answer.
 // The console had no text chat here.
 const MAX_UNDER_WAY: usize = 4;
+// PORT(choice): 8: the service sends a room one in 10 s after a burst of 3, and an entry's answer comes within 10 s.
+// The console had no text chat here.
+const MAX_NEWS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heard {
@@ -35,6 +42,8 @@ pub enum Heard {
     NotSent,
     Heat,
     Event,
+    Here(Room, Riders),
+    Changed { room: Room, joined: Riders, left: Riders },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,8 +65,9 @@ pub struct RoomChat {
     in_heat: bool,
     full: bool,
     connections: u64,
-    lines: Option<Subscription>,
-    removed: Option<Subscription>,
+    news: Vec<RiderNews>,
+    greeted: [Option<Room>; 2],
+    pushed: Vec<Subscription>,
     pub layer: glue::Layer,
 }
 
@@ -80,12 +90,12 @@ impl RoomChat {
         clock: f64,
     ) -> Vec<Heard> {
         let mut heard = Vec::new();
-        if self.lines.as_ref().is_none_or(|s| !s.holds()) {
-            self.lines = Some(notifications.subscribe(LINES));
-            self.removed = Some(notifications.subscribe(REMOVED));
+        if self.pushed.first().is_none_or(|s| !s.holds()) {
+            self.pushed = LANES.iter().map(|&lane| notifications.subscribe(lane)).collect();
         }
         if self.known.is_some_and(|event| place.is_none_or(|p| p.event != event)) {
             self.known = None;
+            self.greeted = [None; 2];
         }
         self.take_pushed(&mut heard);
         self.take_answers(online, clock, &mut heard);
@@ -94,18 +104,40 @@ impl RoomChat {
     }
 
     fn take_pushed(&mut self, heard: &mut Vec<Heard>) {
-        let here = |room: &Room| Some(*room) == self.room || self.entering.as_ref().is_some_and(|(r, _)| r == room);
-        while let Some(n) = self.lines.as_mut().and_then(Subscription::take) {
-            if let Notification::ChatLine(line) = n
-                && here(&line.room)
-            {
-                heard.push(Heard::Line(line));
+        while let Some(n) = self.next_pushed() {
+            match n {
+                Notification::ChatLine(line) if Some(line.room) == self.room || self.enters(line.room) => {
+                    heard.push(Heard::Line(line));
+                }
+                Notification::ChatLineRemoved(line) => heard.push(Heard::Removed(line.line)),
+                Notification::ChatRiders(told) if Some(told.room) == self.room => {
+                    self.tell(told.room, told.news, heard);
+                }
+                Notification::ChatRiders(told) if self.enters(told.room) && self.news.len() < MAX_NEWS => {
+                    self.news.push(told.news);
+                }
+                _ => {}
             }
         }
-        while let Some(n) = self.removed.as_mut().and_then(Subscription::take) {
-            if let Notification::ChatLineRemoved(line) = n {
-                heard.push(Heard::Removed(line.line));
+    }
+
+    fn next_pushed(&mut self) -> Option<Notification> {
+        let next = self.pushed.iter().enumerate().filter_map(|(i, s)| s.next_arrival().map(|a| (a, i))).min();
+        next.and_then(|(_, i)| self.pushed.get_mut(i)).and_then(Subscription::take)
+    }
+
+    fn enters(&self, room: Room) -> bool {
+        self.entering.as_ref().is_some_and(|(r, _)| *r == room)
+    }
+
+    fn tell(&mut self, room: Room, news: RiderNews, heard: &mut Vec<Heard>) {
+        match news {
+            RiderNews::Here(riders) => {
+                if self.greeted[usize::from(room.heat.is_some())].replace(room) != Some(room) {
+                    heard.push(Heard::Here(room, riders));
+                }
             }
+            RiderNews::Changed { joined, left } => heard.push(Heard::Changed { room, joined, left }),
         }
     }
 
@@ -115,6 +147,7 @@ impl RoomChat {
         {
             self.entering = None;
             self.entered(room, answer, clock, heard);
+            self.news.clear();
         }
         if self.leaving.as_ref().is_some_and(|p| ready(p.poll(online)).is_some()) {
             self.leaving = None;
@@ -156,6 +189,9 @@ impl RoomChat {
                     heard.push(if heat { Heard::Heat } else { Heard::Event });
                 }
                 heard.extend(lines.into_iter().map(|line| Heard::Line(RoomLine { room, line })));
+                for news in std::mem::take(&mut self.news) {
+                    self.tell(room, news, heard);
+                }
                 return;
             }
             Ok(Entered::NotInRoom) if room.heat.is_some() => {
@@ -200,6 +236,7 @@ impl RoomChat {
             return;
         }
         if let Ok(pending) = online::send::<Enter>(online, &EnterRequest { room: target }) {
+            self.news.clear();
             self.entering = Some((target, pending));
         }
     }

@@ -5,8 +5,10 @@ use ssx_ridernet_proto::liveevents::Network;
 
 use super::*;
 use crate::game::fe::globe::live::RESERVED_DROP_COST;
-use crate::game::fe::ridernet::event_join::tests::{DROP, Game, NOW, entry, event};
+use crate::game::fe::ridernet::event_join::tests::{DROP, EDDIE, Game, NOW, entry, event};
 use crate::game::fe::savemgr;
+use crate::game::liveevents::drops::Records;
+use crate::game::liveevents::tests::event_data;
 
 fn code() -> LinkCode {
     LinkCode::read("0123456789abcdef").expect("a code")
@@ -25,8 +27,11 @@ fn step(g: &mut Game) {
 }
 
 fn answers(g: &mut Game, ends_at: u32) {
-    let event = crate::game::liveevents::tests::event_data(7, DROP, ends_at);
-    g.net.net.answer::<Open>(&Opened::Event(event), 0).expect("an answer");
+    answers_on(g, DROP, ends_at);
+}
+
+fn answers_on(g: &mut Game, drop: u32, ends_at: u32) {
+    g.net.net.answer::<Open>(&Opened::Event(event_data(7, drop, ends_at)), 0).expect("an answer");
 }
 
 fn raised(g: &mut Game) -> Option<(String, String)> {
@@ -74,18 +79,7 @@ fn a_link_opens_the_events_drop_screen() {
 }
 
 fn tick(g: &mut Game, clock_ms: u64) -> bool {
-    let mut messages = Vec::new();
-    g.cache.tick(&mut crate::game::liveevents::cache::Frame {
-        online: &mut g.net.net,
-        now: NOW,
-        dt: 0.1,
-        clock_ms,
-        messages: &mut messages,
-        notifications: &crate::game::notifications::Notifications::default(),
-        drops: &mut crate::game::liveevents::drops::Records::explore(1..=3),
-        executable: Default::default(),
-    });
-    messages.contains(&crate::game::liveevents::Message::DataChanged)
+    g.tick(clock_ms, &mut Records::explore(1..=3))
 }
 
 #[test]
@@ -150,6 +144,83 @@ fn every_refusal_is_said_plainly() {
         step(&mut g);
         assert_eq!(raised(&mut g), Some((MESSAGE.into(), text.into())));
         assert_eq!(g.fe.event_join.event, None);
+    }
+}
+
+#[test]
+fn an_event_on_a_drop_the_game_does_not_have_names_the_package_and_costs_nothing() {
+    for (drop, text) in [
+        (EDDIE, "This event needs the TXT_NM_RNG_MNT_EDDIE DLC."),
+        (0x465C_9451, "This event needs the TXT_NM_RNG_JAPAN DLC."),
+        (0x0BAD_D409, "Your game does not have this mountain."),
+    ] {
+        for card in [false, true] {
+            let mut g = menus();
+            g.cache.entries.clear();
+            g.cache.answered = true;
+            g.values.set_int(RESERVED_DROP_COST, 300);
+            let (credits, screen) = (g.fe.profile.credits(), g.fe.screen);
+            if card {
+                assert!(want_record(&mut g.fe, event_data(7, drop, NOW + 3_600)));
+            } else {
+                answers_on(&mut g, drop, NOW + 3_600);
+                assert!(want(&mut g.fe, Wanted::Link(code())));
+                step(&mut g);
+            }
+            step(&mut g);
+            assert!(g.cache.opening(), "the list is given the record");
+            tick(&mut g, 0);
+            assert!(
+                !g.cache.opening() && g.cache.get(event(7)).is_none(),
+                "and takes none for a drop that is not there"
+            );
+            step(&mut g);
+            step(&mut g);
+            assert_eq!(raised(&mut g), Some((MESSAGE.into(), text.into())), "{drop:#x}, card {card}");
+            press(&mut g, "do_ava_join_ok");
+            assert!(g.fe.event_entry.idle() && g.fe.event_join.event.is_none() && !g.fe.savemgr.busy());
+            assert_eq!((g.fe.profile.credits(), g.values.int(RESERVED_DROP_COST)), (credits, 300));
+            assert_eq!((g.fe.screen, g.fe.input_lock), (screen, 0));
+        }
+    }
+}
+
+#[test]
+fn a_run_is_not_left_for_a_drop_the_game_does_not_have() {
+    let mut g = menus();
+    g.fe.screen = id::PAUSE;
+    g.fe.event_entry.place = Some(Ok(Place::Run));
+    assert!(want_record(&mut g.fe, event_data(7, EDDIE, NOW + 3_600)));
+    step(&mut g);
+    step(&mut g);
+    let text = "This event needs the TXT_NM_RNG_MNT_EDDIE DLC.";
+    assert_eq!(raised(&mut g), Some((MESSAGE.into(), text.into())));
+    press(&mut g, "do_ava_join_ok");
+    assert!(g.fe.event_entry.idle() && !g.fe.savemgr.busy() && g.fe.screen == id::PAUSE);
+}
+
+#[test]
+fn with_the_package_the_event_s_drop_screen_opens() {
+    for card in [false, true] {
+        let mut g = menus();
+        g.cache.entries.clear();
+        g.cache.answered = true;
+        let mut drops = Records::explore([EDDIE]);
+        g.fe.career.events.extend(drops.events.iter().cloned());
+        if card {
+            assert!(want_record(&mut g.fe, event_data(7, EDDIE, NOW + 3_600)));
+        } else {
+            answers_on(&mut g, EDDIE, NOW + 3_600);
+            assert!(want(&mut g.fe, Wanted::Link(code())));
+            step(&mut g);
+        }
+        step(&mut g);
+        assert!(g.tick(0, &mut drops), "the event's drop gets its node");
+        assert!(g.cache.get(event(7)).is_some_and(|e| e.drop.valid()) && g.cache.without_drop(event(7)).is_none());
+        step(&mut g);
+        assert_eq!(g.fe.event_join.event, Some(event(7)), "card {card}");
+        g.call(event_join::entry_saved);
+        assert_eq!((g.fe.screen, g.fe.game_mode), (id::GLOBAL_DROP, 3));
     }
 }
 

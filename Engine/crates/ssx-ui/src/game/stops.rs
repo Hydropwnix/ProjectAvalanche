@@ -2,6 +2,8 @@ use crate::avm1::Vm;
 use crate::avm1::runtime::nav as navev;
 use crate::avm1::sandbox::Stop;
 use crate::avm1::value::Value;
+#[cfg(feature = "net")]
+use crate::display::InstanceId;
 use crate::display::Player;
 use crate::library::{Library, MovieId};
 
@@ -185,6 +187,13 @@ impl GameUi {
         } else {
             Phase::Entered
         }
+    }
+
+    #[cfg(feature = "net")]
+    pub(super) fn nav_mount(&self, vm: &mut Vm, lib: &mut Library, player: &mut Player) -> Option<InstanceId> {
+        let app = self.handler.as_deref()?.strip_suffix(".mFrameworkEventHandler")?;
+        let mount = vm.peek_path(lib, player, &format!("{app}.mNavigator.mNavigationMountPoint"))?;
+        vm.ctx(lib, player).display_of(&mount)
     }
 
     pub(super) fn view_containers(&self, vm: &mut Vm, lib: &mut Library, player: &mut Player) -> Vec<(String, String)> {

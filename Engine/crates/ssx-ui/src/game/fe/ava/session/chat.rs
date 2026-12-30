@@ -1,6 +1,7 @@
 pub mod cards;
 pub mod channels;
 pub mod commands;
+mod example;
 pub mod people;
 pub mod rows;
 
@@ -20,13 +21,17 @@ use self::rows::{LineId, Row, View};
 use super::{Body, ChatIn, ChatOut, Sender};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
+use crate::game::event_riders::glue::others;
+use crate::game::event_riders::said::Said;
 use crate::game::fe::ava::chat_settings::ChatSettings;
-use crate::game::fe::ava::keyboard::{self, LineKey, Outcome, Requester, TextRequest};
+use crate::game::fe::ava::hud_layout::input::Device;
+use crate::game::fe::ava::keyboard::{self, LineKey, Outcome, Requester, TextInput, TextRequest};
 use crate::game::fe::ava::social::{Out, Partner};
 use crate::game::fe::screens::id;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd};
 use crate::game::loc::Localization;
 use crate::game::word_filter;
+use crate::geom::RectF;
 
 pub const DP: &str = "dp_ava_chat";
 pub const DP_QUICK: &str = "dp_ava_quickchat";
@@ -54,10 +59,10 @@ pub const ROWS: usize = 8;
 pub const IDLE_ROWS: usize = 4;
 const RIDE_LINES: u8 = 2;
 // PORT(choice): the menus' chat is a drawer at the right, x 830 to 1193 of the 1280 x 720 stage and up to y 60 (inside
-// the TV-safe area, clear of the menus' own column at the left), with about 18 rows; closed it is one line at its foot,
-// over the prompts' bar. On RiderNet's home and friends page the port's box of the Global Events stands in that corner
-// (`views/ava_feedevents.json`: x 876 to 1170, y 484 to 634): there the chat's foot is above it, at y 474, and the top
-// stays. The console had no text chat.
+// the TV-safe area, clear of the menus' own column at the left), with about 18 rows; closed nothing of it is drawn (the
+// screen's prompt bar names its key). On RiderNet's home and friends page the port's box of the Global Events stands in
+// that corner (`views/ava_feedevents.json`: x 876, on the home 794, to 1170, y 484 to 634): there the chat's foot
+// is above it, at y 474, and the top stays. The console had no text chat.
 const MENU_ROWS: usize = 22;
 const TOP_MENU: f64 = 70.0;
 const BOTTOM_MENU_OVER_EVENTS: f64 = 474.0;
@@ -71,6 +76,11 @@ const HINT_SECONDS: f64 = 5.0;
 const NAME_CHARS: usize = 16;
 const HEIGHT: f64 = 292.0;
 const HEIGHT_UNDER_BANNER: f64 = 216.0;
+const WIDTH: f64 = 363.0;
+const PANEL_MARGIN: f64 = 6.0;
+const LINE_WIDTH: f64 = 371.0;
+const ROW_GAP: f64 = 2.7;
+const LINE_HEIGHT: f64 = 1.2;
 // PORT(choice): the last 40, the last 10 in the warning colour. The console had no text chat.
 const COUNTED: usize = 40;
 const WARNED: usize = 10;
@@ -78,6 +88,9 @@ const QUICK_PICK: u8 = QUICK_LINES + 1;
 const QUICK_SHARE: u8 = QUICK_LINES + 2;
 // PORT(choice): 100, as Minecraft keeps. The console had no text chat.
 pub const KEPT: usize = 100;
+// PORT(choice): 20 of the 100, the older ones go first, so a busy event's comings and goings never push out what the
+// players wrote. The console had no text chat.
+const RIDERS_KEPT: usize = 20;
 // PORT(choice): three names of at most 32 characters keep the notice within about two of the layer's rows (a package
 // name has at most 64); tuning: what players of phase 6's servers ask for; the game has no chat.
 pub const MODS_NAMED: usize = 3;
@@ -105,6 +118,7 @@ pub struct Line {
     pub own: bool,
     pub at: f64,
     pub room: Option<(LineRef, bool)>,
+    pub riders: Option<Said>,
 }
 
 impl Line {
@@ -138,6 +152,90 @@ pub enum PadKey {
 
 pub const STICK_HELD_SECONDS: f32 = 0.4;
 
+// PORT(choice): F1. The key must join while the entry is open too, where every letter, digit and sign is text, Enter
+// sends, Tab switches the channel, Escape closes and the arrows, Home, End, Delete and the Page keys move or edit: of
+// the keys that type nothing Home shows the frame times and F9 the scripts' monitor, and F2 to F8, F10 to F12 and
+// Insert are promised to the packages (`bindKey`: keys the game never reads). F1 skips a movie, and while one plays
+// there is no chat. On a pad it is a short click of the left stick: `controllermap.cfg` names no stick click, so no
+// screen of the console's reads one; the right stick's is taken (the search of the server browser and of the Mods
+// lists, the coarse step of the HUD layout), the left one's is the chat's own when held. The console had no text chat.
+pub const JOIN_KEY: &str = "F1";
+// PORT(choice): a quarter of a second, and only with the stick upright (under the ±0.4 at which the menus read it as
+// the D-pad, 0x82576760): neither a hold let go too soon nor a click while the stick steers a menu joins an event. The
+// console had no text chat.
+pub const STICK_CLICK_SECONDS: f32 = 0.25;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StickPress {
+    Clicked,
+    Held,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StickClick {
+    seconds: f32,
+    down: bool,
+    tilted: bool,
+}
+
+impl StickClick {
+    pub fn step(&mut self, down: bool, pressed: bool, tilted: bool, dt: f32) -> Option<StickPress> {
+        let was = *self;
+        if !down && !was.down && !pressed {
+            return None;
+        }
+        self.tilted |= tilted;
+        if down {
+            self.down = true;
+            self.seconds += dt.max(0.0);
+            let held = was.seconds < STICK_HELD_SECONDS && self.seconds >= STICK_HELD_SECONDS;
+            return held.then_some(StickPress::Held);
+        }
+        let tilted = self.tilted;
+        *self = StickClick::default();
+        (!tilted && was.seconds < STICK_CLICK_SECONDS).then_some(StickPress::Clicked)
+    }
+}
+
+pub fn pressed(fe: &mut FrontEnd, device: Option<u8>) {
+    if let Some(device) = device.and_then(Device::of_press) {
+        fe.ava.session.chat.device = Some(device);
+    }
+}
+
+pub fn key_of(fe: &mut FrontEnd, pad: bool) {
+    fe.ava.session.chat.device = Some(if pad { Device::Pad } else { Device::Keyboard });
+}
+
+pub fn names_pad(fe: &FrontEnd) -> bool {
+    fe.ava.session.chat.device.map_or_else(|| fe.pads.connected.contains(&true), |d| d == Device::Pad)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Prompts {
+    pub chat: Option<u32>,
+    pub join: bool,
+    pub pad: bool,
+}
+
+impl Prompts {
+    pub fn any(self) -> bool {
+        self.chat.is_some() || self.join
+    }
+}
+
+// PORT(choice): the key is named where the screen names its own keys, in its prompt bar, and nowhere else on it; the
+// lines not read are a number after it while there are any. The console had no text chat.
+pub fn prompts(fe: &FrontEnd) -> Prompts {
+    let (s, chat) = (&fe.ava.session, &fe.ava.session.chat);
+    if !chats(fe) || !chat.up || !(chat.menu || chat.beside) {
+        return Prompts::default();
+    }
+    let writes = chat.asked || s.quick.active || s.quick.mode.is_some();
+    let unread = fe.ava.social.unread.seen(fe.ava.options.kept.chat.shared_events).total();
+    Prompts { chat: (!writes).then_some(unread), join: chat.active && chat.shown.join.is_some(), pad: names_pad(fe) }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shown {
     rows: Vec<Row>,
@@ -147,13 +245,62 @@ struct Shown {
     menu: bool,
     over_events: bool,
     tabs: Vec<(Channel, bool, u32)>,
+    here: Option<u32>,
     partner: String,
     picked: Option<LineId>,
+    picked_joins: bool,
+    join: Option<EventId>,
+    pad: bool,
     cards: BTreeMap<EventId, cards::Card>,
     settings: ChatSettings,
     banner: String,
     viewing: super::viewing::Viewing,
     guide: Option<super::viewing::Guide>,
+}
+
+impl Shown {
+    fn room(&self) -> (f64, f64) {
+        let bottom = match (self.menu, self.over_events) {
+            (true, true) => BOTTOM_MENU_OVER_EVENTS,
+            (true, false) => BOTTOM_MENU,
+            (false, _) => BOTTOM,
+        };
+        let height = match (self.menu, self.banner.is_empty()) {
+            (true, _) => bottom - TOP_MENU,
+            (false, true) => HEIGHT,
+            (false, false) => HEIGHT_UNDER_BANNER,
+        };
+        (bottom, height)
+    }
+
+    fn lines(&self) -> RectF {
+        let (bottom, height) = self.room();
+        let line = LINE_HEIGHT * f64::from(self.settings.text_size.points());
+        let high = |rows: usize, lines: usize| rows as f64 * ROW_GAP + lines as f64 * line;
+        let most = usize::from(RIDE_LINES);
+        let newest = high(2, 1 + most);
+        let drawn = (1..=IDLE_ROWS)
+            .flat_map(|rows| (rows..=rows * most).map(move |lines| (rows, lines)))
+            .map(|(rows, lines)| high(rows + 1, lines + 1))
+            .filter(|drawn| *drawn <= height)
+            .fold(newest, f64::max);
+        rect(LINE_WIDTH, bottom - drawn, bottom)
+    }
+
+    fn panel(&self) -> RectF {
+        let (bottom, height) = self.room();
+        rect(WIDTH, bottom - height - PANEL_MARGIN, bottom + PANEL_MARGIN)
+    }
+}
+
+fn rect(width: f64, top: f64, bottom: f64) -> RectF {
+    RectF::new(0.0, top as f32, width as f32, bottom as f32)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverRide {
+    pub lines: RectF,
+    pub panel: Option<RectF>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -165,9 +312,9 @@ enum Foot {
         text: String,
         left: usize,
         empty: bool,
+        picks: bool,
     },
     Hint(PadKey),
-    Pill(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +345,9 @@ pub struct Chat {
     back: usize,
     draft: String,
     typed: usize,
+    more: bool,
+    device: Option<Device>,
+    pub in_bar: bool,
     hint_until: f64,
     waited: bool,
 }
@@ -251,6 +401,22 @@ impl Chat {
         self.active && self.shown.open
     }
 
+    #[cfg(test)]
+    pub(in crate::game) fn rows_shown(&self) -> usize {
+        self.shown.rows.len()
+    }
+
+    pub fn over_ride(&self) -> Option<OverRide> {
+        if !self.active || self.shown.beside || self.shown.menu {
+            return None;
+        }
+        Some(OverRide { lines: self.shown.lines(), panel: self.shown.open.then(|| self.shown.panel()) })
+    }
+
+    pub fn join(&self) -> Option<EventId> {
+        self.shown.join.filter(|_| self.active && self.up && (self.shown.open || self.in_bar))
+    }
+
     fn keep_room(&mut self, line: Line) {
         let Some((id, _)) = line.room else { return self.keep(line) };
         let number = |l: &Line| l.room.map(|(r, _)| r.line);
@@ -282,6 +448,30 @@ impl Chat {
             own: false,
             at,
             room: None,
+            riders: None,
+        });
+    }
+
+    pub fn riders(&mut self, channel: Channel, said: Said, at: f64) {
+        if said.what.is_there() {
+            self.lines.retain(|l| !l.riders.as_ref().is_some_and(|s| s.what.is_there()));
+        }
+        if self.lines.iter().filter(|l| l.riders.is_some()).count() >= RIDERS_KEPT
+            && let Some(oldest) = self.lines.iter().position(|l| l.riders.is_some())
+        {
+            self.lines.remove(oldest);
+        }
+        self.keep(Line {
+            channel: Some(channel),
+            name: String::new(),
+            text: String::new(),
+            masked: None,
+            from: None,
+            who: None,
+            own: false,
+            at,
+            room: None,
+            riders: Some(said),
         });
     }
 }
@@ -316,6 +506,7 @@ pub fn receive(fe: &mut FrontEnd, loc: &mut Localization, items: Vec<ChatIn>) {
                     own,
                     at: now,
                     room: None,
+                    riders: None,
                 });
             }
             ChatIn::Flood { wait_ms } => {
@@ -386,6 +577,7 @@ pub fn receive_room(fe: &mut FrontEnd, loc: &mut Localization, line: &room_chat:
         own,
         at,
         room: Some((id, typed && !own)),
+        riders: None,
     });
 }
 
@@ -522,7 +714,7 @@ fn max_chars(fe: &FrontEnd) -> usize {
 }
 
 fn asks(fe: &FrontEnd) -> bool {
-    fe.ava.session.chat.menu && !fe.popups.stack.is_empty()
+    fe.ava.hud.open || fe.ava.session.chat.menu && !fe.popups.stack.is_empty()
 }
 
 pub fn open_text(fe: &mut FrontEnd, env: &mut FeEnv, line: bool) -> bool {
@@ -590,7 +782,7 @@ pub fn held(fe: &FrontEnd) -> bool {
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     offer(fe);
-    if !chats(fe) {
+    if !chats(fe) && !fe.ava.hud.open {
         return;
     }
     if fe.ava.session.chat.asked
@@ -602,8 +794,9 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
         (chat.asked, chat.dirty, chat.back) = (false, true, 0);
         match (outcome, picked) {
             (Outcome::Done(text), Some(id)) => {
+                let more = std::mem::take(&mut chat.more);
                 (chat.draft, chat.again) = (text, line);
-                people::open_line(fe, env, id);
+                picked_line(fe, env, id, more);
             }
             (Outcome::Done(text), None) => {
                 chat.again = line && chat.menu && !text.trim_matches(' ').is_empty();
@@ -625,8 +818,14 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
             (chat.typed, chat.picked) = (fe.ava.keyboard.text.len(), None);
         }
         for key in keys {
+            if key == LineKey::More && fe.ava.session.chat.picked.is_some() {
+                fe.ava.session.chat.more = true;
+                keyboard::text_input(fe, env, TextInput::Enter);
+                break;
+            }
             line_key(fe, key);
         }
+        fe.ava.keyboard.picking = fe.ava.session.chat.picked.is_some();
     }
     let waits = fe.ava.session.waits() && fe.ava.session.own_channel().is_some();
     if fe.ava.session.chat.up && waits && !fe.ava.session.chat.waited {
@@ -653,8 +852,26 @@ fn open_lines(fe: &FrontEnd) -> (View, Vec<rows::Kept<'_>>) {
     (view, rows::of_view(rows::read(fe), view))
 }
 
+// PORT(choice): Enter does what the line is there for: a shared event that can be joined is joined at once, any other
+// line opens its player's popup; Right opens the popup of either, one key from an event to its player's profile, mute,
+// block and report. Right is the caret's again once no line is picked. The console had no text chat.
+fn picked_line(fe: &mut FrontEnd, env: &mut FeEnv, id: LineId, more: bool) {
+    let row = fe.ava.session.chat.shown.rows.iter().find(|r| r.id == Some(id));
+    let event = row.and_then(|r| r.card);
+    match cards::joins(fe, env, event).filter(|_| !more) {
+        Some(event) => {
+            fe.ava.session.chat.again = false;
+            fe.note(format!("chat: Enter on the card of event {}", event.get()));
+            cards::quick_join(fe, event);
+        }
+        None => {
+            people::open_line(fe, env, id);
+        }
+    }
+}
+
 fn line_key(fe: &mut FrontEnd, key: LineKey) {
-    let most = open_lines(fe).1.len().saturating_sub(ROWS);
+    let most = open_lines(fe).1.len().saturating_sub(ROWS - usize::from(here(fe).is_some()));
     let chat = &mut fe.ava.session.chat;
     match key {
         LineKey::Next | LineKey::Previous => {
@@ -664,6 +881,7 @@ fn line_key(fe: &mut FrontEnd, key: LineKey) {
         }
         LineKey::Older => chat.back = (chat.back + 1).min(most),
         LineKey::Newer => chat.back = chat.back.saturating_sub(1),
+        LineKey::More => {}
         LineKey::Up | LineKey::Down => {
             let ids: Vec<LineId> = chat.shown.rows.iter().filter_map(|r| r.id).collect();
             let at = chat.picked.and_then(|p| ids.iter().position(|id| *id == p));
@@ -681,25 +899,26 @@ fn line_key(fe: &mut FrontEnd, key: LineKey) {
     }
 }
 
+// PORT(choice): a line of its own under the tabs, not a number behind the tab's name: there a number is the lines not
+// read. The console had no text chat.
+fn here(fe: &FrontEnd) -> Option<u32> {
+    let s = &fe.ava.session;
+    let writes = s.quick.active || s.chat.asked;
+    let ride = s.chat.channels.current().is_some_and(|o| o.channel.is_ride());
+    if writes && ride { others(fe) } else { None }
+}
+
 fn show(fe: &FrontEnd, env: &mut FeEnv) -> Shown {
     let (s, settings) = (&fe.ava.session, fe.ava.options.kept.chat);
     let (chat, social) = (&s.chat, &fe.ava.social);
+    if fe.ava.hud.open {
+        return example::shown(env, settings, chat.pad_key());
+    }
     let writes = s.quick.active || chat.asked;
     let k = &fe.ava.keyboard;
-    let foot = if chat.asked && k.active && k.line {
-        let left = k.max_len.saturating_sub(k.text.len());
-        let channel = chat.channels.current().map(|o| o.channel);
-        Foot::Entry { channel, text: k.field(), left, empty: k.text.is_empty() }
-    } else if !writes && chat.menu && fe.time >= chat.hint_until {
-        Foot::Pill(social.unread.total())
-    } else if !writes && (chat.stands() || fe.time < chat.hint_until && !chat.beside) {
-        Foot::Hint(chat.pad_key())
-    } else {
-        Foot::Nothing
-    };
     let open = writes || chat.stands();
     let how = rows::How { times: settings.times, filter: settings.word_filter };
-    let rows = if (chat.beside || chat.menu) && !open {
+    let mut rows = if (chat.beside || chat.menu) && !open {
         Vec::new()
     } else if open {
         let ((view, lines), count) = (open_lines(fe), if chat.menu { MENU_ROWS } else { ROWS });
@@ -709,18 +928,47 @@ fn show(fe: &FrontEnd, env: &mut FeEnv) -> Shown {
         let lines = rows::of_view(rows::read(fe), view);
         rows::visible(&lines, view, (IDLE_ROWS, settings.line_time.seconds()), 0, fe.time, how)
     };
+    let hides = |k: &[u8; 8]| s.muted(k) || social.hides(k);
+    for said in rows.iter_mut().filter_map(|r| r.riders.as_mut()) {
+        said.leave_out(hides);
+    }
+    for row in rows.iter_mut().filter(|r| r.by == By::Own && cards::joins(fe, env, r.card).is_none()) {
+        row.id = None;
+    }
+    let picked = rows.iter().find(|r| r.id.is_some() && r.id == chat.picked);
+    let picked_joins = picked.is_some_and(|r| cards::joins(fe, env, r.card).is_some());
+    let foot = if chat.asked && k.active && k.line {
+        let left = k.max_len.saturating_sub(k.text.len());
+        let channel = chat.channels.current().map(|o| o.channel);
+        let picks = rows.iter().any(|r| r.id.is_some());
+        Foot::Entry { channel, text: k.field(), left, empty: k.text.is_empty(), picks }
+    } else if !writes && fe.time < chat.hint_until && !chat.beside && !chat.menu {
+        Foot::Hint(chat.pad_key())
+    } else {
+        Foot::Nothing
+    };
     let tabs = chat.channels.tabs().into_iter().filter(|_| writes);
+    let join = match open {
+        true => cards::offered(fe, env, Some(&rows)),
+        false if chat.menu || chat.beside => cards::offered(fe, env, None),
+        false => None,
+    };
+    let unread = social.unread.seen(settings.shared_events);
     Shown {
         cards: if open { cards::whole(fe, env, &rows) } else { BTreeMap::new() },
+        join,
+        pad: names_pad(fe),
         rows,
         open,
         foot,
         beside: chat.beside,
         menu: chat.menu,
         over_events: chat.menu && fe.event_join.strip_up && fe.event_join.strip.shown,
-        tabs: tabs.map(|(c, on)| (c, on, if on { 0 } else { social.unread.count(c) })).collect(),
+        tabs: tabs.map(|(c, on)| (c, on, if on { 0 } else { unread.count(c) })).collect(),
+        here: here(fe),
         partner: social.partner.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
         picked: chat.picked,
+        picked_joins,
         settings,
         banner: s.banner.clone(),
         viewing: s.viewing.clone(),
@@ -781,6 +1029,7 @@ fn short_name(name: &str) -> String {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Item {
+    size: u8,
     head: String,
     body: String,
     tail: String,
@@ -789,11 +1038,26 @@ struct Item {
     strip: u8,
     bar: &'static str,
     foot: bool,
+    top: bool,
     entry: bool,
 }
 
-fn counted(n: u32) -> String {
+pub(crate) fn counted(n: u32) -> String {
     if n > 99 { "99+".into() } else { n.to_string() }
+}
+
+// PORT(choice): one line of the entry (351 px of the chat's 363) for the keys: with the menus' Tab and the Up that picks
+// a line the text no longer has room for Enter, which every entry of a line sends with. The arrow key is named in words:
+// neither of the disc's font libraries has an arrow (gfxfontlib.gfx, na and jp: no code of U+2190 to U+21FF). The
+// console had no text chat.
+fn entry_keys(picked: bool, menu: bool, picks: bool) -> &'static str {
+    match (picked, menu, picks) {
+        (true, ..) => "TXT_AVA_CHAT_ENTRY_PICKED",
+        (false, true, true) => "TXT_AVA_CHAT_ENTRY_MENU_LINES",
+        (false, true, false) => "TXT_AVA_CHAT_ENTRY_MENU",
+        (false, false, true) => "TXT_AVA_CHAT_ENTRY_LINES",
+        (false, false, false) => "TXT_AVA_CHAT_ENTRY",
+    }
 }
 
 fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
@@ -810,10 +1074,18 @@ fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
             }
         };
         let tabs: Vec<String> = shown.tabs.iter().map(tab).collect();
-        out.push(whole(format!("<font color=\"{NOTICE}\">{}</font>", tabs.join("   ")), String::new()));
+        let head = format!("<font color=\"{NOTICE}\">{}</font>", tabs.join("   "));
+        out.push(Item { top: true, ..whole(head, String::new()) });
+    }
+    if let Some(n) = shown.here {
+        let count = loc.currency(n.into(), false);
+        let text = loc.format("TXT_AVA_RIDERS_HERE", &[&count]);
+        let head = format!("<font color=\"{NOTICE}\">");
+        out.push(Item { top: true, tail: "</font>".into(), ..whole(head, text) });
     }
     for r in &shown.rows {
-        let mut item = whole(String::new(), r.text.clone());
+        let text = r.riders.as_ref().map(|said| said.text(loc).unwrap_or_default());
+        let mut item = whole(String::new(), text.unwrap_or_else(|| r.text.clone()));
         (item.alpha, item.lines) = (r.alpha, if shown.open { 0 } else { RIDE_LINES });
         if r.by == By::Notice {
             item.head = format!("<font color=\"{NOTICE}\">");
@@ -823,7 +1095,12 @@ fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
             item.head = format!("{}<font color=\"{}\">{name}:</font> ", tag(loc, r.channel), colour(r.by));
             if let Some(card) = r.card.and_then(|event| shown.cards.get(&event)) {
                 item.body = loc.text("TXT_AVA_CARD_SHARED");
-                (item.tail, item.bar) = (cards::markup(loc, card, TEXT, NOTICE, BUTTON), "mcCard");
+                let key = match r.card == shown.join {
+                    true if shown.pad => Some(loc.text("TXT_AVA_CHAT_KEY_STICK")),
+                    joined => joined.then(|| JOIN_KEY.to_string()),
+                };
+                item.tail = cards::markup(loc, card, key.as_deref(), [TEXT, NOTICE, BUTTON]);
+                item.bar = "mcCard";
             }
             item.entry = r.id.is_some() && r.id == shown.picked;
         }
@@ -834,7 +1111,7 @@ fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
     }
     match &shown.foot {
         Foot::Nothing => {}
-        Foot::Entry { channel, text, left, empty } => {
+        Foot::Entry { channel, text, left, empty, picks } => {
             let to = channel.map(|c| {
                 let name = crate::author::escape(&to_name(loc, c, &shown.partner));
                 format!("<font color=\"{}\">[{name}]</font> ", c.colour())
@@ -842,27 +1119,19 @@ fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
             let mut item = whole(format!("{}&gt; ", to.unwrap_or_default()), text.clone());
             (item.bar, item.foot, item.entry) = (channel.map_or("", Channel::bar), true, true);
             if *empty {
-                let keys = crate::author::escape(&loc.text(match (shown.picked, shown.menu) {
-                    (Some(_), _) => "TXT_AVA_CHAT_ENTRY_PICKED",
-                    (None, true) => "TXT_AVA_CHAT_ENTRY_MENU",
-                    (None, false) => "TXT_AVA_CHAT_ENTRY",
-                }));
+                let picked = shown.rows.iter().find(|r| r.id.is_some() && r.id == shown.picked);
+                let card = picked.filter(|_| shown.picked_joins).map(|r| r.by == By::Own);
+                let join = loc.text("TXT_AVA_CARD_JOIN");
+                let keys = crate::author::escape(&match card {
+                    Some(true) => loc.format("TXT_AVA_CHAT_ENTRY_PICKED_OWN", &[&join]),
+                    Some(false) => loc.format("TXT_AVA_CHAT_ENTRY_PICKED_CARD", &[&join]),
+                    None => loc.text(entry_keys(shown.picked.is_some(), shown.menu, *picks)),
+                });
                 item.tail = format!("<font color=\"{NOTICE}\">{keys}</font>");
             } else if *left <= COUNTED {
                 let colour = if *left <= WARNED { WARNING } else { NOTICE };
                 item.tail = format!("  <font color=\"{colour}\">{left}</font>");
             }
-            out.push(item);
-        }
-        Foot::Pill(unread) => {
-            let text = crate::author::escape(&loc.text("TXT_AVA_CHAT_PILL"));
-            let count = if *unread > 0 {
-                format!("  <font color=\"{WARNING}\">{}</font>", counted(*unread))
-            } else {
-                String::new()
-            };
-            let mut item = whole(format!("<font color=\"{NOTICE}\">{text}</font>{count}"), String::new());
-            item.foot = true;
             out.push(item);
         }
         Foot::Hint(key) => {
@@ -877,7 +1146,8 @@ fn items(loc: &mut Localization, shown: &Shown) -> Vec<Item> {
     }
     let size = shown.settings.text_size.points();
     for item in &mut out {
-        item.head = format!("<font size=\"{size}\" color=\"{TEXT}\">{}", item.head);
+        item.size = size;
+        item.head = format!("<font color=\"{TEXT}\">{}", item.head);
         item.tail.push_str("</font>");
     }
     out
@@ -907,7 +1177,6 @@ pub fn set_menu(fe: &mut FrontEnd, narrow: bool) {
     chat.narrow = narrow;
     if !chat.menu {
         (chat.menu, chat.beside, chat.dirty, chat.back) = (true, false, true, 0);
-        chat.hint_until = fe.time + HINT_SECONDS;
         chat.channels.select(Channel::Global);
     }
 }
@@ -920,6 +1189,7 @@ pub fn activate(fe: &mut FrontEnd) {
 
 pub fn deactivate(fe: &mut FrontEnd) {
     fe.ava.session.chat.active = false;
+    fe.ava.session.chat.shown = Shown::default();
 }
 
 pub fn quick_activate(fe: &mut FrontEnd) {
@@ -982,29 +1252,35 @@ pub fn quick_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
     }
 }
 
+fn has_panel(shown: &Shown, items: &[Item]) -> bool {
+    shown.open && (shown.menu || !items.is_empty())
+}
+
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> Option<Value> {
     match dp {
         DP => {
             let shown = &fe.ava.session.chat.shown;
             let o = Value::Object(cx.new_object());
+            let items = items(loc, shown);
+            let panel = has_panel(shown, &items);
             let mut rows = Vec::new();
-            for i in items(loc, shown) {
+            for i in items {
                 let row = Value::Object(cx.new_object());
                 for (key, text) in [("head", &*i.head), ("body", &*i.body), ("tail", &*i.tail), ("bar", i.bar)] {
                     let _ = cx.set_member(&row, key, Value::str(text));
                 }
-                for (key, n) in [("lines", i.lines), ("alpha", i.alpha), ("strip", i.strip)] {
+                for (key, n) in [("size", i.size), ("lines", i.lines), ("alpha", i.alpha), ("strip", i.strip)] {
                     let _ = cx.set_member(&row, key, Value::Number(f64::from(n)));
                 }
                 let _ = cx.set_member(&row, "foot", Value::Bool(i.foot));
+                let _ = cx.set_member(&row, "top", Value::Bool(i.top));
                 let _ = cx.set_member(&row, "entry", Value::Bool(i.entry));
                 rows.push(row);
             }
-            let panel =
-                shown.open && (shown.menu || !shown.rows.is_empty() || matches!(shown.foot, Foot::Entry { .. }));
             let rows = Value::Object(cx.new_array(rows));
             let _ = cx.set_member(&o, "lines", rows);
             let _ = cx.set_member(&o, "bPanel", Value::Bool(panel));
+            let _ = cx.set_member(&o, "bPanelRows", Value::Bool(shown.beside && shown.tabs.is_empty()));
             let _ = cx.set_member(
                 &o,
                 "bBeside",
@@ -1013,16 +1289,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             let alpha = shown.settings.background.percent().saturating_add(8).min(100);
             let _ = cx.set_member(&o, "panelAlpha", Value::Number(f64::from(alpha)));
             let banner = &shown.banner;
-            let bottom = match (shown.menu, shown.over_events) {
-                (true, true) => BOTTOM_MENU_OVER_EVENTS,
-                (true, false) => BOTTOM_MENU,
-                (false, _) => BOTTOM,
-            };
-            let height = match (shown.menu, banner.is_empty()) {
-                (true, _) => bottom - TOP_MENU,
-                (false, true) => HEIGHT,
-                (false, false) => HEIGHT_UNDER_BANNER,
-            };
+            let (bottom, height) = shown.room();
             let _ = cx.set_member(&o, "bottom", Value::Number(bottom));
             let _ = cx.set_member(&o, "height", Value::Number(height));
             let _ = cx.set_member(&o, "banner", Value::str(banner));

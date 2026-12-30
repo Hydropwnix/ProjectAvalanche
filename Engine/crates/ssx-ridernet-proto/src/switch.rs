@@ -96,6 +96,13 @@ impl Online for Switch {
         status
     }
 
+    fn unsent(&self, id: RequestId) -> bool {
+        let Some((generation, inner)) = self.routes.get(&id) else { return false };
+        let transport =
+            if *generation == self.current.0 { Some(&self.current.1) } else { self.retired.get(generation) };
+        transport.is_some_and(|transport| transport.unsent(*inner))
+    }
+
     fn cancel(&mut self, id: RequestId) {
         let Some((generation, inner)) = self.routes.remove(&id) else { return };
         if let Some(transport) = self.transport(generation) {

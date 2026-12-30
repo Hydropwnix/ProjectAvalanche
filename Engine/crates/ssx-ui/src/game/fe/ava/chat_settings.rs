@@ -191,6 +191,16 @@ pub struct ChatSettings {
     pub text_size: TextSize,
     pub line_time: LineTime,
     pub global: bool,
+    // PORT(choice): shown by default, and each player's own switch, on this screen alone (the service sends them as
+    // before). Off, the cards other players share with everyone are nowhere: not in the open chat, over a ride or over
+    // a closed menu, not counted as unread, not offered by Quick Join, not in the list of messages. An event sent to the
+    // player alone or to the sender's friends stays, and so does the player's own card, which says that it went out. A
+    // card is kept while it is hidden, so switching the option on brings it back as it stands then. The console had no
+    // text chat.
+    pub shared_events: bool,
+    // PORT(choice): shown by default, and each player's own switch, on this screen alone: off, the number of the riders
+    // and their list stay. A line is kept while it is hidden, as the events are. The console had no text chat.
+    pub joins: bool,
     pub ride_lines: RideLines,
     pub whispers: WhispersFrom,
     pub times: bool,
@@ -207,6 +217,8 @@ impl Default for ChatSettings {
             text_size: TextSize::default(),
             line_time: LineTime::default(),
             global: true,
+            shared_events: true,
+            joins: true,
             ride_lines: RideLines::default(),
             whispers: WhispersFrom::default(),
             times: false,

@@ -9,7 +9,7 @@ use crate::game::fe::ava::events;
 use crate::game::fe::screens::id;
 use crate::game::friends::screen::Record;
 use crate::game::liveevents::cache::EventCache;
-use crate::game::liveevents::drops::DropHandle;
+use crate::game::liveevents::drops::{DropHandle, Records};
 use crate::game::loc::Language;
 use crate::game::notifications::Notifications;
 use crate::game::ridernet::{RiderNet, Session as SignedIn, SignInFailure};
@@ -17,6 +17,7 @@ use crate::game::values::UiValues;
 
 pub(in super::super) const NOW: u32 = 10_000;
 pub(in super::super) const DROP: u32 = 0x00C0_FFEE;
+pub(in super::super) const EDDIE: u32 = 0xF77A_C1B0;
 
 pub(in super::super) struct Fake {
     pub(in super::super) net: Scripted,
@@ -118,12 +119,31 @@ impl Game {
         )
     }
 
+    pub(in super::super) fn tick(&mut self, clock_ms: u64, drops: &mut Records) -> bool {
+        let mut messages = Vec::new();
+        self.cache.tick(&mut crate::game::liveevents::cache::Frame {
+            online: &mut self.net.net,
+            now: NOW,
+            dt: 0.1,
+            clock_ms,
+            messages: &mut messages,
+            notifications: &Notifications::default(),
+            drops,
+            executable: Default::default(),
+        });
+        messages.contains(&crate::game::liveevents::Message::DataChanged)
+    }
+
     fn read(&mut self) {
+        self.read_on(DROP);
+    }
+
+    fn read_on(&mut self, drop: u32) {
         let friends = vec![
             FriendEvent { friend: EntityId::new(8).unwrap(), event: Some(event(7)) },
             FriendEvent { friend: EntityId::new(9).unwrap(), event: None },
         ];
-        let record = crate::game::liveevents::tests::event_data(7, DROP, NOW + 3_600);
+        let record = crate::game::liveevents::tests::event_data(7, drop, NOW + 3_600);
         self.net.net.answer::<Report>(&Empty {}, 0).unwrap();
         self.net.net.answer::<Read>(&FriendEvents { friends, events: vec![record] }, 0).unwrap();
         self.call(|fe, env| frame(fe, env, 0.1));
@@ -161,6 +181,33 @@ fn the_strip_follows_the_friend_highlighted() {
     g.highlight(0);
     assert_eq!(g.nav, [OPEN, CLOSE]);
     assert!(g.fe.friend_events.reader.friends.is_empty(), "nothing kept once no page shows it");
+}
+
+#[test]
+fn a_friend_s_event_on_a_drop_the_game_does_not_have_names_the_package() {
+    let mut g = Game::new();
+    g.cache.entries.clear();
+    g.cache.answered = true;
+    g.read_on(EDDIE);
+    g.tick(0, &mut Records::explore(1..=3));
+    let bob = g.highlight(0);
+    assert_eq!((bob.title.as_str(), bob.drop.as_str()), ("In a Global Event", "TXT_NM_RNG_MNT_EDDIE"));
+    assert_eq!((bob.time.as_str(), bob.fee.as_str()), ("This event needs the TXT_NM_RNG_MNT_EDDIE DLC.", ""));
+    assert!(bob.shown && bob.events && !bob.join);
+    g.nav.clear();
+    let credits = g.fe.profile.credits();
+    g.call(|fe, env| action(fe, env, "A_AvaFeedEventsJoin"));
+    assert!(g.fe.event_join.event.is_none() && g.nav.is_empty() && g.fe.profile.credits() == credits);
+
+    let mut g = Game::new();
+    g.cache.entries.clear();
+    g.cache.answered = true;
+    let mut drops = Records::explore([EDDIE]);
+    g.fe.career.events.extend(drops.events.iter().cloned());
+    g.read_on(EDDIE);
+    g.tick(0, &mut drops);
+    let bob = g.highlight(0);
+    assert!(bob.join && bob.time == format!("{TIME_LABEL} 01:00:00"), "{bob:?}");
 }
 
 #[test]
@@ -232,7 +279,8 @@ fn the_strip_opens_the_events_page_from_both_pages_and_hides_over_a_friends_chal
     let mut g = Game::new();
     for page in [Page::Home, Page::Friends] {
         g.fe.event_join.page = page;
-        g.highlight(2);
+        let strip = g.highlight(2);
+        assert_eq!((strip.shown, strip.home), (true, page == Page::Home), "the home's wider box on the home alone");
         g.nav.clear();
         g.call(|fe, env| action(fe, env, "A_AvaFeedEventsList"));
         assert_eq!(g.nav, [events::OPEN], "{page:?}");

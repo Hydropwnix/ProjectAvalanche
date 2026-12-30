@@ -31,6 +31,7 @@ pub enum ConnectionState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OnlineError {
     Offline,
+    SendFailed,
     TimedOut,
     Refused(ErrorAnswer),
     InvalidAnswer(String),
@@ -41,6 +42,7 @@ impl fmt::Display for OnlineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Offline => write!(f, "offline"),
+            Self::SendFailed => write!(f, "no room to send"),
             Self::TimedOut => write!(f, "no answer within the timeout"),
             Self::Refused(answer) => write!(f, "refused: {answer}"),
             Self::InvalidAnswer(why) => write!(f, "invalid answer: {why}"),
@@ -62,6 +64,9 @@ pub trait Online: Send {
     fn send(&mut self, path: &'static str, body: Vec<u8>, timeout_ms: u32) -> RequestId;
     fn send_bytes(&mut self, request: BytesRequest) -> RequestId;
     fn poll(&mut self, id: RequestId) -> Status<Vec<u8>>;
+    fn unsent(&self, _id: RequestId) -> bool {
+        false
+    }
     fn cancel(&mut self, id: RequestId);
     fn set_frame(&mut self, frame: Frame);
     fn take_pushed(&mut self) -> Vec<Vec<u8>>;

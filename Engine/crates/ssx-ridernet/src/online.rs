@@ -12,11 +12,12 @@ pub(crate) struct Flights {
     next: u64,
     handles: BTreeMap<RequestId, Flight>,
     frame: Frame,
+    handed: u64,
 }
 
 enum Flight {
     Flying(Handle<Vec<u8>>),
-    Came(Result<Vec<u8>, Failure>, Option<Vec<u8>>),
+    Came(Result<Vec<u8>, Failure>, u64),
 }
 
 impl Flights {
@@ -25,33 +26,6 @@ impl Flights {
         self.next = self.next.wrapping_add(1);
         self.handles.insert(id, Flight::Flying(handle));
         id
-    }
-
-    fn came(flight: &mut Flight) -> Option<Result<Vec<u8>, Failure>> {
-        let Flight::Flying(handle) = flight else { return None };
-        let outcome = handle.poll()?;
-        match handle.take_pushed() {
-            None => Some(outcome),
-            Some(part) => {
-                *flight = Flight::Came(outcome, Some(part));
-                None
-            }
-        }
-    }
-
-    fn take_pushed(&mut self) -> Vec<Vec<u8>> {
-        let mut parts = Vec::new();
-        for flight in self.handles.values_mut() {
-            if let Some(outcome) = Self::came(flight) {
-                *flight = Flight::Came(outcome, None);
-            }
-            if let Flight::Came(_, part) = flight
-                && let Some(part) = part.take()
-            {
-                parts.push(part);
-            }
-        }
-        parts
     }
 }
 
@@ -67,6 +41,7 @@ pub fn connection_state(state: State) -> ConnectionState {
 pub fn online_error(failure: Failure) -> OnlineError {
     match failure {
         Failure::SignedOut | Failure::Offline { .. } | Failure::Unreachable(_) | Failure::Busy => OnlineError::Offline,
+        Failure::NoRoom => OnlineError::SendFailed,
         Failure::TimedOut => OnlineError::TimedOut,
         Failure::Refused { answer, .. } => OnlineError::Refused(answer),
         Failure::Malformed(why) => OnlineError::InvalidAnswer(why),
@@ -108,21 +83,25 @@ impl Online for Client {
     }
 
     fn poll(&mut self, id: RequestId) -> Status<Vec<u8>> {
+        let handed = self.flights.handed;
         let Some(flight) = self.flights.handles.get_mut(&id) else {
             return Status::Ready(Err(OnlineError::UnknownRequest));
         };
-        if let Some(outcome) = Flights::came(flight) {
-            self.flights.handles.remove(&id);
-            return Status::Ready(outcome.map_err(online_error));
+        if let Flight::Flying(handle) = flight {
+            let Some(outcome) = handle.poll() else { return Status::Pending };
+            *flight = Flight::Came(outcome, handle.after());
+        }
+        if matches!(flight, Flight::Came(_, after) if *after > handed) {
+            return Status::Pending;
         }
         match self.flights.handles.remove(&id) {
-            Some(Flight::Came(outcome, None)) => Status::Ready(outcome.map_err(online_error)),
-            Some(waiting) => {
-                self.flights.handles.insert(id, waiting);
-                Status::Pending
-            }
-            None => Status::Ready(Err(OnlineError::UnknownRequest)),
+            Some(Flight::Came(outcome, _)) => Status::Ready(outcome.map_err(online_error)),
+            _ => Status::Ready(Err(OnlineError::UnknownRequest)),
         }
+    }
+
+    fn unsent(&self, id: RequestId) -> bool {
+        matches!(self.flights.handles.get(&id), Some(Flight::Flying(handle)) if handle.is_waiting())
     }
 
     fn cancel(&mut self, id: RequestId) {
@@ -134,7 +113,9 @@ impl Online for Client {
     }
 
     fn take_pushed(&mut self) -> Vec<Vec<u8>> {
-        self.flights.take_pushed()
+        let (parts, came) = self.arrived();
+        self.flights.handed = came;
+        parts
     }
 }
 

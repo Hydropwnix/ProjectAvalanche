@@ -21,6 +21,7 @@ pub const MAX_REASON: usize = 500;
 
 pub const ERR_SYSTEM: u32 = 0x4001_0000;
 pub const ERR_TIMEOUT: u32 = 0x4005_0000;
+pub const SDK_ERR_RPC_SEND_FAILED: u32 = 0x8002_0000;
 
 // PORT(choice): 422 for every decoded component error: the command was read and checked, and the component's rules
 // refused it; 422 is none of the statuses the client reads otherwise (401 takes a fresh token; 502, 503 and 504

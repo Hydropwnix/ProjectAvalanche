@@ -262,6 +262,11 @@ impl HudProvider {
         self.bound_at.iter_mut().find(|(n, _)| n == binding).and_then(|(_, c)| c.instance(cx))
     }
 
+    #[cfg(test)]
+    pub(in crate::game) fn bind_for_tests(&mut self, binding: &str, clip: Clip) {
+        self.bound_at.push((binding.to_string(), clip));
+    }
+
     pub fn release(&mut self, provider: &str) -> bool {
         let names: Vec<&'static str> = match provider {
             "hud" => self.own_bindings(),

@@ -8,6 +8,7 @@ use super::super::cache::{EventCache, Generated};
 use super::super::drops::{DropHandle, STATUS_CUSTOM};
 use super::super::run::set_pot;
 use super::super::{Leader, LiveEvents, ui};
+use super::rules::Rules;
 use super::{DropRecords, Screen, TOP_FRIENDS, sums};
 use crate::game::values::{UiValue, UiValues};
 
@@ -92,10 +93,7 @@ impl LiveEvents {
         }
         v.set_bool(ui::SHOW_LEADER_GHOST, false);
         v.set_bool(ui::SHOW_LEADERBOARD, false);
-        for id in ui::DISALLOW_WINGSUIT..=ui::DISALLOW_REWIND {
-            v.set_bool(id, false);
-        }
-        v.set_int(ui::GEAR_LEVEL_RESTRICTION, 0);
+        Rules::default().write(v);
         set_pot(v, 0);
         v.set_str(ui::GOAL_HEADING_ICON, RACE_ICON);
         v.set_int(ui::NUM_FRIENDS_COMPETING, 0);

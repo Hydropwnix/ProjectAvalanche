@@ -177,6 +177,10 @@ fn a_selection_reaches_the_manager_only_in_game_mode_3() {
 }
 
 fn cache_with_event(drop: u32, friends: u32) -> EventCache {
+    cache_with_picture(drop, friends, "icon.png")
+}
+
+fn cache_with_picture(drop: u32, friends: u32, icon: &str) -> EventCache {
     let mut cache = EventCache::default();
     let mut e = Entry::new(EventId::new(31).expect("an id"));
     e.drop = DropHandle { collection: drop, run_time: false, word: 0x77 };
@@ -185,7 +189,7 @@ fn cache_with_event(drop: u32, friends: u32) -> EventCache {
     cache.entries.push(e);
     cache.answered = true;
     let mut online = Scripted::new();
-    let answer = Presentation { id: "pres".into(), icon: "icon.png".into(), billboard: "bb.png".into() };
+    let answer = Presentation { id: "pres".into(), icon: icon.into(), billboard: "bb.png".into() };
     online.answer::<GetPresentationInformation>(&answer, 0).expect("scripted");
     cache.presentations.ask(&mut online, "pres");
     assert!(cache.presentations.poll(&mut online, std::iter::empty()));
@@ -205,6 +209,20 @@ fn the_panel_of_an_event_s_drop_shows_its_presentation() {
     assert_eq!((p.icon.as_str(), p.panel_type, p.friends_in_event), ("icon.png", 1, 3));
     assert_eq!(p.friends_in_event_text, "3");
     assert!(!p.custom_seed);
+}
+
+#[test]
+fn the_panel_of_an_event_without_a_picture_clears_the_sponsor() {
+    let mut fe = front_end();
+    let mut v = UiValues::new();
+    let mut cache = cache_with_event(DROP, 0);
+    with_env(&mut fe, &mut v, &mut cache, |fe, env| super::panel::write(fe, env, DROP));
+    assert_eq!(v.str(SPONSOR_IMAGE), "icon.png");
+    let mut cache = cache_with_picture(DROP, 3, "");
+    with_env(&mut fe, &mut v, &mut cache, |fe, env| super::panel::write(fe, env, DROP));
+    assert_eq!(v.str(SPONSOR_IMAGE), "");
+    let Some(UiValue::Panel(p)) = v.get(super::panel::DROP_PANEL) else { panic!("the panel") };
+    assert_eq!((p.icon.as_str(), p.panel_type, p.friends_in_event), ("", 1, 3));
 }
 
 #[test]

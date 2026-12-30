@@ -1,5 +1,5 @@
 use super::text::TextObject;
-use super::{Component, HudEnv};
+use super::{Component, HudEnv, NoHandlers};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::clip::{Clip, DI_X};
@@ -8,6 +8,7 @@ use crate::game::liveevents::heat::{count_302, rows_302};
 use crate::game::liveevents::ui;
 use crate::game::loc::Localization;
 use crate::game::value_names::ui_key;
+use crate::game::values::{UiValue, UiValues};
 
 pub const IS_ACTIVE: u16 = ui_key("HUD_LeaderboardIsActive");
 pub const SHOW: u16 = ui_key("LIVEEVENT_ShowLeaderboard");
@@ -249,6 +250,7 @@ pub struct LeLeaderboard {
     rows: [Option<RowObject>; 6],
     order: Vec<usize>,
     tu302: bool,
+    example: Option<Box<UiValues>>,
 }
 
 impl Default for LeLeaderboard {
@@ -274,6 +276,7 @@ impl Default for LeLeaderboard {
             rows: [None, None, None, None, None, None],
             order: Vec::new(),
             tu302: false,
+            example: None,
         }
     }
 }
@@ -283,7 +286,7 @@ impl LeLeaderboard {
         self.tu302 = on;
     }
 
-    fn row_count(&self, values: &crate::game::values::UiValues) -> usize {
+    fn row_count(&self, values: &UiValues) -> usize {
         if self.tu302 { count_302(values, BRACKETS) } else { values.bracket_rows(BRACKETS).len() }
     }
 
@@ -538,6 +541,145 @@ impl LeLeaderboard {
             r.clip.goto_label(cx, rows, false);
         }
     }
+
+    fn step(&mut self, cx: &mut Ctx, env: &mut HudEnv, dt: f64) {
+        if self.tu302 {
+            let h2h = env.values.bool(ui::IS_HEAD_TO_HEAD_EVENT);
+            if let Some(root) = self.root.as_mut() {
+                root.set(cx, ALLOW_READY_UP, Value::Bool(h2h));
+            }
+            if h2h {
+                self.head_to_head(cx, env);
+                return;
+            }
+        }
+        self.active = env.values.bool(IS_ACTIVE) && env.values.bool(SHOW);
+        let mut redraw = false;
+        if self.active {
+            redraw = env.values.is_dirty(GAMERTAG) || env.values.is_dirty(BRACKETS);
+            self.gamertag = env.values.str(GAMERTAG).to_string();
+            if self.expanded_once {
+                if !env.values.bool(USE_COMPACT) {
+                    self.state = 2;
+                } else {
+                    self.timer -= dt as f32;
+                    if self.timer < 0.0 {
+                        if self.state_sent == 2 {
+                            (self.state, self.timer) = (1, COLLAPSED_SECONDS);
+                        } else if self.projected_bracket(cx, env) {
+                            redraw = true;
+                            (self.state, self.timer) = (2, EXPANDED_SECONDS);
+                        } else {
+                            self.timer = COLLAPSED_SECONDS;
+                        }
+                    }
+                }
+            }
+            if self.bound && !self.first_pass {
+                self.first_pass = true;
+                redraw = true;
+                self.projected_bracket(cx, env);
+            }
+        }
+        if self.bound {
+            if self.tu302 {
+                self.draw_rows_302(cx, env, redraw);
+            } else {
+                self.draw_rows(cx, env, redraw);
+            }
+            self.animate(cx, env);
+            if self.state != self.state_sent {
+                self.labels = true;
+            }
+        }
+    }
+
+    fn start_over(&mut self, cx: &mut Ctx) {
+        let mut was = std::mem::take(self);
+        for r in was.rows.iter_mut().flatten() {
+            r.frame = None;
+            r.clip.goto_frame(cx, 1, true);
+            r.clip.set_visible(cx, true);
+        }
+        if let Some(t) = was.title.as_mut() {
+            t.goto_frame(cx, 1, true);
+        }
+        if let Some(root) = was.root.as_mut() {
+            root.goto_frame(cx, 1, true);
+            root.set_visible(cx, false);
+        }
+        *self = LeLeaderboard {
+            bound: was.bound,
+            root: was.root,
+            title: was.title,
+            projected_title: was.projected_title,
+            rows: was.rows,
+            order: was.order,
+            tu302: was.tu302,
+            ..LeLeaderboard::default()
+        };
+    }
+
+    fn open_at_once(&mut self, cx: &mut Ctx) {
+        let Some(root) = self.root.as_mut() else { return };
+        if !root.goto_played(cx, "intro", "outro") {
+            return;
+        }
+        self.root_frame = Some(root.current_frame(cx));
+        for r in self.rows.iter_mut().flatten() {
+            if r.clip.goto_played(cx, "titleOut", "rowCollapse") {
+                r.frame = Some(r.clip.current_frame(cx));
+            }
+        }
+        (self.intro, self.labels, self.expanded_once) = (false, false, true);
+        (self.state, self.state_sent) = (2, 2);
+    }
+
+    // PORT(choice): while the HUD layout screen is up the live event's standings show six sample rows, as many as the
+    // board draws (an event's brackets, a heat's six riders): the five medals and a rider below them, one row the
+    // player's own and one name of the 20 characters a RiderNet name can have, drawn by the board's own update from a
+    // table of UI values of its own: no value of the game's is written, so a script and an event's results read none of
+    // it, and an event ride's own standings come back when the screen closes. The rows stay open at their names (in a
+    // ride they close to the scores and open again for a new projected bracket), so the box they are placed by has the
+    // names in it. The console's HUD has no layout screen.
+    pub fn example(&mut self, cx: &mut Ctx, values: &UiValues, on: bool) {
+        if on == self.example.is_some() || on && self.root.is_none() {
+            return;
+        }
+        self.start_over(cx);
+        self.example = on.then(|| Box::new(example_values(values)));
+    }
+}
+
+const EXAMPLE_EVENT_TYPE: i32 = 0;
+const EXAMPLE_ROWS: [(&str, u32); 6] = [
+    ("Kaori", 912_450_300),
+    ("PowderMountainMaster", 648_200_150),
+    ("Elise", 402_118_900),
+    ("Griff", 187_640_250),
+    ("Mac", 96_385_700),
+    ("Zoe", 41_207_500),
+];
+const EXAMPLE_OWN: usize = 2;
+
+fn example_values(real: &UiValues) -> UiValues {
+    let mut v = UiValues::default();
+    let own = Some(real.str(GAMERTAG)).filter(|n| !n.trim().is_empty()).unwrap_or(EXAMPLE_ROWS[EXAMPLE_OWN].0);
+    let rows = EXAMPLE_ROWS.iter().enumerate().map(|(k, &(name, score))| Row {
+        name: if k == EXAMPLE_OWN { own } else { name }.to_string(),
+        score,
+        pot: 0,
+        bracket: k as i32,
+        account: None,
+    });
+    v.set(BRACKETS, UiValue::BracketRows(rows.collect()));
+    v.set_int(SCORE_ID, 1);
+    v.set_str(GAMERTAG, own);
+    v.set_str(IMAGE_URL, real.str(IMAGE_URL));
+    v.set_int(PROJECTED_INDEX, EXAMPLE_ROWS.len() as i32);
+    v.set_bool(IS_ACTIVE, true);
+    v.set_bool(SHOW, true);
+    v
 }
 
 impl Component for LeLeaderboard {
@@ -594,54 +736,23 @@ impl Component for LeLeaderboard {
     }
 
     fn update(&mut self, cx: &mut Ctx, env: &mut HudEnv, dt: f64) {
-        if self.tu302 {
-            let h2h = env.values.bool(ui::IS_HEAD_TO_HEAD_EVENT);
-            if let Some(root) = self.root.as_mut() {
-                root.set(cx, ALLOW_READY_UP, Value::Bool(h2h));
-            }
-            if h2h {
-                self.head_to_head(cx, env);
-                return;
-            }
-        }
-        self.active = env.values.bool(IS_ACTIVE) && env.values.bool(SHOW);
-        let mut redraw = false;
-        if self.active {
-            redraw = env.values.is_dirty(GAMERTAG) || env.values.is_dirty(BRACKETS);
-            self.gamertag = env.values.str(GAMERTAG).to_string();
-            if self.expanded_once {
-                if !env.values.bool(USE_COMPACT) {
-                    self.state = 2;
-                } else {
-                    self.timer -= dt as f32;
-                    if self.timer < 0.0 {
-                        if self.state_sent == 2 {
-                            (self.state, self.timer) = (1, COLLAPSED_SECONDS);
-                        } else if self.projected_bracket(cx, env) {
-                            redraw = true;
-                            (self.state, self.timer) = (2, EXPANDED_SECONDS);
-                        } else {
-                            self.timer = COLLAPSED_SECONDS;
-                        }
-                    }
-                }
-            }
-            if self.bound && !self.first_pass {
-                self.first_pass = true;
-                redraw = true;
-                self.projected_bracket(cx, env);
-            }
-        }
-        if self.bound {
-            if self.tu302 {
-                self.draw_rows_302(cx, env, redraw);
-            } else {
-                self.draw_rows(cx, env, redraw);
-            }
-            self.animate(cx, env);
-            if self.state != self.state_sent {
-                self.labels = true;
-            }
+        let Some(mut values) = self.example.take() else { return self.step(cx, env, dt) };
+        let mut own = HudEnv {
+            values: &mut values,
+            loc: &mut *env.loc,
+            event_type: EXAMPLE_EVENT_TYPE,
+            sounds: &mut *env.sounds,
+            nav_events: &mut *env.nav_events,
+            gear: env.gear,
+            icons: env.icons,
+            posts: &mut NoHandlers,
+            head_to_head: false,
+        };
+        self.step(cx, &mut own, dt);
+        values.clear_dirty();
+        self.example = Some(values);
+        if self.intro {
+            self.open_at_once(cx);
         }
     }
 
@@ -655,7 +766,6 @@ mod tests {
     use super::*;
     use crate::game::hud::{HudPosts, with_hud};
     use crate::game::loc::Language;
-    use crate::game::values::{UiValue, UiValues};
 
     const DT: f64 = 1.0 / 30.0;
 
@@ -782,6 +892,71 @@ mod tests {
                 assert_eq!(x(cx, &format!("{r}.mcName.mcRowIcon")), -245.0 - 20.0 - 7.0, "{r}");
             }
             assert_eq!(text(cx, "projected"), "TXT_LEADERBOARD_PROJECTED_BRACKET", "UI 0x1A0 = 0 names a row");
+        });
+    }
+
+    #[test]
+    fn the_layout_screens_example_draws_six_rows_and_leaves_the_games_values() {
+        for tu302 in [false, true] {
+            with_hud(&PLACES, |cx, env| {
+                let mut b = bound_as(cx, env, tu302);
+                env.values.set_str(GAMERTAG, "me");
+                env.values.set_bool(USE_COMPACT, true);
+                for _ in 0..4 {
+                    b.update(cx, env, DT);
+                }
+                assert!(!visible(cx, "root"), "no live event: hidden");
+                let writes = env.values.writes();
+                for _ in 0..600 {
+                    b.example(cx, env.values, true);
+                    b.update(cx, env, DT);
+                }
+                assert!(visible(cx, "root") && b.expanded_once && b.state_sent == 2, "open at the names for 20 s");
+                assert_eq!(text(cx, "projected"), "TXT_LEADERBOARD_CURRENT_LEADERBOARD");
+                for (k, r) in PLACES[5..].iter().enumerate() {
+                    assert!(visible(cx, r), "{r}");
+                    let name = if k == EXAMPLE_OWN { "me" } else { EXAMPLE_ROWS[k].0 };
+                    assert_eq!(text(cx, &format!("{r}.mcName.txtName")), name);
+                }
+                assert_eq!(env.values.writes(), writes, "no value of the game's written");
+                assert!(env.values.bracket_rows(BRACKETS).is_empty() && !env.values.bool(SHOW));
+                for _ in 0..4 {
+                    b.example(cx, env.values, false);
+                    b.update(cx, env, DT);
+                }
+                assert!(!visible(cx, "root") && b.example.is_none() && b.tu302 == tu302, "closed: hidden again");
+            });
+        }
+    }
+
+    #[test]
+    fn an_events_standings_come_back_after_the_example() {
+        with_hud(&PLACES, |cx, env| {
+            let mut b = bound(cx, env);
+            env.values.set_bool(IS_ACTIVE, true);
+            env.values.set_bool(SHOW, true);
+            env.values.set_int(SCORE_ID, 1);
+            env.values.set(BRACKETS, UiValue::BracketRows(vec![row("lead", 1500, 0), row("next", 900, 1)]));
+            for _ in 0..8 {
+                b.update(cx, env, DT);
+            }
+            env.values.clear_dirty();
+            assert_eq!(text(cx, "row1.mcName.txtName"), "next");
+            for _ in 0..8 {
+                b.example(cx, env.values, true);
+                b.update(cx, env, DT);
+            }
+            assert_eq!(text(cx, "row1.mcName.txtName"), EXAMPLE_ROWS[1].0);
+            assert!(visible(cx, "row5"));
+            for _ in 0..8 {
+                b.example(cx, env.values, false);
+                b.update(cx, env, DT);
+            }
+            assert_eq!(
+                (text(cx, "row0.mcName.txtName"), text(cx, "row1.mcName.txtName")),
+                ("lead".into(), "next".into())
+            );
+            assert!(visible(cx, "root") && visible(cx, "row1") && !visible(cx, "row2") && !visible(cx, "row5"));
         });
     }
 

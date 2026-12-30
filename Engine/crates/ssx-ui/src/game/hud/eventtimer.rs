@@ -1,5 +1,5 @@
 use super::text::TextObject;
-use super::{Component, HudEnv};
+use super::{Component, HudEnv, NoHandlers};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::game::clip::Clip;
@@ -69,6 +69,7 @@ pub struct EventTimer {
     widescreen: bool,
     frame: i32,
     title_key: &'static str,
+    example: Option<Box<UiValues>>,
 }
 
 pub const TITLE: &str = "TXT_LE_RESULTS_TIME_LEFT";
@@ -100,6 +101,7 @@ impl Default for EventTimer {
             widescreen: false,
             frame: 0,
             title_key: TITLE,
+            example: None,
         }
     }
 }
@@ -287,6 +289,49 @@ impl EventTimer {
         self.busy_hidden = self.toggle(cx, env.values, SHOW_BUSY_ICON, self.busy_hidden);
         self.overlap_hidden = self.toggle(cx, env.values, HIDE_TO_AVOID_OVERLAP, self.overlap_hidden);
     }
+
+    // PORT(choice): while the HUD layout screen is up in a ride of no live event, the event timer shows a sample time
+    // left (23 hours and 59 minutes) without the sponsor's square under it, which the game hides while the picture's
+    // text (UI 0xF0) is empty (0x826361A0), as the port's service sends it. The timer's own update draws it from a
+    // table of UI values of its own: no value of the game's is written. An event ride's own timer stays as it is and
+    // runs on. The console has no layout screen.
+    pub fn example(&mut self, cx: &mut Ctx, values: &UiValues, on: bool) {
+        let on = on && !values.bool(ACTIVE);
+        if on == self.example.is_some() || on && self.container.is_none() {
+            return;
+        }
+        let was = std::mem::take(self);
+        *self = EventTimer {
+            container: was.container,
+            left_holder: was.left_holder,
+            right_holder: was.right_holder,
+            sponsor_container: was.sponsor_container,
+            sponsor_image: was.sponsor_image,
+            title: was.title,
+            label_left: was.label_left,
+            value_left: was.value_left,
+            label_right: was.label_right,
+            value_right: was.value_right,
+            event_over: was.event_over,
+            bound: was.bound,
+            widescreen: was.widescreen,
+            title_key: was.title_key,
+            example: on.then(|| Box::new(example_values())),
+            ..EventTimer::default()
+        };
+        if let Some(c) = self.container.as_mut() {
+            c.set_visible(cx, false);
+        }
+    }
+}
+
+const EXAMPLE_MS: u32 = 23 * HOUR_MS + 59 * MINUTE_MS;
+
+fn example_values() -> UiValues {
+    let mut v = UiValues::default();
+    v.set_bool(ACTIVE, true);
+    v.set_int(REMAINING_MS, EXAMPLE_MS as i32);
+    v
 }
 
 impl Component for EventTimer {
@@ -314,7 +359,21 @@ impl Component for EventTimer {
             let f = c.current_frame(cx);
             self.animating = f != std::mem::replace(&mut self.frame, f);
         }
-        self.step(cx, env);
+        let Some(mut values) = self.example.take() else { return self.step(cx, env) };
+        let mut own = HudEnv {
+            values: &mut values,
+            loc: &mut *env.loc,
+            event_type: env.event_type,
+            sounds: &mut *env.sounds,
+            nav_events: &mut *env.nav_events,
+            gear: env.gear,
+            icons: env.icons,
+            posts: &mut NoHandlers,
+            head_to_head: false,
+        };
+        self.step(cx, &mut own);
+        values.clear_dirty();
+        self.example = Some(values);
     }
 
     fn view_gone(&mut self) {
@@ -374,6 +433,40 @@ mod tests {
             t.set_widescreen(cx, false);
             t.update(cx, env, 1.0 / 30.0);
             assert!(t.busy_hidden && !visible(cx, "container"), "4:3 again: the busy icon (still changed) hides it");
+        });
+    }
+
+    #[test]
+    fn the_layout_screens_example_shows_a_time_and_leaves_a_running_timer() {
+        with_hud(&PLACES, |cx, env| {
+            let mut t = EventTimer::construct(env.values, true);
+            t.example(cx, env.values, true);
+            assert!(t.example.is_none(), "not bound yet: nothing to show it on");
+            bound(cx, env, &mut t);
+            let writes = env.values.writes();
+            let frame = |t: &mut EventTimer, cx: &mut Ctx, env: &mut HudEnv, on: bool| {
+                t.example(cx, env.values, on);
+                t.update(cx, env, 1.0 / 30.0);
+            };
+            for _ in 0..5 {
+                frame(&mut t, cx, env, true);
+            }
+            assert!(visible(cx, "container") && !visible(cx, "sponsor"));
+            assert_eq!(text(cx, "title"), "TXT_H2H_EVENT_TIMER");
+            assert_eq!((text(cx, "value_left"), text(cx, "value_right")), ("23".into(), "59".into()));
+            assert_eq!(env.values.writes(), writes, "no value of the game's written");
+            for _ in 0..3 {
+                frame(&mut t, cx, env, false);
+            }
+            assert!(!visible(cx, "container") && t.example.is_none() && t.title_key == TITLE_302);
+            env.values.set_bool(ACTIVE, true);
+            env.values.set_int(REMAINING_MS, 90 * SECOND_MS as i32);
+            frame(&mut t, cx, env, true);
+            assert!(t.example.is_none() && visible(cx, "container"));
+            assert_eq!((text(cx, "value_left"), text(cx, "value_right")), ("01".into(), "30".into()));
+            env.values.set_int(REMAINING_MS, 89 * SECOND_MS as i32);
+            frame(&mut t, cx, env, true);
+            assert_eq!(text(cx, "value_right"), "29", "runs on under the screen");
         });
     }
 

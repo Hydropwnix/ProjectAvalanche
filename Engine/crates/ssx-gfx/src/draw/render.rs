@@ -224,11 +224,14 @@ impl Renderer {
         } else {
             inst.blend
         };
-        let matrix = wide_leaderboard(lib, player, inst).unwrap_or(inst.matrix);
-        let (matrix, cx) = match placed {
-            Some(p) => (hud_placed(player, inst, matrix, p), hud_faded(inh.cx, inst.cxform, p)),
-            None => (matrix, inh.cx.concat(&inst.cxform)),
+        let (mut matrix, cx) = match placed {
+            Some(p) => (hud_placed(player, inst, inst.matrix, p), hud_faded(inh.cx, inst.cxform, p)),
+            None => (inst.matrix, inh.cx.concat(&inst.cxform)),
         };
+        if let Some([x, y]) = wide_leaderboard(lib, player, inst) {
+            matrix.tx += x;
+            matrix.ty += y;
+        }
         let here = Inherited { xf: inh.xf.mul(&matrix), cx, blend, mask: inh.mask, slice: None };
         match &inst.kind {
             InstanceKind::Sprite(s) => {
@@ -785,7 +788,7 @@ pub fn wide_shift(lib: &Library, player: &Player, id: InstanceId) -> f32 {
     0.0
 }
 
-fn wide_leaderboard(lib: &Library, player: &Player, inst: &Instance) -> Option<Mat2d> {
+fn wide_leaderboard(lib: &Library, player: &Player, inst: &Instance) -> Option<[f32; 2]> {
     let extra = player.hud_extra as f32;
     if extra < 0.5 {
         return None;
@@ -810,8 +813,7 @@ fn wide_leaderboard(lib: &Library, player: &Player, inst: &Instance) -> Option<M
         return None;
     }
     let dx = extra * 20.0;
-    let m = inst.matrix;
-    Some(Mat2d { tx: m.tx + up.d * dx / det, ty: m.ty - up.b * dx / det, ..m })
+    Some([up.d * dx / det, -up.b * dx / det])
 }
 
 fn is_side_dimmer(lib: &Library, player: &Player, inst: &Instance) -> bool {
@@ -954,6 +956,64 @@ mod tests {
             })
             .collect();
         assert_eq!(kinds, ["begin", "draw", "end", "draw", "pop", "draw", "popend", "draw"]);
+    }
+
+    #[test]
+    fn a_placed_standings_movie_moves_out_by_the_windows_width_alone() {
+        use crate::library::{FrameDef, MovieDef, TimelineDef};
+        let mut lib = empty_lib();
+        let id = lib.movies().len();
+        let at = po(1, Some(1), false, 1000 * 20);
+        let frames = vec![FrameDef { tags: vec![FrameTag::Place(Arc::new(at))], ..Default::default() }];
+        let m = lib.insert_movie(MovieDef {
+            path: LEADERBOARD_MOVIES[0].into(),
+            dir: String::new(),
+            version: 8,
+            frame_rate: 30.0,
+            stage: RectF::new(0.0, 0.0, 25600.0, 14400.0),
+            background: None,
+            swf_name: "Leaderboard".into(),
+            root: Arc::new(TimelineDef { movie: id, id: 0, frames }),
+            chars: HashMap::from([(1, Character::Shape(Arc::new(crate::testkit::rect_shape(1, 200, 200))))]),
+            exports: HashMap::new(),
+            imports: HashMap::new(),
+            scaling_grids: HashMap::new(),
+        });
+        let mut player = Player::new();
+        player.load_level(&lib, m, 0);
+        let root = player.levels[&0];
+        let mut left = |extra: f64, scale: f32, x: f32| {
+            player.hud_extra = extra;
+            player.hud_placements.clear();
+            if (scale, x) != (1.0, 0.0) {
+                let p = crate::display::HudPlaced {
+                    offset: [x, 0.0],
+                    alpha: 1.0,
+                    scale,
+                    pivot: [1005.0, 5.0],
+                    example: false,
+                };
+                player.hud_placements.insert(root, p);
+            }
+            let inh = Inherited {
+                xf: Mat2d::IDENTITY,
+                cx: Cxform::IDENTITY,
+                blend: BlendMode::Normal,
+                mask: false,
+                slice: None,
+            };
+            let mut out = Vec::new();
+            Renderer::new().instance(&lib, &player, root, inh, &mut out);
+            let Some(Command::Draw(d)) = out.first() else { panic!("the shape is drawn") };
+            let x = d.mesh.vertices.iter().map(|v| d.transform.apply(v[0], v[1]).0).fold(f32::MAX, f32::min);
+            (x / 20.0, wide_shift(&lib, &player, root))
+        };
+        for (extra, shift) in [(0.0, 0.0), (220.0, 220.0)] {
+            assert_eq!(left(extra, 1.0, 0.0), (1000.0 + shift, shift), "its own place");
+            assert_eq!(left(extra, 1.0, -300.0), (700.0 + shift, shift), "moved");
+            assert_eq!(left(extra, 2.0, -300.0), (695.0 + shift, shift), "sized about its box's centre and moved");
+            assert_eq!(left(extra, 0.5, 0.0), (1002.5 + shift, shift), "half its size");
+        }
     }
 
     #[test]

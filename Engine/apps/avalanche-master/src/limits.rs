@@ -12,20 +12,28 @@ pub struct Rate {
     pub burst: f64,
 }
 
-#[derive(Clone, Copy)]
-struct Bucket {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bucket {
     tokens: f64,
     at: Instant,
 }
 
 impl Bucket {
-    fn refill(&mut self, rate: Rate, now: Instant) {
-        let gained = now.saturating_duration_since(self.at).as_secs_f64() * rate.per_second;
-        self.tokens = (self.tokens + gained).min(rate.burst);
-        self.at = now;
+    pub(crate) fn full(rate: Rate, now: Instant) -> Self {
+        Self { tokens: rate.burst, at: now }
     }
 
-    fn take(&mut self, rate: Rate) -> Verdict {
+    pub(crate) fn refill(&mut self, rate: Rate, now: Instant) {
+        let gained = now.saturating_duration_since(self.at).as_secs_f64() * rate.per_second;
+        self.tokens = (self.tokens + gained).min(rate.burst);
+        self.at = self.at.max(now);
+    }
+
+    pub(crate) fn is_full(&self, rate: Rate) -> bool {
+        self.tokens >= rate.burst
+    }
+
+    pub(crate) fn take(&mut self, rate: Rate) -> Verdict {
         if self.tokens >= 1.0 {
             self.tokens -= 1.0;
             Verdict::Allowed
@@ -61,13 +69,13 @@ impl<K: Hash + Eq + Copy> Limiter<K> {
             let rate = self.rate;
             buckets.retain(|_, b| {
                 b.refill(rate, now);
-                b.tokens < rate.burst
+                !b.is_full(rate)
             });
             if buckets.len() >= self.capacity {
                 return Verdict::Full;
             }
         }
-        let bucket = buckets.entry(key).or_insert(Bucket { tokens: self.rate.burst, at: now });
+        let bucket = buckets.entry(key).or_insert_with(|| Bucket::full(self.rate, now));
         bucket.refill(self.rate, now);
         bucket.take(self.rate)
     }
@@ -84,7 +92,7 @@ pub struct GlobalLimiter {
 
 impl GlobalLimiter {
     pub fn new(rate: Rate) -> Self {
-        Self { rate, bucket: Mutex::new(Bucket { tokens: rate.burst, at: Instant::now() }) }
+        Self { rate, bucket: Mutex::new(Bucket::full(rate, Instant::now())) }
     }
 
     pub fn check(&self, now: Instant) -> Verdict {
@@ -239,6 +247,25 @@ mod tests {
         let now = Instant::now();
         assert_eq!((global.check(now), global.check(now)), (Verdict::Allowed, Verdict::Allowed));
         assert!(matches!(global.check(now), Verdict::Limited(_)));
+    }
+
+    #[test]
+    fn an_older_check_after_a_newer_one_gives_no_time_twice() {
+        let rate = Rate { per_second: 1.0, burst: 10.0 };
+        let (limiter, global) = (AddressLimiter::new(rate, 4), GlobalLimiter::new(rate));
+        let t0 = Instant::now();
+        let later = t0 + Duration::from_secs(5);
+        for _ in 0..10 {
+            assert_eq!((limiter.check(key(1), later), global.check(later)), (Verdict::Allowed, Verdict::Allowed));
+        }
+        for now in [later, t0, later, t0, later] {
+            assert!(matches!(limiter.check(key(1), now), Verdict::Limited(_)), "{:?}", now - t0);
+            assert!(matches!(global.check(now), Verdict::Limited(_)), "{:?}", now - t0);
+        }
+        let next = later + Duration::from_secs(1);
+        assert_eq!((limiter.check(key(1), next), global.check(next)), (Verdict::Allowed, Verdict::Allowed));
+        assert!(matches!(limiter.check(key(1), next), Verdict::Limited(_)));
+        assert!(matches!(global.check(next), Verdict::Limited(_)));
     }
 
     #[test]

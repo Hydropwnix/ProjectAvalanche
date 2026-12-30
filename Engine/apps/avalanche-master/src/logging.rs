@@ -15,6 +15,8 @@ use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::{Context, Filter, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 
+use crate::limits::{Bucket, Rate, Verdict};
+
 // PORT(choice): 16 MiB per file, the server's; tuning: a public master's log volume over a week; the original has no
 // master server.
 pub const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
@@ -22,33 +24,31 @@ pub const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 // of a public master (listings and checks of servers starting at once); the original has no master server.
 pub const LINES_PER_SECOND: f64 = 20.0;
 pub const LINE_BURST: f64 = 100.0;
+const LINES: Rate = Rate { per_second: LINES_PER_SECOND, burst: LINE_BURST };
 
 pub static SUPPRESSED_LINES: AtomicU64 = AtomicU64::new(0);
 
 struct RateLimit {
-    buckets: Mutex<HashMap<Identifier, (f64, Instant)>>,
+    buckets: Mutex<HashMap<Identifier, Bucket>>,
     count_suppressed: bool,
+}
+
+impl RateLimit {
+    fn passes(&self, callsite: Identifier, now: Instant) -> bool {
+        let Ok(mut buckets) = self.buckets.lock() else { return true };
+        let bucket = buckets.entry(callsite).or_insert_with(|| Bucket::full(LINES, now));
+        bucket.refill(LINES, now);
+        let passes = bucket.take(LINES) == Verdict::Allowed;
+        if !passes && self.count_suppressed {
+            SUPPRESSED_LINES.fetch_add(1, Ordering::Relaxed);
+        }
+        passes
+    }
 }
 
 impl<S> Filter<S> for RateLimit {
     fn enabled(&self, meta: &Metadata<'_>, _cx: &Context<'_, S>) -> bool {
-        if !meta.is_event() {
-            return true;
-        }
-        let now = Instant::now();
-        let Ok(mut buckets) = self.buckets.lock() else { return true };
-        let (tokens, at) = buckets.entry(meta.callsite()).or_insert((LINE_BURST, now));
-        *tokens = (*tokens + now.saturating_duration_since(*at).as_secs_f64() * LINES_PER_SECOND).min(LINE_BURST);
-        *at = now;
-        if *tokens >= 1.0 {
-            *tokens -= 1.0;
-            true
-        } else {
-            if self.count_suppressed {
-                SUPPRESSED_LINES.fetch_add(1, Ordering::Relaxed);
-            }
-            false
-        }
+        !meta.is_event() || self.passes(meta.callsite(), Instant::now())
     }
 
     fn callsite_enabled(&self, _meta: &'static Metadata<'static>) -> Interest {
@@ -141,4 +141,31 @@ pub fn init_at(file: Option<&Path>, level: LevelFilter) {
         }
     });
     let _ = tracing_subscriber::registry().with(level).with(stdout).with(file).try_init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_with_an_older_time_gives_no_time_twice() {
+        struct Site(u8);
+        impl tracing::callsite::Callsite for Site {
+            fn set_interest(&self, _: Interest) {}
+            fn metadata(&self) -> &Metadata<'_> {
+                unreachable!("call site {}: known by its address alone", self.0)
+            }
+        }
+        static SITE: Site = Site(0);
+        let limit = RateLimit { buckets: Mutex::new(HashMap::new()), count_suppressed: false };
+        let t0 = Instant::now();
+        let later = t0 + std::time::Duration::from_secs(5);
+        for _ in 0..LINE_BURST as u32 {
+            assert!(limit.passes(Identifier(&SITE), later));
+        }
+        for now in [later, t0, later, t0, later] {
+            assert!(!limit.passes(Identifier(&SITE), now), "{:?}", now - t0);
+        }
+        assert!(limit.passes(Identifier(&SITE), later + std::time::Duration::from_secs(1)));
+    }
 }

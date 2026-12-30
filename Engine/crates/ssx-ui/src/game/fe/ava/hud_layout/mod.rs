@@ -15,6 +15,8 @@ pub const PROVIDER: &str = "avahudlayout";
 pub const DP: &str = "dp_ava_hudlayout";
 pub const OPEN_PAUSE: &str = "go_to_ava_hud_layout_pause";
 pub const CLOSE_PAUSE: &str = "ava_hud_layout_close_pause";
+#[cfg(feature = "net")]
+pub const EXAMPLES_ON: &str = "ava_hud_examples_on";
 pub const POPUPS: super::settings_writer::Popups =
     super::settings_writer::Popups { broken: "ava_hud_settings_broken", newer: "ava_hud_settings_newer" };
 const SOUND_STEP: i32 = 7;
@@ -165,7 +167,7 @@ pub fn offered(fe: &FrontEnd) -> bool {
 
 pub fn open(fe: &mut FrontEnd, env: &mut FeEnv) {
     if !offered(fe) {
-        fe.note("hud layout: not offered here (an online ride or no pause menu)");
+        fe.note("hud layout: not offered here (a server's session or no pause menu)");
         fe.play_sound(SOUND_REFUSED);
         return;
     }

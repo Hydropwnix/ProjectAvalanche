@@ -1,4 +1,5 @@
 use ssx_physics::event::{EventResult, Medal};
+use ssx_ridernet_proto::DropKey;
 
 use crate::game::fe::globe::{TUTORIAL_DROPS, mode_name_key, panel};
 use crate::game::fe::{FrontEnd, Launch, screens};
@@ -176,6 +177,14 @@ pub fn ride_names(fe: Option<&FrontEnd>, loc: &mut Localization, launch: &Launch
     RideNames { title, place }
 }
 
+pub fn event_title(fe: &FrontEnd, loc: &mut Localization, drop: DropKey, event_type: i64) -> Option<String> {
+    let names = panel::drop_fields(fe, loc, drop.0)?;
+    let kind = usize::try_from(event_type).ok().and_then(|t| EVENT_TYPE_NAMES.get(t));
+    let kind = kind.map(|key| plain(&loc.text(key))).unwrap_or_default();
+    let place = pair(loc, "TXT_AVA_PRESENCE_PLACE", plain(&names.drop_name), plain(&names.peak_name));
+    Some(pair(loc, "TXT_AVA_PRESENCE_TITLE", kind, place)).filter(|title| !title.is_empty())
+}
+
 // PORT(choice): the standing is the medal where the run has one and the place where the event is against bots, else
 // none (a World Tour event's success is the results screen's own); a failed run is "Did not finish". The console had
 // no Discord.
@@ -199,7 +208,44 @@ pub fn outcome(loc: &mut Localization, event_type: i64, r: &EventResult) -> Stri
     pair(loc, "TXT_AVA_PRESENCE_RESULT", shown, standing)
 }
 
-pub fn lines(doing: &Doing, ride: &RideNames, outcome: Option<&str>, loc: &mut Localization) -> Lines {
+pub fn lines(
+    doing: &Doing,
+    event: Option<&str>,
+    ride: &RideNames,
+    outcome: Option<&str>,
+    loc: &mut Localization,
+) -> Lines {
+    let lines = doing_lines(doing, ride, outcome, loc);
+    match event {
+        Some(title) => Lines { details: title.to_string(), state: Some(event_state(doing, outcome, loc)), ..lines },
+        None => lines,
+    }
+}
+
+// PORT(choice): an invite on Discord draws the activity's first line and never its second, so while there is an event
+// to join the first line is the event type and the drop, on the drop screen, at the gear, in the run and at its results
+// alike (the user's wish, 2026-12-28); the mode goes to the second line, with the gear, the load or the result after it.
+// The type stands first, so that a long name is cut behind it. The console had no Discord.
+fn event_state(doing: &Doing, outcome: Option<&str>, loc: &mut Localization) -> String {
+    let what = match *doing {
+        Doing::Starting | Doing::Menu(Menu::Main | Menu::Globe(_)) => String::new(),
+        Doing::Menu(Menu::Settings) => loc.text("TXT_AVA_PRESENCE_SETTINGS"),
+        Doing::Menu(Menu::Equipment(_) | Menu::OnlineEquipment) => loc.text("TXT_AVA_PRESENCE_CHOOSING_GEAR"),
+        Doing::Menu(Menu::Maps) => loc.text("TXT_AVA_PRESENCE_CHOOSING_MAP"),
+        Doing::Menu(Menu::Servers) => loc.text("TXT_AVA_PRESENCE_BROWSING"),
+        Doing::Menu(Menu::Joining) => loc.text("TXT_AVA_PRESENCE_JOINING"),
+        Doing::Ride(ride) => match ride.part {
+            Part::Loading => loc.text("TXT_AVA_PRESENCE_LOADING"),
+            Part::Riding => String::new(),
+            Part::Results if ride.online.is_some() => loc.text("TXT_AVA_PRESENCE_ROUND_RESULTS"),
+            Part::Results => outcome.unwrap_or_default().to_string(),
+        },
+    };
+    let mode = plain(&loc.text("TXT_M_GLOBAL_EVENTS"));
+    pair(loc, "TXT_AVA_PRESENCE_TITLE", mode, what)
+}
+
+fn doing_lines(doing: &Doing, ride: &RideNames, outcome: Option<&str>, loc: &mut Localization) -> Lines {
     let (details, state) = match *doing {
         Doing::Starting => (loc.text("TXT_AVA_PRESENCE_STARTING"), None),
         Doing::Menu(m) => match m {

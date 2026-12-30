@@ -58,6 +58,7 @@ pub(super) fn status(e: &OnlineError) -> u32 {
     match e {
         OnlineError::Refused(a) => a.code.blaze_code(),
         OnlineError::TimedOut => ssx_ridernet_proto::error::ERR_TIMEOUT,
+        OnlineError::SendFailed => ssx_ridernet_proto::error::SDK_ERR_RPC_SEND_FAILED,
         OnlineError::Offline | OnlineError::InvalidAnswer(_) | OnlineError::UnknownRequest => {
             ssx_ridernet_proto::error::ERR_SYSTEM
         }

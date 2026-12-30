@@ -27,12 +27,15 @@ const fn el(id: &'static str, binding: &'static str, label: &'static str) -> Ele
     Element { id, binding, label }
 }
 
-// PORT(choice): the parts the player can place are thirteen clips the HUD's components bind (the frame, the time panel,
+pub const CHAT: &str = "chat";
+
+// PORT(choice): the parts the player can place are fifteen clips the HUD's components bind (the frame, the time panel,
 // the score, the trick combo, the grab's name, the wingsuit timer, the rewind, the gear meters, the boost notice, the
-// race leaderboard, the finish message, the hints and the cutscene prompt): each is drawn moved by the player's offset,
-// sized about its box's centre and faded by their opacity; the console's HUD has fixed places and sizes and no opacity
-// setting.
-pub const ELEMENTS: [Element; 13] = [
+// race leaderboard, the finish message, the hints, the cutscene prompt, and a live event's standings and timer, named
+// by the titles the game's own texts give them) and the port's chat: each is drawn moved by the player's offset, sized
+// about its box's centre and faded by their opacity; the console's HUD has fixed places and sizes, no opacity setting
+// and no text chat.
+pub const ELEMENTS: [Element; 16] = [
     el("frame", "db_hud_frame", "TXT_AVA_HUD_FRAME"),
     el("time", "db_hud_time_panel", "TXT_AVA_HUD_TIME"),
     el("score", "db_hud_scoring_component", "TXT_AVA_HUD_SCORE"),
@@ -46,6 +49,9 @@ pub const ELEMENTS: [Element; 13] = [
     el("finish", "db_hud_finishmessage_container", "TXT_AVA_HUD_FINISH"),
     el("hint", "db_hud_hint_container", "TXT_AVA_HUD_HINT"),
     el("nis", "db_hud_nisprompt_container", "TXT_AVA_HUD_NIS"),
+    el("standings", "db_hud_leaderboard", "TXT_LEADERBOARD_CURRENT_LEADERBOARD"),
+    el("event_timer", "db_hud_timer_container", "TXT_H2H_EVENT_TIMER"),
+    el(CHAT, "", "TXT_AVA_CHAT_PROMPT"),
 ];
 
 pub fn element(id: &str) -> Option<usize> {

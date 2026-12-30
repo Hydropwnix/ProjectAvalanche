@@ -136,16 +136,19 @@ fn activity(lines: &Lines, start: Option<u64>, party: Option<Party>) -> Activity
     a
 }
 
-/// The most riders a party shows, and its room.
+/// The most riders a party shows; its room is one more.
 const MAX_RIDERS: u32 = 100_000;
 
 /// The live event the player is in as Discord's party: Join, Ask to Join and Invite to Play open its link's code in
 /// the game of whoever joins, where the service admits him or not.
 // Docs/architecture/discord.md §12
 // PORT(choice): the party is the event (its number, which everybody's events list has), its size the event's riders (at
-// least the player himself) and its room 100,001, for an event has no limit and Discord offers Join only while there is
-// room; the secret is the link's code, which ends with the event. One for friends only is private: Discord offers no Join
-// for it to whoever sees the presence, only an invite and Ask to Join. The console had no Discord.
+// least the player himself) and its room 100,001, which an invite shows as "1/100,001 players". An event has no limit,
+// but Discord asks for one: its reference has Join and invites only for a party that "must specify the size of the group,
+// and there must be room in the group for another person to join", and marks the size's maximum as needed for Join and
+// Ask to Join. Its Social SDK hides a maximum of 0, but nothing says that Join stays then. The secret is the link's code,
+// which ends with the event. One for friends only is private: Discord offers no Join for it to whoever sees the presence,
+// only an invite and Ask to Join. The console had no Discord.
 fn join(p: Party) -> Option<Join> {
     let party = format!("event-{}", p.event.get());
     let privacy = if p.open { Privacy::Public } else { Privacy::Private };
@@ -198,7 +201,9 @@ fn update(
         }
         _ => (RideNames::default(), None),
     };
-    let lines = words::lines(&doing, &names, outcome.as_deref(), &mut ui.loc);
+    // (an event's drop is known from its drop screen on, before there is a launch)
+    let event = party.zip(ui.fe.as_ref()).and_then(|(p, fe)| words::event_title(fe, &mut ui.loc, p.drop, p.event_type));
+    let lines = words::lines(&doing, event.as_deref(), &names, outcome.as_deref(), &mut ui.loc);
     // PORT(choice): the timer counts a run from the frame its level is drawn (a restart starts it over, a pause does
     // not stop it: Discord's timer cannot pause), and the game's time everywhere else. The console had no Discord.
     let start = match (lines.timer, doing) {

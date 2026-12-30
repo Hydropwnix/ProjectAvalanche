@@ -270,6 +270,51 @@ fn the_list_s_rows_are_the_names_then_the_create_row() {
 }
 
 #[test]
+fn a_row_says_how_many_are_at_its_event() {
+    let mut w = World::new();
+    w.loc.add_port_string("TXT_AVA_EVENTS_HERE", "%1s here").expect("a text");
+    w.values.set(ui::CUSTOM_EVENT_NAMES, UiValue::List(vec!["A".into(), "B".into()]));
+    w.fe.globe.custom_list_open = true;
+    w.fe.event_riders.rows = [41, 42].map(|e| EventId::new(e).expect("an id")).to_vec();
+    w.fe.event_riders.list = crate::game::event_riders::list::tests::read(&[(42, 1_200)]);
+    let mut lib = ssx_gfx::testkit::empty_lib();
+    let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
+    let mut cx = vm.ctx(&mut lib, &mut player);
+    let list = custom_list::build(&w.fe, &mut cx, &w.values, &mut w.loc, custom_list::DP_DATA).expect("rows");
+    let items = [0, 1].map(|k: u8| {
+        let row = cx.get_member(&list, &k.to_string()).unwrap_or_default();
+        let item = cx.get_member(&row, "strItem").unwrap_or_default();
+        cx.to_string(&item).map(|s| s.to_string()).unwrap_or_default()
+    });
+    assert_eq!(items[0], "A");
+    assert!(items[1].starts_with("B \u{2022} 1") && items[1].ends_with("200 here"), "{}", items[1]);
+    custom_list::numbers_changed(&mut w.fe);
+    assert_eq!(w.fe.publish, [custom_list::DP_DATA]);
+    w.fe.publish.clear();
+    w.fe.globe.custom_list_open = false;
+    custom_list::numbers_changed(&mut w.fe);
+    assert!(w.fe.publish.is_empty());
+}
+
+#[test]
+fn a_long_list_s_numbers_follow_the_highlight() {
+    let mut w = World::new();
+    let events: Vec<EventId> = (1..=1_000).filter_map(EventId::new).collect();
+    assert!(custom_list::numbered(&w.fe, &events).is_empty(), "the list is closed");
+    w.values.set(ui::CUSTOM_EVENT_KEYS, UiValue::Ints(vec![0; 1_000]));
+    w.cache.rows = events.clone();
+    w.fe.globe.custom_list_open = true;
+    for at in 0..=1_000_u16 {
+        w.run(|fe, env| custom_list::action(fe, env, custom_list::HIGHLIGHTED, &number(f64::from(at))));
+        let shown = custom_list::numbered(&w.fe, &events);
+        let near = usize::from(at.saturating_sub(60))..usize::from(at + 60).min(events.len());
+        assert!(shown.len() <= 256 && events[near].iter().all(|e| shown.contains(e)), "row {at}");
+    }
+    assert_eq!(custom_list::numbered(&w.fe, &events[..3]).len(), 3);
+    assert!(custom_list::numbered(&w.fe, &[]).is_empty());
+}
+
+#[test]
 fn the_drop_screen_s_custom_branch_opens_the_list_then_the_create_screen() {
     let mut w = World::new();
     w.fe.screen = 0x11;

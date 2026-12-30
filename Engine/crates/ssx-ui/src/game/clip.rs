@@ -164,6 +164,14 @@ impl Clip {
         }
     }
 
+    pub fn goto_played(&mut self, cx: &mut Ctx, label: &str, next: &str) -> bool {
+        let Some(id) = self.instance(cx) else { return false };
+        let (from, to) = (cx.player.label_frame(id, label), cx.player.label_frame(id, next));
+        let Some(end) = from.zip(to).filter(|(from, to)| from < to).map(|(_, to)| to - 1) else { return false };
+        self.goto_frame(cx, u32::from(end), true);
+        true
+    }
+
     pub fn current_frame(&mut self, cx: &mut Ctx) -> i32 {
         self.instance(cx).and_then(|id| cx.player.frames(id)).map_or(0, |(c, _)| i32::from(c))
     }
@@ -174,7 +182,8 @@ mod tests {
     use super::*;
     use crate::avm1::Vm;
     use crate::display::Player;
-    use ssx_gfx::testkit::{depth, empty_lib, text_movie};
+    use crate::library::FrameTag;
+    use ssx_gfx::testkit::{depth, empty_lib, movie, po, text_movie};
 
     #[test]
     fn set_display_info_puts_a_text_fields_corner() {
@@ -199,5 +208,21 @@ mod tests {
         let mut r = Clip { path: String::new(), id: Some(root) };
         r.set_info(&mut cx, &DisplayInfo { x: 10.0, ..Default::default() }, DI_X);
         assert_eq!(cx.player.get(root).unwrap().matrix.tx, 200.0);
+    }
+
+    #[test]
+    fn a_clip_goes_to_where_a_labels_part_ends() {
+        let mut lib = empty_lib();
+        let m = movie(&mut lib, vec![vec![FrameTag::Place(std::sync::Arc::new(po(1, Some(10), false, 0)))]]);
+        let (mut vm, mut player) = (Vm::new(), Player::new());
+        vm.load_level(&mut lib, &mut player, m, 0);
+        let id = player.child_at_depth(player.levels[&0], depth(1)).expect("the clip");
+        let mut cx = vm.ctx(&mut lib, &mut player);
+        let mut clip = Clip { path: String::new(), id: Some(id) };
+        assert!(!clip.goto_played(&mut cx, "Intro", "none") && !clip.goto_played(&mut cx, "Out", "Intro"));
+        assert_eq!(clip.current_frame(&mut cx), 1);
+        assert!(clip.goto_played(&mut cx, "Intro", "Out"));
+        assert_eq!(clip.current_frame(&mut cx), 2);
+        assert!(!cx.player.is_playing(id), "stopped there");
     }
 }

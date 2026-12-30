@@ -50,6 +50,8 @@ impl crate::game::GameUi {
             && fe.ava.session.active
         {
             fe.ava.session.set_players(players);
+            let (now, glyphs) = (fe.time, fe.ava.glyphs.as_ref());
+            fe.ava.session.tell_riders(now, |name| crate::game::fe::ava::spoken(name, glyphs));
         }
     }
 

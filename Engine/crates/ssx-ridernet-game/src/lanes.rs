@@ -16,7 +16,7 @@ pub struct Lanes {
 }
 
 enum Flight {
-    Command { inner: RequestId, until: Instant },
+    Command { inner: RequestId, time: Duration, until: Option<Instant> },
     Bytes { inner: RequestId },
     Poll { inner: RequestId, came: Option<Came> },
 }
@@ -36,12 +36,14 @@ impl Lanes {
         RequestId::new(self.next)
     }
 
-    fn before(&self, now: Instant) -> BTreeSet<RequestId> {
-        let commands = self.flights.iter().filter_map(|(id, flight)| match flight {
-            Flight::Command { until, .. } if *until > now => Some(*id),
+    fn before(&mut self, now: Instant) -> BTreeSet<RequestId> {
+        let commands = &self.commands;
+        let sent = self.flights.iter_mut().filter_map(|(id, flight)| match flight {
+            Flight::Command { inner, .. } if commands.unsent(*inner) => None,
+            Flight::Command { time, until, .. } => (*until.get_or_insert(now + *time + SLACK) > now).then_some(*id),
             _ => None,
         });
-        commands.collect()
+        sent.collect()
     }
 
     fn poll_answer(&mut self, id: RequestId, inner: RequestId) -> Status<Vec<u8>> {
@@ -78,8 +80,8 @@ impl Online for Lanes {
         let flight = if path == notifications::PATH {
             Flight::Poll { inner: self.polls.send(path, body, timeout_ms), came: None }
         } else {
-            let until = Instant::now() + Duration::from_millis(timeout_ms.into()) + SLACK;
-            Flight::Command { inner: self.commands.send(path, body, timeout_ms), until }
+            let time = Duration::from_millis(timeout_ms.into());
+            Flight::Command { inner: self.commands.send(path, body, timeout_ms), time, until: None }
         };
         self.flights.insert(id, flight);
         id
@@ -102,6 +104,14 @@ impl Online for Lanes {
             self.flights.remove(&id);
         }
         status
+    }
+
+    fn unsent(&self, id: RequestId) -> bool {
+        match self.flights.get(&id) {
+            Some(Flight::Command { inner, .. }) | Some(Flight::Bytes { inner }) => self.commands.unsent(*inner),
+            Some(Flight::Poll { inner, .. }) => self.polls.unsent(*inner),
+            None => false,
+        }
     }
 
     fn cancel(&mut self, id: RequestId) {
@@ -150,6 +160,7 @@ mod tests {
         flights: BTreeMap<RequestId, Reply>,
         frame: Frame,
         next: u64,
+        waiting_from: Option<usize>,
     }
 
     #[derive(Default)]
@@ -210,6 +221,12 @@ mod tests {
                     _ => Status::Ready(Err(OnlineError::UnknownRequest)),
                 },
             }
+        }
+
+        fn unsent(&self, id: RequestId) -> bool {
+            let state = self.lock();
+            let place = state.sent.iter().position(|(sent, _, _)| *sent == id);
+            place.zip(state.waiting_from).is_some_and(|(place, from)| place >= from)
         }
 
         fn cancel(&mut self, id: RequestId) {
@@ -285,6 +302,28 @@ mod tests {
         let frame = Frame { connection: 7, ack: 3 };
         lanes.set_frame(frame);
         assert_eq!((commands.lock().frame, polls.lock().frame), (frame, Frame::default()));
+    }
+
+    #[test]
+    fn a_poll_s_answer_waits_for_no_command_that_was_still_to_be_sent_when_it_came() {
+        let (mut lanes, commands, polls) = lanes();
+        let poll = lanes.send(notifications::PATH, b"{}".to_vec(), Poll::TIMEOUT_MS);
+        commands.lock().waiting_from = Some(1);
+        let a = lanes.send(COMMAND, b"{}".to_vec(), 10_000);
+        let b = lanes.send(COMMAND, b"{}".to_vec(), 10_000);
+        assert_eq!((lanes.unsent(a), lanes.unsent(b), lanes.unsent(poll)), (false, true, false));
+        polls.answer(0, b"p".to_vec(), None);
+        assert_eq!(lanes.poll(poll), Status::Pending, "a was sent before it came");
+        commands.lock().waiting_from = None;
+        assert_eq!(lanes.poll(poll), Status::Pending);
+        commands.answer(0, b"a".to_vec(), None);
+        assert_eq!(lanes.poll(a), Status::Ready(Ok(b"a".to_vec())));
+        assert_eq!(lanes.poll(poll), Status::Ready(Ok(b"p".to_vec())));
+        let poll = lanes.send(notifications::PATH, b"{}".to_vec(), Poll::TIMEOUT_MS);
+        polls.answer(1, b"q".to_vec(), None);
+        assert_eq!(lanes.poll(poll), Status::Pending);
+        lanes.cancel(b);
+        assert_eq!(lanes.poll(poll), Status::Ready(Ok(b"q".to_vec())));
     }
 
     #[test]

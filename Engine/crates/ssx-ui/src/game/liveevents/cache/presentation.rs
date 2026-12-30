@@ -20,8 +20,15 @@ pub struct Images {
 #[derive(Debug, Default)]
 pub struct Presentations {
     map: BTreeMap<u32, Images>,
-    reqs: Vec<(Pending<GetPresentationInformation>, PresentationRequest)>,
+    reqs: Vec<Asked>,
     pub notes: Vec<String>,
+}
+
+#[derive(Debug)]
+struct Asked {
+    pending: Pending<GetPresentationInformation>,
+    request: PresentationRequest,
+    before_reset: bool,
 }
 
 pub fn key(id: &str) -> u32 {
@@ -31,14 +38,25 @@ pub fn key(id: &str) -> u32 {
 impl Presentations {
     pub fn clear_records(&mut self) {
         self.map.clear();
+        for asked in &mut self.reqs {
+            asked.before_reset = true;
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<&Images> {
         self.map.get(&key(id))
     }
 
+    // PORT(choice): one request an id at a time, those sent before the cache's reset not counted (a new sign-in asks
+    // over its own connection). The port's client sends one request after another and holds 64 waiting ones: 153 public
+    // events whose list came before the presentation's answer asked 153 times in one frame, of which 88 and the walls'
+    // requests of the sign-in were refused. The console looks at the map alone (0x82414978…0x82414980, TU2 0x823EDCD0…
+    // 0x823EDCD8), which only the answer fills (0x82414584), and its connection's sender 0x82BF1FE0 numbers and sends
+    // each request (hub +0x284), so there every event asked until the first answer was in. An error ends the wait with
+    // nothing mapped, and the next event asks again, as there.
     pub fn ask(&mut self, online: &mut dyn Online, id: &str) {
-        if self.map.contains_key(&key(id)) {
+        let k = key(id);
+        if self.map.contains_key(&k) || self.reqs.iter().any(|a| !a.before_reset && key(&a.request.id) == k) {
             return;
         }
         if self.reqs.len() >= MAX_PRESENTATIONS {
@@ -47,7 +65,7 @@ impl Presentations {
         }
         let request = PresentationRequest { id: id.to_string() };
         match online::send::<GetPresentationInformation>(online, &request) {
-            Ok(p) => self.reqs.push((p, request)),
+            Ok(pending) => self.reqs.push(Asked { pending, request, before_reset: false }),
             Err(e) => self.notes.push(format!("liveevents: presentation {id:?} not asked: {e}")),
         }
     }
@@ -56,12 +74,12 @@ impl Presentations {
         let mut changed = false;
         let mut i = 0;
         while i < self.reqs.len() {
-            let Status::Ready(end) = self.reqs[i].0.poll(online) else {
+            let Status::Ready(end) = self.reqs[i].pending.poll(online) else {
                 i += 1;
                 continue;
             };
-            let (_, asked) = self.reqs.remove(i);
-            changed |= self.answer(end, &asked, named.clone());
+            let asked = self.reqs.remove(i);
+            changed |= self.answer(end, &asked.request, named.clone());
         }
         changed
     }

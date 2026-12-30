@@ -969,7 +969,7 @@
   },
   {
    "name": "clipboard-win",
-   "version": "5.4.1",
+   "version": "5.4.3",
    "license": "BSL-1.0",
    "authors": [
     "Douman <douman@gmx.se>"
@@ -2474,6 +2474,14 @@
    ]
   },
   {
+   "name": "nom",
+   "version": "8.0.0",
+   "license": "MIT",
+   "authors": [
+    "contact@geoffroycouprie.com"
+   ]
+  },
+  {
    "name": "nonmax",
    "version": "0.5.5",
    "license": "MIT OR Apache-2.0",
@@ -2578,6 +2586,14 @@
    "authors": [
     "Jonathan Reem <jonathan.reem@gmail.com>",
     "Matt Brubeck <mbrubeck@limpet.net>"
+   ]
+  },
+  {
+   "name": "os_pipe",
+   "version": "1.2.3",
+   "license": "MIT",
+   "authors": [
+    "Jack O'Connor"
    ]
   },
   {
@@ -3806,6 +3822,15 @@
    ]
   },
   {
+   "name": "tree_magic_mini",
+   "version": "3.2.2",
+   "license": "MIT",
+   "authors": [
+    "Matt Brubeck <mbrubeck@limpet.net>",
+    "Allison Hancock <aahancoc@umich.edu>"
+   ]
+  },
+  {
    "name": "ttf-parser",
    "version": "0.25.1",
    "license": "MIT OR Apache-2.0",
@@ -4403,6 +4428,14 @@
    "authors": [
     "Jakub Konka <kubkon@jakubkonka.com>",
     "Dan Gohman <dev@sunfishcode.online>"
+   ]
+  },
+  {
+   "name": "wl-clipboard-rs",
+   "version": "0.9.4",
+   "license": "MIT OR Apache-2.0",
+   "authors": [
+    "Ivan Molodetskikh <yalterz@gmail.com>"
    ]
   },
   {
@@ -5501,10 +5534,6 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "nom 8.0.0",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
    "package": "num-bigint 0.4.8",
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
@@ -5687,10 +5716,6 @@
   {
    "package": "orbclient 0.3.55",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
-  },
-  {
-   "package": "os_pipe 1.2.3",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
    "package": "parry2d 0.31.1",
@@ -6229,10 +6254,6 @@
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
   {
-   "package": "tree_magic_mini 3.2.2",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
    "package": "try-lock 0.2.5",
    "reason": "linked by the dedicated server and the master server only (their own notices, assets/server/ and assets/master/)"
   },
@@ -6431,10 +6452,6 @@
   {
    "package": "wit-bindgen 0.57.1",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
-  },
-  {
-   "package": "wl-clipboard-rs 0.9.4",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
    "package": "wtransport 0.7.2",

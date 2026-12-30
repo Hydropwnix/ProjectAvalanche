@@ -4,8 +4,11 @@
 use std::time::Instant;
 
 use bevy::ecs::system::SystemParam;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 
+use super::clipboard::{Pasting, SystemClipboard, Typed};
 use super::{
     GameUiRes, KeyboardStart, LAUNCH_BOOT_WAIT, PadSlots, Shell, Stage, UiPipelinesReady, WorldCheck, input_frames,
     screenshot,
@@ -16,13 +19,14 @@ use ssx_bevy_audio::music::frontend::FrontEndAudio;
 /// A PC keyboard while a text field of the port's screens has the focus (`multiplayer.md` §10.4).
 #[derive(SystemParam)]
 pub(super) struct TextKeys<'w, 's> {
-    typed: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
+    typed: MessageReader<'w, 's, KeyboardInput>,
     // (Alt+Enter's Enter is the window's, not the field's: round display1)
     alt_enter: Res<'w, super::display::AltEnter>,
     ime: MessageReader<'w, 's, bevy::window::Ime>,
     wheel: MessageReader<'w, 's, bevy::input::mouse::MouseWheel>,
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
-    clipboard: Option<ResMut<'w, bevy::clipboard::Clipboard>>,
+    clipboard: ResMut<'w, SystemClipboard>,
+    pasting: Local<'s, Pasting>,
 }
 
 /// The devices the UI's polls read (the gamepads by their slots) and a package's hold on the menu keys (round
@@ -60,19 +64,13 @@ pub(super) fn shell_input(
         w.ime_enabled = focused;
     }
     if focused {
-        let ctrl = [KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight]
-            .iter()
-            .any(|k| keys.pressed(*k));
-        let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        text_input(&mut text, &mut ui, ctrl, shift);
-        wheel(&mut text.wheel, &mut ui);
-        if ctrl
-            && keys.just_pressed(KeyCode::KeyV)
-            && let Some(clipboard) = text.clipboard.as_deref_mut()
-        {
-            paste(clipboard, &mut ui);
+        let typed = text_input(&mut text, &keys);
+        for input in text.pasting.frame(&mut text.clipboard, typed) {
+            ui.text_input(input);
         }
+        wheel(&mut text.wheel, &mut ui);
     } else {
+        text.pasting.stop();
         text.typed.clear();
         text.ime.clear();
         text.wheel.clear();
@@ -108,43 +106,47 @@ pub(super) fn shell_input(
     }
 }
 
-/// Ctrl+V: the clipboard's text typed into the field, at most the longest field's characters ([`MAX_PASTE`]); each
-/// character as a typed one (a full field or a character no font draws is refused).
-fn paste(clipboard: &mut bevy::clipboard::Clipboard, ui: &mut GameUiRes) {
+/// The keyboard's presses in a text field ([`typed_keys`]); the input method's committed text.
+fn text_input(text: &mut TextKeys, keys: &ButtonInput<KeyCode>) -> Vec<Typed> {
     use ssx_ui::game::fe::ava::keyboard::TextInput as T;
-    match clipboard.fetch_text().poll_result() {
-        Some(Ok(text)) => {
-            let typed = text.chars().filter(|c| !c.is_control()).take(MAX_PASTE);
-            typed.for_each(|c| ui.text_input(T::Char(c)));
-        }
-        Some(Err(e)) => warn!("shell: the clipboard: {e}"),
-        None => {}
-    }
-}
-
-/// The characters Ctrl+V types at most: the keyboard's longest field (`keyboard::MAX_LEN`).
-const MAX_PASTE: usize = ssx_ui::game::fe::ava::keyboard::MAX_LEN;
-
-/// The keyboard's presses (repeats included) as text ([`key_text`]); the input method's committed text. With Ctrl held a
-/// key types nothing (Ctrl+V pastes).
-fn text_input(text: &mut TextKeys, ui: &mut GameUiRes, ctrl: bool, shift: bool) {
-    use bevy::input::ButtonState;
-    use ssx_ui::game::fe::ava::keyboard::TextInput as T;
-    for e in text.alt_enter.typed(text.typed.read_with_id()) {
-        if ctrl {
-            continue;
-        }
-        if e.state == ButtonState::Pressed {
-            for i in key_text(e.key_code, e.text.as_deref(), shift) {
-                ui.text_input(i);
-            }
-        }
-    }
+    let events: Vec<&KeyboardInput> = text.alt_enter.typed(text.typed.read_with_id()).collect();
+    let mut typed = typed_keys(&events, keys);
     for e in text.ime.read() {
         if let bevy::window::Ime::Commit { value, .. } = e {
-            value.chars().filter(|c| !c.is_control()).for_each(|c| ui.text_input(T::Char(c)));
+            typed.extend(value.chars().filter(|c| !c.is_control()).map(|c| Typed::Input(T::Char(c))));
         }
     }
+    typed
+}
+
+/// With one of these held a key types nothing; V pastes.
+const CTRL: [KeyCode; 4] = [KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight];
+const SHIFT: [KeyCode; 2] = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+
+/// A frame's key events as a field's presses, repeats included ([`key_text`]), each with the Ctrl and Shift that were
+/// down at it: in a slow frame a quick Ctrl+V is over before the frame looks, and `keys` knows only how the frame ends.
+fn typed_keys(events: &[&KeyboardInput], keys: &ButtonInput<KeyCode>) -> Vec<Typed> {
+    // the ones down as the frame began: by their first event in it, else as they are (the window's focus gone releases
+    // a key without an event)
+    let began_down = |k: &KeyCode| match events.iter().find(|e| e.key_code == *k) {
+        Some(first) => first.repeat || first.state == ButtonState::Released,
+        None => keys.pressed(*k) || keys.just_released(*k),
+    };
+    let mut down: Vec<KeyCode> = CTRL.into_iter().chain(SHIFT).filter(began_down).collect();
+    let mut typed = Vec::new();
+    for e in events {
+        let (key, pressed) = (e.key_code, e.state == ButtonState::Pressed);
+        if CTRL.contains(&key) || SHIFT.contains(&key) {
+            down.retain(|k| *k != key);
+            down.extend(pressed.then_some(key));
+        } else if pressed && down.iter().any(|k| CTRL.contains(k)) {
+            typed.extend((key == KeyCode::KeyV && !e.repeat).then_some(Typed::Paste));
+        } else if pressed {
+            let shift = down.iter().any(|k| SHIFT.contains(k));
+            typed.extend(key_text(key, e.text.as_deref(), shift).into_iter().map(Typed::Input));
+        }
+    }
+    typed
 }
 
 /// The mouse's wheel over an entry whose requester has more lines (the chat's older ones): a line a notch.
@@ -883,6 +885,56 @@ mod tests {
         assert_eq!(key_text(KeyCode::ArrowUp, None, false), [T::Line(L::Up)]);
         assert_eq!(key_text(KeyCode::ShiftLeft, None, false), []);
         assert_eq!(key_text(KeyCode::Digit2, Some("\u{e9}"), false), [T::Char('\u{e9}')]);
+    }
+
+    /// The key events of one frame, `-` before a release, `*` before a repeat, and what they type.
+    fn typed(events: &[&str], keys: &ButtonInput<KeyCode>) -> Vec<Typed> {
+        use bevy::input::keyboard::{Key, NativeKey};
+        let event = |spec: &&str| {
+            let (state, repeat, name) = match (spec.strip_prefix('-'), spec.strip_prefix('*')) {
+                (Some(name), _) => (ButtonState::Released, false, name),
+                (_, Some(name)) => (ButtonState::Pressed, true, name),
+                _ => (ButtonState::Pressed, false, *spec),
+            };
+            let (key_code, text) = match name {
+                "ctrl" => (KeyCode::ControlLeft, None),
+                "shift" => (KeyCode::ShiftLeft, None),
+                "tab" => (KeyCode::Tab, Some("\t")),
+                "enter" => (KeyCode::Enter, Some("\r")),
+                "v" => (KeyCode::KeyV, Some("v")),
+                "a" => (KeyCode::KeyA, Some("a")),
+                name => panic!("{name}"),
+            };
+            let (logical_key, text) = (Key::Unidentified(NativeKey::Unidentified), text.map(Into::into));
+            KeyboardInput { key_code, logical_key, state, text, repeat, window: Entity::PLACEHOLDER }
+        };
+        let events: Vec<KeyboardInput> = events.iter().map(event).collect();
+        typed_keys(&events.iter().collect::<Vec<_>>(), keys)
+    }
+
+    /// Ctrl and Shift count as they were at each press, not as the frame ended: a quick Ctrl+V, Enter within one slow
+    /// frame typed "v" and entered it.
+    #[test]
+    fn a_chord_within_one_frame_is_its_chord() {
+        let [v, a, enter] = [T::Char('v'), T::Char('a'), T::Enter].map(Typed::Input);
+        let up = ButtonInput::default();
+        let mut held = ButtonInput::default();
+        held.press(KeyCode::ControlLeft);
+        assert_eq!(typed(&["ctrl", "v", "-v", "-ctrl", "enter", "-enter"], &up), [Typed::Paste, enter.clone()]);
+        assert_eq!(typed(&["a", "ctrl", "v", "-ctrl", "v"], &up), [a.clone(), Typed::Paste, v.clone()]);
+        // held since an earlier frame: to the end, let go in this one, or gone with the window's focus
+        assert_eq!(typed(&["v", "a"], &held), [Typed::Paste]);
+        assert_eq!(typed(&["v", "-ctrl", "a"], &up), [Typed::Paste, a.clone()]);
+        assert_eq!(typed(&["*ctrl", "v", "-ctrl", "a"], &up), [Typed::Paste, a.clone()]);
+        held.release_all();
+        assert_eq!(typed(&["v"], &held), [Typed::Paste]);
+        // pressed only after the key, and V kept down
+        held = ButtonInput::default();
+        held.press(KeyCode::ControlLeft);
+        assert_eq!(typed(&["v", "-v", "ctrl"], &held), [v]);
+        assert_eq!(typed(&["ctrl", "v", "*v", "*v"], &held), [Typed::Paste]);
+        let line = |l| Typed::Input(T::Line(l));
+        assert_eq!(typed(&["shift", "tab", "-shift", "tab"], &up), [line(L::Previous), line(L::Next)]);
     }
 
     /// A frame of 0.8 s (a software renderer's): 0.1 s of the front end's clock, all 0.8 s of the movies' — they had

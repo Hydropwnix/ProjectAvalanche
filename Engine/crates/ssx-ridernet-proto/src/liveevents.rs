@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::define_command;
 use crate::common::{
-    AccountName, DropKey, Empty, EntityId, Invalid, Reason, Validate, check_all, check_len, check_max, check_name,
-    check_text, check_unique, invalid,
+    AccountName, DropKey, Empty, EntityId, Invalid, Reason, Validate, check_all, check_len, check_max, check_text,
+    check_unique, invalid,
 };
 use crate::locker::{ContentId, GhostRef, check_ghost_ref};
 
@@ -19,9 +19,10 @@ pub const MAX_BRACKETS: usize = 16;
 // PORT(choice): at most 32 bytes: a custom event is named after its creator (CreateEventRequest NAME is "%s" of the
 // creator's name, at most 16 bytes; 0x8242B098), a public event by the service. EA's server named its own events.
 pub const MAX_EVENT_NAME_BYTES: usize = 32;
-// PORT(choice): at most 64 bytes of ASCII letters, digits, '_', '-' and '.': the game formats ICON and BBRD into the
-// text of TXT_URL_IMAGE (0x8201C8F4) with FUN_82FFD670 (0x82414498), and the custom events' id is "default"
-// (0x82137A50). The names are the service's; EA's server had its own.
+// PORT(choice): at most 64 bytes of ASCII letters, digits, '_', '-' and '.', a picture's text also empty: the game
+// takes ICON and BBRD as the format and the text of TXT_URL_IMAGE (0x8201C8F4, the language's name) as its argument
+// (FUN_82FFD670 at 0x82414498), so no '%' may come in; an empty text is no picture, which the game shows as none
+// (0x826361A0). The custom events' id is "default" (0x82137A50). The names are the service's; EA's server had its own.
 pub const MAX_PRESENTATION_BYTES: usize = 64;
 
 pub const CREATE_DURATIONS_MS: [u32; 9] =
@@ -441,7 +442,14 @@ pub struct EventData {
 }
 
 fn check_presentation(field: &'static str, value: &str) -> Result<(), Invalid> {
-    check_name(field, value, MAX_PRESENTATION_BYTES)?;
+    if value.is_empty() {
+        return Err(invalid(field, Reason::Empty));
+    }
+    check_picture(field, value)
+}
+
+fn check_picture(field: &'static str, value: &str) -> Result<(), Invalid> {
+    check_text(field, value, MAX_PRESENTATION_BYTES)?;
     if value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')) {
         Ok(())
     } else {
@@ -673,8 +681,8 @@ pub struct Presentation {
 impl Validate for Presentation {
     fn validate(&self) -> Result<(), Invalid> {
         check_presentation("id", &self.id)?;
-        check_presentation("icon", &self.icon)?;
-        check_presentation("billboard", &self.billboard)
+        check_picture("icon", &self.icon)?;
+        check_picture("billboard", &self.billboard)
     }
 }
 

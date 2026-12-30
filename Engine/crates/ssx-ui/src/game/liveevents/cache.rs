@@ -222,6 +222,7 @@ pub struct EventCache {
     pub presentations: presentation::Presentations,
     offered: Vec<EventData>,
     opened: Option<EventData>,
+    elsewhere: BTreeMap<EventId, (DropKey, u32)>,
     pub notes: Vec<String>,
 }
 
@@ -612,6 +613,7 @@ impl EventCache {
         }
         self.answered = false;
         self.opened = None;
+        self.elsewhere.clear();
         self.dirty = true;
         self.resubscribe = false;
         self.resubscribe_at = None;

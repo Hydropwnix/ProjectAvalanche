@@ -176,8 +176,10 @@ pub enum TipEntry {
     Filler(String),
 }
 
+const SHOW_BUSY_ICON: u16 = 0x9C;
+
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv, view_model: &str) {
-    env.values.set_bool(0x9C, true);
+    env.values.set_bool(SHOW_BUSY_ICON, true);
     env.values.set_bool(0x1AE, true);
     env.values.set_bool(0x1B6, true);
     fe.note(format!("loading screen ({view_model}): Input_Unlock(1)"));
@@ -187,6 +189,10 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv, view_model: &str) {
     fe.loading.shown = 0.0;
     fe.loading.list = None;
     fe.publish.push("dp_loadingscreen_data".into());
+}
+
+pub fn destroy(env: &mut FeEnv) {
+    env.values.set_bool(SHOW_BUSY_ICON, false);
 }
 
 pub fn update(fe: &mut FrontEnd, _env: &mut FeEnv, dt: f64) {
@@ -341,5 +347,24 @@ mod tests {
         assert_eq!(t.image(ButtonIcons::PlayStation3), "assets/loading_screens/loading_flying_ps3.dds");
         let plain = Tip { image_format: "assets/loading_screens/loading_boost.dds".into(), ..Default::default() };
         assert_eq!(plain.image(ButtonIcons::PlayStation3), plain.image(ButtonIcons::Xbox360));
+    }
+
+    #[test]
+    fn the_loading_screens_busy_value_ends_with_its_provider() {
+        let mut ui = crate::game::GameUi::for_tests(crate::game::nav::Nav::default());
+        ui.fe = Some(FrontEnd::without_data(ssx_assets::career::CareerDb::default()));
+        for load in 0..2 {
+            for view_model in ["equipmentloading", "another"] {
+                ui.store.load_for_tests(view_model, &["equipmentloading"]);
+            }
+            ui.fe_call(|fe, env| fe.activate(env, "equipmentloading", "equipmentloading"));
+            assert!(ui.values.bool(SHOW_BUSY_ICON), "load {load}");
+            ui.release_view_model("another");
+            assert!(ui.values.bool(SHOW_BUSY_ICON), "load {load}: still held");
+            ui.values.clear_dirty();
+            ui.release_view_model("equipmentloading");
+            assert!(!ui.values.bool(SHOW_BUSY_ICON) && ui.values.is_dirty(SHOW_BUSY_ICON), "load {load}: destroyed");
+            assert!(ui.values.bool(0x1AE), "load {load}");
+        }
     }
 }

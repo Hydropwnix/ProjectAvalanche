@@ -81,6 +81,9 @@ fn the_party_says_whom_the_event_is_for() {
         g.net.net.answer::<Share>(&Shared { code: code('0') }, 0).unwrap();
         g.fe.event_share.presence = presence;
         g.fe.career.events[0].peak_ref = 0xA71B_BA8F;
+        let mut made = crate::game::fe::globe::event_record(6, ssx_assets::career::DropType::Custom, 0);
+        made.key = g.cache.entries[0].drop.key();
+        g.fe.career.events.push(made);
         g.fe.ava.options.kept.show_my_event = shown;
         (g.cache.entries[0].public, g.cache.entries[0].degs) = (public, degs as u8);
         g.cache.entries[0].created = created;
@@ -89,8 +92,9 @@ fn the_party_says_whom_the_event_is_for() {
         }
         (g.fe.event_share.party, g.net.net.sent().len())
     };
-    let open =
-        (Some(Party { event: event(7), code: code('0'), riders: 4, open: true, plate: Some("alaska-denali") }), 1);
+    let (drop, plate) = (drop_screen().cache.entries[0].track, Some("alaska-denali"));
+    let open = Party { event: event(7), code: code('0'), riders: 4, open: true, drop, event_type: 6, plate };
+    let open = (Some(open), 1);
     let friends = (open.0.map(|p| Party { open: false, ..p }), 1);
     assert_eq!(party(true, true, SERVICE, Network::Friends), open, "the service's own event");
     assert_eq!(party(true, true, PLAYERS, Network::Public), open);

@@ -34,10 +34,10 @@ fn the_activity_has_the_lines_the_logo_and_both_buttons() {
 
 #[test]
 fn an_event_is_a_party_to_join() {
-    use ssx_ridernet_proto::{event_links::LinkCode, liveevents::EventId};
+    use ssx_ridernet_proto::{DropKey, event_links::LinkCode, liveevents::EventId};
     let code = LinkCode::read("0123456789abcdef").unwrap();
-    let party =
-        |riders| Party { event: EventId::new(7).unwrap(), code, riders, open: true, plate: Some("alaska-denali") };
+    let (event, drop, plate) = (EventId::new(7).unwrap(), DropKey(1), Some("alaska-denali"));
+    let party = |riders| Party { event, code, riders, open: true, drop, event_type: 6, plate };
     let a = |riders| activity(&lines("Global Event", None, false, Timer::Game), None, Some(party(riders))).to_json();
     let j = a(12);
     assert_eq!(j["party"], serde_json::json!({ "id": "event-7", "size": [12, 100_001], "privacy": 1 }));
@@ -63,6 +63,16 @@ fn a_hostile_line_is_cleaned_and_bounded() {
     let a = activity(&lines("Map · Race", Some(&hostile), false, Timer::Run), None, None);
     let state = a.state.as_ref().map(|t| t.as_str().to_string()).unwrap();
     assert!(state.starts_with("BigAir x") && state.len() <= 128, "{state:?}");
+}
+
+#[test]
+fn a_long_drop_is_cut_behind_the_type() {
+    for name in ["Ж".repeat(200), "雪".repeat(200), "Whiteout ".repeat(40)] {
+        let a = activity(&lines(&format!("RACE IT! · {name}"), Some("GLOBAL EVENTS"), false, Timer::Run), None, None);
+        let details = a.details.as_ref().map(|t| t.as_str().to_string()).unwrap();
+        assert!(details.starts_with("RACE IT! · ") && details.ends_with('…'), "{details:?}");
+        assert!((120..=128).contains(&details.len()), "{details:?}");
+    }
 }
 
 #[test]

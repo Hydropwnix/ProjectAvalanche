@@ -9,7 +9,7 @@ use ssx_ridernet_proto::{Empty, Online, Status};
 use super::online::{ERR_NETWORK_INIT, Transition, hub};
 use crate::game::ridernet::Link;
 
-const REQUEST_NOT_WRITTEN: u32 = 0x8002_0000;
+const REQUEST_NOT_WRITTEN: u32 = ssx_ridernet_proto::error::SDK_ERR_RPC_SEND_FAILED;
 
 pub mod refusal {
     pub const USER_STATE: u32 = 0x8006_0000;
