@@ -1,3 +1,5 @@
+//! Layouts read and built without game data: the format's errors name their place, hostile texts never panic.
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -53,6 +55,7 @@ fn err(text: &str) -> LayoutError {
     }
 }
 
+/// The good layout with `from` replaced by `to` (once).
 fn with(from: &str, to: &str) -> String {
     assert!(GOOD.contains(from), "{from}");
     GOOD.replacen(from, to, 1)
@@ -103,6 +106,7 @@ fn bad_references_are_errors_with_their_line() {
     assert!(e.message.contains("not a cell symbol"), "{e}");
     let e = err(&with(r#""menu": "mcKeys", "do": "up""#, r#""menu": "mcPanel", "do": "up""#));
     assert!(e.message.contains("not one of the logic's `menus`"), "{e}");
+    // a menu target that is not a menu component, a panel that is not a panel
     let e = err(&with(r#"{"target": "mcKeys", "columns""#, r#"{"target": "mcPanel", "columns""#));
     assert!(e.message.contains("GridMenu"), "{e}");
     let e = err(&with(r#"{"target": "mcPanel", "width""#, r#"{"target": "mcKeys", "width""#));
@@ -163,6 +167,7 @@ fn symbols_cannot_contain_themselves_or_explode() {
           {"name": "Loop2", "children": [{"instance": "b", "symbol": "Loop"}]},"#,
     ));
     assert!(e.message.contains("contains itself"), "{e}");
+    // six levels of 16 placements each: 16^6 instances from a few hundred bytes
     let mut symbols = String::new();
     for k in 0..6 {
         let next = if k == 5 { "Panel".to_string() } else { format!("AvaL{}", k + 1) };
@@ -220,6 +225,7 @@ fn json_syntax_and_limits() {
 
 #[test]
 fn hostile_texts_never_panic() {
+    // every truncation and a deterministic stream of byte edits of the good layout: an error or a layout, no panic
     let bytes = GOOD.as_bytes();
     for cut in 0..bytes.len() {
         if let Ok(s) = std::str::from_utf8(&bytes[..cut]) {
@@ -243,6 +249,7 @@ fn hostile_texts_never_panic() {
     }
 }
 
+/// A library with stand-ins for the three components and a font library with one font (glyphs `A`, `B`, `<`).
 fn library() -> Library {
     let mut lib = crate::testkit::empty_lib();
     let movie = |lib: &mut Library, path: &str, exports: &[(&str, u16)], chars: Vec<(u16, Character)>| {
@@ -319,9 +326,11 @@ fn a_layout_builds_a_movie() {
     );
     let font = lib.font_for(id, text.font_id, None).unwrap();
     assert_eq!(font.glyphs.len(), 3);
+    // the path is taken now
     assert!(l.build(&mut lib, None).unwrap_err().message.contains("exists already"));
 }
 
+/// Rows with the track listing's look: each bound text over its blurred copy, both with the listing's filters.
 const LISTING: &str = r##"{
   "format": 1,
   "view": "ava_rows",
@@ -391,6 +400,7 @@ fn a_listing_look_places_each_text_over_its_blurred_copy() {
         assert_eq!((colour(twin), colour(text)), (Some([0x75, 0xfb, 0xe3]), Some([0xc3, 0xfd, 0xf9])));
     }
     assert!(places[0].filters.is_empty() && places[3].filters.is_empty());
+    // only "listing" is a look
     let bad = LISTING.replacen(r#""look": "listing""#, r#""look": "glow""#, 1);
     assert!(Layout::parse("r.json", &bad).unwrap_err().message.contains("not one of"));
 }
@@ -414,6 +424,8 @@ fn building_checks_what_the_library_holds() {
 
 use crate::library::FrameTag;
 
+/// A list menu's layout with the hub's members (§25.2 of `ui.md`): `base`, `panel_gaps`, `fit_menu`, `billboards`,
+/// `on_enter`, `take`, `lock_ms`, `blocked_sound`.
 const HUB: &str = r##"{
   "format": 1, "view": "ava_hubtest", "layer": "screen", "stage": [1280, 720], "frame_rate": 30,
   "imports": [
@@ -487,6 +499,8 @@ fn the_hubs_members_read_and_are_checked() {
     bad(r#""panel_gaps": [5, -14]"#, r#""panel_gaps": [5]"#, "expected [top, bottom]");
 }
 
+/// A cell that plays `components.MainMenuCell`'s title frames (the hub's) reads, and is checked to place that
+/// component under the name it forwards to.
 #[test]
 fn a_title_frames_cell_reads_and_is_checked() {
     let hub = HUB
@@ -524,12 +538,14 @@ fn a_generated_movie_is_built_when_first_loaded() {
     let mut lib = library();
     let l = Layout::parse("t.json", GOOD).unwrap();
     let before = lib.movies().len();
+    // the check at registration builds without adding
     l.movie(&mut lib).unwrap();
     assert_eq!(lib.movies().len(), before);
     let layout = l.clone();
     lib.add_builder("views/ava_test.swf", Arc::new(move |lib| layout.build(lib, None).map_err(anyhow::Error::from)))
         .unwrap();
     assert!(lib.movie_by_path("views/ava_test.gfx").is_none());
+    // a second builder or a movie under the path is refused
     let again = l.clone();
     assert!(
         lib.add_builder("views/ava_test.gfx", Arc::new(move |lib| again.build(lib, None).map_err(anyhow::Error::from)))
@@ -538,6 +554,7 @@ fn a_generated_movie_is_built_when_first_loaded() {
     let id = lib.load_movie("views/ava_test.swf").unwrap();
     assert_eq!((id, lib.movie(id).path.as_str()), (before, "views/ava_test.gfx"));
     assert_eq!(lib.load_movie("views/ava_test.gfx").unwrap(), id);
+    // a builder that adds another path fails loudly
     lib.add_builder("views/ava_other.swf", Arc::new(|_: &mut Library| Ok(0))).unwrap();
     assert!(lib.load_movie("views/ava_other.swf").is_err());
 }
@@ -633,6 +650,7 @@ fn the_browsers_members_read_and_are_checked() {
     bad(r#""data": "ava_list", "field": "bShown""#, r#""data": "ava_lsit", "field": "bShown""#, "not in the logic");
 }
 
+// operation (net4b)
 #[test]
 fn a_views_image_bindings_read_and_are_checked() {
     let with = BROWSER
@@ -663,6 +681,8 @@ fn a_views_image_bindings_read_and_are_checked() {
     bad(r#""field": "strIcon""#, r#""field": "str Icon""#, "not a name");
 }
 
+/// Lone callouts showing one glyph (the tabs' LB / RB beside a tab line): a `components.ButtonCallout` placement, one
+/// of the callout icons, each callout once.
 #[test]
 fn a_views_lone_glyphs_read_and_are_checked() {
     let with = BROWSER
@@ -697,9 +717,15 @@ fn a_views_lone_glyphs_read_and_are_checked() {
     bad(r#"{"target": "mcPrev", "icon""#, r#"{"target": "mcDrop", "icon""#, "components.ButtonCallout");
     bad(r#""icon": "CALLOUT_L1""#, r#""icon": "CALLOUT_LB""#, "is not one of");
     bad(r#"{"target": "mcNext", "icon""#, r#"{"target": "mcPrev", "icon""#, "given twice");
-    bad(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "style": "STYLE_HUD"}"#, "unknown member `style`");
+    bad(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "style": "STYLE_LOUD"}"#, "is not one of");
+    bad(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "shade": 1}"#, "unknown member `shade`");
+    let hud = with.replacen(r#""icon": "CALLOUT_R1"}"#, r#""icon": "CALLOUT_R1", "style": "STYLE_HUD"}"#, 1);
+    let styles: Vec<&str> = Layout::parse("b.json", &hud).unwrap().logic.icons.iter().map(|i| i.style).collect();
+    assert_eq!(styles, ["STYLE_NORMAL", "STYLE_HUD"]);
 }
 
+/// Lists with the disc's scroll bar (§31 of `ui.md`): one that scrolls itself (the Options', `use_panel`, a sound
+/// before the back) and one its provider pages (`window`), on the activity feed's base class.
 const SCROLL: &str = r##"{
   "format": 1, "view": "ava_scrolltest", "layer": "activityfeed", "stage": [1280, 720], "frame_rate": 30,
   "imports": [
@@ -774,6 +800,8 @@ fn scroll_bars_read_and_are_checked() {
     bad(r#""base": "activity_feed_view""#, r#""base": "view""#, "`ClearInputs` is `ssx.FEView`'s");
 }
 
+/// A layout's 4:3 section: the clips `RepositionIfSD` moves (each once, by a placed child's path) and a scale about the
+/// stage's middle within 0.5 … 1.
 #[test]
 fn the_4_3_section_reads_and_is_checked() {
     let sd = |s: &str| with(r#""consume_unmapped": true,"#, &format!(r#""consume_unmapped": true, "sd": {s},"#));
@@ -796,6 +824,8 @@ fn the_4_3_section_reads_and_is_checked() {
     bad(r#"{"middle": ["mcPanel"]}"#, "middle");
 }
 
+/// The movie under more ViewMap ids (`also`, as the disc's `settingsmenu.swf`): each with its layer; the view's own id,
+/// an id twice, an upper-case or unprefixed id, an unknown layer or member refused.
 #[test]
 fn more_view_ids_read_and_are_checked() {
     let also = |list: &str| with(r#""layer": "popup","#, &format!(r#""layer": "popup", "also": {list},"#));
@@ -815,6 +845,8 @@ fn more_view_ids_read_and_are_checked() {
     }
 }
 
+/// A callout a published field shows: its data one of the logic's; an icon twice is refused (the bar keeps one button
+/// per icon).
 #[test]
 fn callouts_a_field_shows_are_checked() {
     let callouts = |buttons: &str| {
@@ -845,6 +877,7 @@ fn callouts_a_field_shows_are_checked() {
     }
 }
 
+/// A layout with a feed: two rows of one symbol, a panel behind them, a text with a shadow, a box with a side.
 const FEED: &str = r##"{
   "format": 1, "view": "ava_feed_test", "layer": "popup", "stage": [1280, 720], "frame_rate": 30,
   "imports": [],
@@ -872,6 +905,8 @@ const FEED: &str = r##"{
   "logic": {
     "data": ["ava_f"],
     "sides": [{"target": "mcPanel", "data": "ava_f", "field": "bRight", "right": 800}],
+    "drops": [{"target": "mcPanel", "data": "ava_f", "field": "down"},
+              {"target": "mcPanel", "data": "ava_f", "field": "over", "across": true}],
     "feeds": [{
       "data": "ava_f", "items": "lines", "rows": ["mcLine0", "mcLine1"], "text": "txtLine", "strip": "mcStrip",
       "bars": ["mcBar"], "entry": "mcStrip", "bottom": 400, "gap": 3, "hang": 11,
@@ -899,6 +934,10 @@ fn feeds_sides_and_text_shadows_read_and_are_checked() {
     );
     let s = &l.logic.sides[0];
     assert_eq!((s.target.as_str(), s.field.as_str(), s.left, s.right), ("mcPanel", "bRight", 90.0, 800.0));
+    let d = &l.logic.drops[0];
+    let top = l.resolve_path("mcPanel").unwrap().y;
+    assert_eq!((d.target.as_str(), d.field.as_str(), d.across, d.from), ("mcPanel", "down", false, top));
+    assert_eq!((l.logic.drops[1].across, l.logic.drops[1].from), (true, 90.0));
     assert!(!s.both_right);
     let both = FEED.replacen(r#""right": 800"#, r#""right": 800, "edge": "right""#, 1);
     assert!(Layout::parse("f.json", &both).unwrap().logic.sides[0].both_right);
@@ -910,6 +949,7 @@ fn feeds_sides_and_text_shadows_read_and_are_checked() {
         };
         assert!(e.message.contains(want), "{to}: {e}");
     };
+    bad(r#""data": "ava_f", "field": "down""#, r#""data": "ava_x", "field": "down""#, "not in the logic's `data`");
     bad(r#""right": 800"#, r#""right": 800, "edge": "left""#, "edge");
     bad(r#""data": "ava_f", "items""#, r#""data": "ava_x", "items""#, "not in the logic's `data`");
     bad(r#"["mcLine0", "mcLine1"]"#, "[]", "none");

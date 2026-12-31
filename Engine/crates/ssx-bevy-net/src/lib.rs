@@ -13,6 +13,7 @@
 //! - [`errors`]: the error handler that ends the session, never the game, on a network system's error.
 
 mod chat;
+mod choice;
 mod errors;
 mod racers;
 mod round;
@@ -42,6 +43,7 @@ pub fn register(app: &mut App) {
     app.set_error_handler(errors::handler);
     app.add_plugins(ssx_net::NetClientPlugin);
     app.init_resource::<send::Sent>().init_resource::<round::Rounds>().init_resource::<racers::ViewMaps>();
+    app.init_resource::<choice::Choice>().init_resource::<choice::Level>();
     app.init_resource::<world::WorldOrders>();
     // while the session lasts (the shell removes `LiveSession` once its end is shown)
     fn live(a: Option<Res<LiveSession>>, b: Option<Res<session::NetSession>>) -> bool {
@@ -54,6 +56,7 @@ pub fn register(app: &mut App) {
             session::connect_granted,
             world::orders,
             world::scene_target,
+            choice::take,
             round::track,
             round::align,
             racers::sync,
@@ -66,7 +69,9 @@ pub fn register(app: &mut App) {
             .after(ssx_net::NetSystems::Receive)
             .run_if(live),
     );
-    app.add_systems(Update, (chat::keys, spectate::keys).run_if(live));
+    app.add_systems(Update, (chat::keys, spectate::keys, choice::level).run_if(live));
+    app.add_systems(Update, spectate::focus.before(ssx_bevy_world::camera::spectator::drive).run_if(live));
+    app.init_resource::<ssx_bevy_world::camera::spectator::Spectator>().add_systems(Update, spectate::release);
     // Discord Rich Presence (round drp1): the round as the presence reads it, after the shell's frame
     app.init_resource::<NetRoundStatus>().add_systems(Update, round::sync_status.in_set(NetRoundSync));
     // scripts (net7): a game built without the script host cannot run the server's scripts: their messages are
@@ -130,6 +135,8 @@ fn start(world: &mut World, spec: Result<session::JoinSpec, (String, String)>) {
     let _ = errors::take();
     world.insert_resource(send::Sent::default());
     world.insert_resource(round::Rounds::default());
+    world.insert_resource(choice::Choice::default());
+    world.insert_resource(choice::Level::default());
     let (origin, made) = match spec {
         Ok(spec) => {
             let origin = spec.origin;
@@ -181,6 +188,7 @@ pub fn request(commands: &mut Commands, r: NetRequest) {
                 password: c.password,
                 origin: LiveOrigin::Browser,
                 key: c.key,
+                watch: c.watch,
             };
             start(world, Ok(spec));
         }),
@@ -270,6 +278,7 @@ mod tests {
             password: Zeroizing::new(Vec::new()),
             origin: LiveOrigin::Browser,
             key: None,
+            watch: false,
         };
         start(&mut world, Ok(spec));
         assert!(world.resource::<session::NetSession>().is_ended(), "no join task was started");

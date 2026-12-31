@@ -198,5 +198,12 @@
   "TXT_AVA_SHARE_EVENT": "Event teilen",
   "TXT_AVA_SHARE_COPIED": "Link kopiert. Füge ihn ein, wo du möchtest:",
   "TXT_AVA_SHARE_NOT_COPIED": "Der Link konnte nicht kopiert werden. Hier ist er:",
-  "TXT_AVA_SHARE_FAILED": "RiderNet hat keinen Link für dieses Event gegeben. Versuche es gleich noch einmal."
+  "TXT_AVA_SHARE_FAILED": "RiderNet hat keinen Link für dieses Event gegeben. Versuche es gleich noch einmal.",
+  "TXT_AVA_SPECTATE_WATCH": "Event zuschauen",
+  "TXT_AVA_SPECTATE_TITLE": "ZUSCHAUEN",
+  "TXT_AVA_SPECTATE_GIVE_UP": "Aktuelle Fahrt aufgeben und zuschauen?",
+  "TXT_AVA_SPECTATE_FEE": "Die Teilnahme an diesem Event kostet %1s Credits. Teilnehmen?",
+  "TXT_AVA_SPECTATE_TOO_POOR": "Die Teilnahme an diesem Event kostet %1s Credits, mehr als du hast.",
+  "TXT_AVA_SPECTATE_REFUSED": "Bei dem Event kann gerade nicht zugeschaut werden. Du fährst weiter mit.",
+  "TXT_AVA_SPECTATE_NO_ENTRY": "Dem Event kann gerade nicht beigetreten werden. Du schaust weiter zu."
 }

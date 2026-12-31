@@ -371,20 +371,21 @@ fn a_racer_label_takes_its_tint_swizzled_under_the_fade() {
 #[test]
 fn a_racers_alpha_is_its_fade_unless_the_game_hides_it() {
     let explore = RacerAlphaInputs { explore: true, ..Default::default() };
+    let open = RacerAlphaInputs { ready_gate: true, ..explore };
     let tour = RacerAlphaInputs::default();
-    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, true, explore, false, 33), 0.4);
-    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, false, explore, false, 33), 0.0, "+0xB8 clear");
-    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, true, explore, false, 0), 0.0, "Explore, no race clock yet");
-    assert_eq!(racer_alpha(1, 1.0, false, tour, false, 0), 1.0, "World Tour: no clock term, no gate");
-    assert_eq!(racer_alpha(1, 1.0, false, explore, false, 0), 0.0);
-    assert_eq!(racer_alpha(1, 1.0, false, explore, false, 1), 1.0);
-    let world_off = RacerAlphaInputs { world_render_disabled: true, ..tour };
-    assert_eq!(racer_alpha(1, 1.0, true, world_off, true, 5), 0.0, "even a racer in the NIS");
-    let outro = RacerAlphaInputs { outro_active: true, ..tour };
-    assert_eq!(racer_alpha(1, 1.0, true, outro, false, 5), 0.0, "the outro without the racer");
-    assert_eq!(racer_alpha(1, 1.0, true, outro, true, 5), 1.0, "the racer in the outro's NIS");
+    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, open, false, 33), 0.4);
+    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, explore, false, 33), 0.0, "+0xB8 clear");
+    assert_eq!(racer_alpha(EXPLORE_RACER_TYPE, 0.4, open, false, 0), 0.0, "Explore, no race clock yet");
+    assert_eq!(racer_alpha(1, 1.0, tour, false, 0), 1.0, "World Tour: no clock term, no gate");
+    assert_eq!(racer_alpha(1, 1.0, explore, false, 0), 0.0);
+    assert_eq!(racer_alpha(1, 1.0, explore, false, 1), 1.0);
+    let world_off = RacerAlphaInputs { ready_gate: true, world_render_disabled: true, ..tour };
+    assert_eq!(racer_alpha(1, 1.0, world_off, true, 5), 0.0, "even a racer in the NIS");
+    let outro = RacerAlphaInputs { ready_gate: true, outro_active: true, ..tour };
+    assert_eq!(racer_alpha(1, 1.0, outro, false, 5), 0.0, "the outro without the racer");
+    assert_eq!(racer_alpha(1, 1.0, outro, true, 5), 1.0, "the racer in the outro's NIS");
     assert_eq!(RACER_ALPHA_DRAWN_ABOVE, 1.192_092_9e-7);
-    assert_eq!(racer_label_colour(BOT_TINT, racer_alpha(1, 1.0, true, outro, false, 5)), 0x00F3_B805);
+    assert_eq!(racer_label_colour(BOT_TINT, racer_alpha(1, 1.0, outro, false, 5)), 0x00F3_B805);
 }
 
 #[test]

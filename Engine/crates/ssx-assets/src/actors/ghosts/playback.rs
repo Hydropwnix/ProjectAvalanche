@@ -20,6 +20,15 @@ pub fn ring_pose(a: &GhostPose, ta: f32, b: &GhostPose, tb: f32, u: f32) -> Ghos
     pose
 }
 
+// PORT(choice): what a spectator's camera and the watched rider's snow spray go by (`VEC_TargetVelocity`,
+// `BLN_IsGrinding`, `BLN_IsBoosting`): the rider's state as it was recorded. The console never pointed its camera or
+// the player's spray at a replayed rider; its bots and ghosts are drawn and hit as `ring_pose` has them.
+pub fn recorded_pose(a: &GhostPose, ta: f32, b: &GhostPose, tb: f32, u: f32) -> GhostPose {
+    let [x, y, z, _] = trajectory_point(a, ta, b, tb, u);
+    let blend = GhostPose::blend(a, b, vmx::min(1.0, vmx::max(0.0, u)));
+    GhostPose { trajectory_position: [x, y, z], ..blend }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stream {
     Posi = 0,
@@ -219,6 +228,12 @@ impl GhostPlayback {
         let r = self.ring.read()?;
         let (a, b) = (replay.gmpy.samples.get(r.prev.sample)?, replay.gmpy.samples.get(r.next.sample)?);
         Some(GhostPose::blend(a, b, vmx::min(1.0, vmx::max(0.0, r.u))))
+    }
+
+    pub fn recorded_pose(&self, replay: &GhostReplay) -> Option<GhostPose> {
+        let r = self.ring.read()?;
+        let (a, b) = (replay.gmpy.samples.get(r.prev.sample)?, replay.gmpy.samples.get(r.next.sample)?);
+        Some(recorded_pose(a, r.prev.time, b, r.next.time, r.u))
     }
 
     pub fn pose_at(&self, replay: &GhostReplay, t: f32) -> Option<GhostPose> {

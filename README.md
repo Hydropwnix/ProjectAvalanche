@@ -274,15 +274,17 @@ No. It is an independent community project, not affiliated with, endorsed or spo
 
 You need Rust (stable, 1.97.1 or newer, from [rustup](https://rustup.rs)), a C++ compiler (Luau, the scripts' engine,
 is built from source) and [NASM](https://nasm.us) 2.14 or newer on the `PATH` (the mod movies' AV1 decoder assembles
-its x86-64 kernels with it). On Linux, Bevy also needs a few system libraries; on Debian or Ubuntu (`build-essential`
-brings the C++ compiler):
+its x86-64 kernels with it). On Windows you also need [CMake](https://cmake.org) 3.16 or newer on the `PATH` (SDL,
+which reads PlayStation and Nintendo controllers there, is built from source). On Linux, Bevy also needs a few system
+libraries; on Debian or Ubuntu (`build-essential` brings the C++ compiler):
 
 ```sh
 sudo apt-get install build-essential pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
   libgtk-3-dev nasm
 ```
 
-On Windows: `winget install NASM.NASM` (or `choco install nasm`), then add `C:\Program Files\NASM` to the `PATH`.
+On Windows: `winget install NASM.NASM Kitware.CMake` (or `choco install nasm cmake`), then add `C:\Program Files\NASM`
+and, if `cmake --version` finds nothing in a new terminal, `C:\Program Files\CMake\bin` to the `PATH`.
 
 Then, in `Engine/`:
 
@@ -389,7 +391,7 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-ridernet-auth` | signing in to RiderNet: OpenID Connect's authorization code flow with PKCE in the system browser, a loopback redirect, the session file |
 | `crates/ssx-ridernet-game` | the game's RiderNet: the client over the player's session, the online link the front end and the ride use, signing in from the game |
 | `crates/ssx-discord` | Discord Rich Presence: the Discord app's local connection (a Unix socket or a Windows named pipe), the activity the game shows, a thread of its own within Discord's rate limit; every reply read as hostile input; off unless the launcher's switch is on |
-| `vendor/` | eight third-party crates (lightyear's, bevy_replicon) as published, with the fixes their files mark "Project Avalanche patch" (`vendor/PATCHES.md`); the workspace uses them through `[patch.crates-io]` |
+| `vendor/` | twelve third-party crates (lightyear's, bevy_replicon, rav1d, gilrs and gilrs-core) as published, with the fixes and additions their files mark "Project Avalanche patch" (`vendor/PATCHES.md`; one builds SDL for gilrs-core on Windows); the workspace uses them through `[patch.crates-io]` |
 
 ## AI Disclaimer
 

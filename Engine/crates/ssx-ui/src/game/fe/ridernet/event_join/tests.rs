@@ -230,6 +230,28 @@ fn a_join_goes_the_consoles_way_to_the_drop_screen() {
 }
 
 #[test]
+fn the_wish_to_watch_an_event_ends_on_the_way_back_from_its_drop_screen() {
+    let mut g = Game::new();
+    g.read();
+    g.call(|fe, env| assert!(watch(fe, env, event(7))));
+    g.call(|fe, env| frame(fe, env, 0.1));
+    assert_eq!(g.fe.event_join.watch.map(|w| w.0), Some(event(7)), "kept while the save runs");
+    g.save_ended();
+    g.values.set_int(crate::game::liveevents::ui::DROP_COST, 500);
+    g.values.set_int(crate::game::liveevents::ui::REMAINING_TIME_STATE, 1);
+    let (credits, drop) = (g.fe.profile.credits(), g.fe.event_join.watch.expect("the wish").1);
+    for screen in [id::GLOBAL_DROP, id::EQUIPMENT, id::GLOBAL_DROP] {
+        g.fe.screen = screen;
+        g.call(|fe, env| frame(fe, env, 0.1));
+    }
+    assert!(g.call(|fe, env| crate::game::fe::globe::live::select_global_drop(fe, env, drop)));
+    assert_eq!((g.fe.profile.credits(), g.values.int(RESERVED_DROP_COST)), (credits, 0));
+    g.fe.screen = id::GLOBAL_PEAK;
+    g.call(|fe, env| frame(fe, env, 0.1));
+    assert_eq!(g.fe.event_join.watch, None);
+}
+
+#[test]
 fn an_event_that_ended_while_saving_leaves_the_page_up() {
     let mut g = Game::new();
     g.read();
@@ -306,7 +328,10 @@ fn the_strip_stands_on_a_layer_of_its_own() {
 fn the_events_texts_are_in_every_language() {
     let mine = |k: &str| {
         let own = ["TXT_AVA_EVENTS_", "TXT_AVA_JOIN_", "TXT_AVA_SHARE_"].iter().any(|p| k.starts_with(p));
-        (own && k != "TXT_AVA_JOIN_DATA_INCOMPLETE") || k == "TXT_AVA_OPT_SHOW_MY_EVENT"
+        let watched = ["WATCH", "TITLE", "GIVE_UP", "FEE", "TOO_POOR", "REFUSED", "NO_ENTRY"];
+        (own && k != "TXT_AVA_JOIN_DATA_INCOMPLETE")
+            || k == "TXT_AVA_OPT_SHOW_MY_EVENT"
+            || k.strip_prefix("TXT_AVA_SPECTATE_").is_some_and(|k| watched.contains(&k))
     };
     let slots = |t: &str| (t.matches("%1s").count(), t.matches("%2s").count());
     let english = crate::game::port::builtin_strings().unwrap();

@@ -33,7 +33,7 @@ pub use clock::{
     VIEW_MAP_WINDOW_TICKS, ViewClock, ViewMap, align_due, align_steps, local_time,
 };
 pub use roster::{ClientRoster, ControlOutbox, RosterPlayer};
-pub use scripts::{ScriptReceived, ScriptSend};
+pub use scripts::{RiderLevels, ScriptReceived, ScriptSend};
 
 pub struct NetClientPlugin;
 
@@ -50,7 +50,7 @@ impl Plugin for NetClientPlugin {
         app.init_resource::<ViewClock>();
         app.init_resource::<crate::traffic::ClientTraffic>();
         app.init_resource::<ChatInbox>().init_resource::<ChatSend>();
-        app.init_resource::<ScriptReceived>().init_resource::<ScriptSend>();
+        app.init_resource::<ScriptReceived>().init_resource::<ScriptSend>().init_resource::<RiderLevels>();
         app.add_systems(PreUpdate, scripts::receive.in_set(NetSystems::Receive).after(receive_control));
         app.add_systems(PostUpdate, scripts::send.in_set(NetSystems::Send));
         app.add_systems(
@@ -459,6 +459,7 @@ pub fn reset_session(world: &mut World) {
     world.insert_resource(ChatInbox::default());
     world.insert_resource(ChatSend::default());
     world.insert_resource(ScriptReceived::default());
+    world.insert_resource(RiderLevels::default());
     world.insert_resource(ScriptSend::default());
 }
 

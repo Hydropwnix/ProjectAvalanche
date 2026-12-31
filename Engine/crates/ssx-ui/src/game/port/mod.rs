@@ -1,3 +1,11 @@
+//! The port's own front-end layer (`Docs/architecture/multiplayer.md` §10, `Docs/research/ui.md` §24): the files under
+//! `Engine/assets/fe/` compiled into the game — generated views' layouts, view models, data definitions, extensions of
+//! the disc's view models, a nav overlay, popups, strings and the credits — served as a file source of their own
+//! ([`files::PortFiles`], `ava/fe/…`) over the disc, and their registration with the framework: the views' movies built
+//! into the movie library, their native classes registered, the views added to the ViewMap through the framework's own
+//! `AddToViewMap`. No disc movie is changed. With it the Project Avalanche menu replaces the main menu; without it
+//! (`--classic-front-end`) the front end is the disc's alone. Port feature, not in the original.
+
 #[cfg(feature = "net")]
 pub mod chat_prompt;
 pub mod feed;
@@ -23,14 +31,18 @@ use crate::fs::{FileSource, PackageOrigin};
 use crate::library::Library;
 use files::ROOT;
 
+/// One port file: its path below `Engine/assets/fe/` and its text, compiled in.
 macro_rules! port_files {
     ($($path:literal),* $(,)?) => {
         &[$(($path, include_str!(concat!("../../../../../assets/fe/", $path)))),*]
     };
 }
 
+/// The files, by their path below `Engine/assets/fe/` (served at `ava/fe/<path>`); with the `net` feature also
+/// [`NET_FILES`].
 pub const FILES: &[(&str, &str)] = port_files![
     "views/ava_keyboard.json",
+    // the Project Avalanche menu (Docs/research/ui.md §25)
     // PORT(choice): the hub's rows show the item's name only, 60 px high: its cell plays `components.MainMenuCell`'s
     // title-only frames (`Off->Highlight`, `Highlight`, `Unhighlight`: the bottom line at 53 px, 20 px above the
     // `…Info` set's 73, a row of 60 where the `…Info` row is `DEFAULT_HEIGHT` 80) instead of the `…Info` set the class
@@ -61,6 +73,7 @@ pub const FILES: &[(&str, &str)] = port_files![
     // this view is scaled 0.75 about the stage's middle there (90 … 1170 → 227.5 … 1037.5, inside the 226 … 1048 the
     // disc's edge clips reach on 4:3: 90 + 136 and the HUD frame's 1184 − 136); the disc has no such list.
     "views/ava_maps.json",
+    // Docs/architecture/ridernet-friends.md §9.14
     // PORT(choice): RiderNet's Events page is laid out as the Maps page (the track listing's frame, its rows, stripes
     // and scroll bar, the 314-px details panel at (856, 219), the callouts at (90, 634), 0.75 on 4:3) on the activity
     // feed's layer, with its title over the header band as the packages' menus have theirs; its columns: the event 150
@@ -68,6 +81,7 @@ pub const FILES: &[(&str, &str)] = port_files![
     // 267.1 px in 270), the time left and the riders 80 (the headers' longest 65.8 px in 76), the cost 120 (nine digits).
     // The console had no list of events, only the globe.
     "views/ava_events.json",
+    // Docs/architecture/ridernet-friends.md §9.14
     // PORT(choice): the events strip over RiderNet's home and friends page (`activityfeedhome`, `activityfeedfriends`,
     // whose movies stay the disc's) is a 294 × 150 panel at (876, 484), on the home 376 wide at x 794 for the chat's
     // key in its prompts (`port::chat_prompt`): its right edge is the manual's (1170), it
@@ -79,6 +93,7 @@ pub const FILES: &[(&str, &str)] = port_files![
     // A layer shows one view, so it stands on the ride's leaderboard's (depth 9: over the feed and the dock, under the
     // popups), which the disc's navigation loads in the Gameplay HUD state only. The console's pages had neither.
     "views/ava_feedevents.json",
+    // the Options' list: the disc's `SettingsMenu` (views/settingsmenu.gfx) as it opens from a menu, with a scroll bar
     // PORT(choice): the port's Options list has 10 rows (12 with the network, one more while a package has a menu) and
     // shows 8, where the disc's `SettingsMenu` (5 rows, `MAX_VISIBLE_MENU_ROWS`) places no scroll bar; 8 rows of the
     // menu's 60-px cells, 10 overlapping, make `ListMenu.RedrawPanel`'s panel 8 · 60 − 7 · 10 + 5 − 14 = 401 px high,
@@ -95,6 +110,9 @@ pub const FILES: &[(&str, &str)] = port_files![
     // package's "Einstellungen der Tonausgabe" is 381 px); every row's label is a page's name (the Player Name row
     // names the setting, `fe::ava::options`), the longest English one about 250 px.
     "views/ava_options.json",
+    // the packages' menus (modding API level 2): one movie registered as `ava_modmenu` on the activity feed's layer
+    // (from the Options) and as `ava_modmenu_pause` on the screen's (from the pause menu), as the disc registers
+    // `settingsmenu.swf` twice; the view `SettingsMenu`'s base, input priority MEDIUM, every input taken.
     // PORT(choice): the packages' menus are a screen of the port's own in the Maps page's frame (the track listing's:
     // a title in DIN Engschrift 30 at (90, 181) with the tabs right of it; the header band at (90, 219) holding the
     // page's subtitle; the rows' panel at (92, 257), 736 wide, 9 rows of 34 px or 5 × 3 tiles of 120 × 100 from the
@@ -124,7 +142,13 @@ pub const FILES: &[(&str, &str)] = port_files![
     // `pausemenu` view model (`avaphotopause`, `viewmodels/extensions.json`; round modcam1); the console's pause menu
     // has no camera.
     "viewmodels/datadefinitions/avaphotopause.dd",
+    "viewmodels/datadefinitions/avaspectatepause.dd",
+    "popups/ava_spectate_confirm.pop",
+    "popups/ava_spectate_message.pop",
+    // the way back of a screen a package opened (`fe::revived`, modscreens1): the provider `avascreenback`, added to
+    // the disc's `quicktrack` and `errorscreen` view models (`viewmodels/extensions.json`)
     "viewmodels/datadefinitions/avascreenback.dd",
+    // the quit's loading screen's way out (`fe::quit_back`, round rnloadabort1): its prompt
     // PORT(choice): the prompt is a view of the port's own over the quit's loading screen (`ava_quitback`, no
     // provider, loaded by the overlay's root region `avaquitback` on `ava_quitback_enable` while the way out listens):
     // one callout, the disc's back glyph with `TXT_BACK`, at (1080, 544), right of the picture and 11 px above the Pro
@@ -135,6 +159,7 @@ pub const FILES: &[(&str, &str)] = port_files![
     // (`invoke(nisprompt_disable)`) and only a level's HUD uses; a layer holds one view. The loading screen has no
     // prompt of its own (`equipmentloading.gfx` names no callout bar), and the console no way out there.
     "views/ava_quitback.json",
+    // Docs/architecture/event-links.md "Share Event"
     // PORT(choice): the drop screen's "Share Event" is a view of the port's own over the disc's `globaldrop`: one
     // callout, the left bumper, at (96, 594), a row above that screen's own bar (y 634: the credit pack, the gamer
     // card), on the layer of the ride's boost notification, which no menu uses. The console had no links.
@@ -172,11 +197,15 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_options_reset.pop",
     "popups/ava_net_message.pop",
     "popups/ava_maps_message.pop",
+    // a level that did not come up: its message (`fe::level_lost`)
     "popups/ava_level_lost.pop",
     "popups/ava_settings_broken.pop",
     "popups/ava_settings_newer.pop",
+    // the HUD layout screen's save: the same popups with their own events (the `main` state's: the writer answers
+    // after the screen has closed)
     "popups/ava_hud_settings_broken.pop",
     "popups/ava_hud_settings_newer.pop",
+    // Docs/architecture/ridernet-glue.md §5
     // PORT(choice): signing in to RiderNet from the game (round rnglue1): the offline gate's prompt (title RiderNet, the
     // port's words, the disc's `TXT_SIGN_IN` and `TXT_CANCEL`), the wait (the port's words, `TXT_CANCEL`) and the
     // message of a sign-in that did not finish (the port's words, `TXT_OK`), raised on the main menu's state
@@ -185,12 +214,14 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_ridernet_signin.pop",
     "popups/ava_ridernet_wait.pop",
     "popups/ava_ridernet_message.pop",
+    // Docs/architecture/ridernet-service.md §14.2
     // PORT(choice): a suspended RiderNet account's popup (round rnmod1): title RiderNet, the disc's
     // `TXT_ONLINE_ACCOUNT_BANNED` with the staff's reason and the suspension's end (the port's English words), the
     // disc's `TXT_OK`; raised on `main` (`nav/overlay.json`: over any screen, as the login that the service refused
     // can run from the boot, the main menu or the reconnect route). The console's `loginerror` screen showed the disc's
     // text alone with one row.
     "popups/ava_ridernet_account.pop",
+    // Docs/architecture/ridernet-friends.md §9.8
     // PORT(choice): RiderNet's friends on the friends screen (round rnfriends2) and the wall menu (rnwall1): a card per
     // player (a friend: Remove; a received request: Accept, Decline; a sent request: Withdraw; any other player: the
     // disc's `TXT_SEND_FRIEND_REQUEST`; each with the disc's `TXT_BACK`) and the outcome's message (`TXT_OK`), title
@@ -202,11 +233,13 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_friends_card_sent.pop",
     "popups/ava_friends_card_potential.pop",
     "popups/ava_friends_message.pop",
+    // Docs/architecture/ridernet-events.md §2.7
     // PORT(choice): a ride in a custom event the service withdrew ends with the port's message (round rnwithdrawtell1):
     // title and body the port's English words in every language (`TXT_AVA_EVENT_REMOVED_TITLE`,
     // `TXT_AVA_EVENT_REMOVED`), the disc's `TXT_OK`, raised on `Gameplay` over every popup (`nav/overlay.json`), its OK
     // the gameplay's quit for a disconnection. The console had no withdrawal.
     "popups/ava_event_removed.pop",
+    // Docs/architecture/event-links.md
     // PORT(choice): joining a live event from outside its screens and sharing one (round rnjoin1): the question before a
     // run or a server is left (No by default) and the messages, title the disc's "Global Events", bodies the port's
     // words, raised on `main`. The console joined events from its own screens alone.
@@ -227,6 +260,10 @@ pub const FILES: &[(&str, &str)] = port_files![
     "third_party.json",
 ];
 
+/// The server browser's files (the `net` feature, phase F2): its view, view models, data definitions, popups, the
+/// Options' player-name message and the nav states (`nav/overlay_net.json`, applied over `nav/overlay.json`); a
+/// session's in-level screens (the pause menu's provider added to the game's `pausemenu` view model,
+/// `viewmodels/extensions_net.json`; the Players screen, the chat layer, the quick chat, the Leave popup).
 #[cfg(feature = "net")]
 pub const NET_FILES: &[(&str, &str)] = port_files![
     // PORT(choice): the server browser's list is laid out as the maps' (the track listing's frame: the header band at
@@ -246,6 +283,7 @@ pub const NET_FILES: &[(&str, &str)] = port_files![
     "viewmodels/datadefinitions/avabrowserfilters.dd",
     "nav/overlay_net.json",
     "popups/ava_connecting.pop",
+    // resources (net6): the download screen
     "popups/ava_downloading.pop",
     "popups/ava_browser_message.pop",
     "popups/ava_link_confirm.pop",
@@ -264,46 +302,61 @@ pub const NET_FILES: &[(&str, &str)] = port_files![
     "views/ava_players.json",
     "views/ava_chat.json",
     "views/ava_chat_entry.json",
+    "views/ava_standings.json",
     "views/ava_quickchat.json",
     "viewmodels/avaplayers.vm",
     "viewmodels/avachat.vm",
     "viewmodels/avachatentry.vm",
+    "viewmodels/avastandings.vm",
     "viewmodels/avaquickchat.vm",
     "viewmodels/datadefinitions/avaplayers.dd",
     "viewmodels/datadefinitions/avachat.dd",
+    "viewmodels/datadefinitions/avastandings.dd",
     "viewmodels/datadefinitions/avaquickchat.dd",
     "viewmodels/datadefinitions/avapausemenu.dd",
     "viewmodels/extensions_net.json",
     "popups/ava_leave_server.pop",
 ];
+/// Without the `net` feature the browser is not there.
 #[cfg(not(feature = "net"))]
 pub const NET_FILES: &[(&str, &str)] = &[];
 
+/// Every compiled-in port file: [`FILES`] and [`NET_FILES`].
 pub fn all_files() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     FILES.iter().chain(NET_FILES.iter())
 }
 
+/// The views a tester opens (`--open-view <name>`) and the nav event that opens each.
 pub const OPENERS: &[(&str, &str)] = &[
     ("keyboard", "ava_keyboard_open"),
     ("credits", "go_to_ava_credits"),
     ("options", "go_to_ava_options"),
+    // maps (M8b)
     ("maps", crate::game::fe::ava::maps::OPEN),
 ];
 
+/// The nav state a test opening waits for: the Project Avalanche menu, idle.
 pub const OPEN_FROM: &str = "AvaHub";
 
+/// The largest port file read, in bytes (the port's files are its own today, a mod's tomorrow: read as hostile).
 pub const MAX_FILE: usize = 256 * 1024;
 
+/// The port's front-end layer of one session.
 #[derive(Default)]
 pub struct PortFe {
     pub layouts: Vec<Layout>,
+    /// The port's strings (`strings/eng_us.json`).
     pub strings: Vec<(String, String)>,
+    /// The views' movies built and registered with the framework.
     pub registered: bool,
+    /// The test option's nav event, raised once the Project Avalanche menu is idle.
     pub open: Option<String>,
+    /// What the registration did and what it refused.
     pub log: Vec<String>,
 }
 
 impl PortFe {
+    /// `open` is a test option's view (`OPENERS`).
     pub fn new(open: Option<&str>) -> Result<PortFe> {
         let open = match open {
             Some(name) => {
@@ -317,6 +370,7 @@ impl PortFe {
     }
 }
 
+/// The text of a port file (`ava/fe/<rel>`), UTF-8, at most [`MAX_FILE`] bytes.
 pub fn read_text(files: &dyn FileSource, path: &str) -> Result<String> {
     let data = files.read(path).with_context(|| format!("{path} not found"))?;
     if data.len() > MAX_FILE {
@@ -325,6 +379,7 @@ pub fn read_text(files: &dyn FileSource, path: &str) -> Result<String> {
     String::from_utf8(data).with_context(|| format!("{path}: not UTF-8"))
 }
 
+/// The name a listed file gives (its stem): `[a-z0-9_]`, as the disc's view model, provider and popup names are.
 fn stem<'a>(path: &'a str, extension: &str) -> Result<&'a str> {
     let name = path.rsplit('/').next().and_then(|f| f.strip_suffix(extension)).unwrap_or_default();
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
@@ -333,6 +388,7 @@ fn stem<'a>(path: &'a str, extension: &str) -> Result<&'a str> {
     Ok(name)
 }
 
+/// `strings/<language>.json`: `TXT_AVA_*` keys and their texts.
 pub fn parse_strings(path: &str, text: &str) -> Result<Vec<(String, String)>> {
     let root = json::parse(text, &crate::author::limits::JSON)
         .map_err(|e| anyhow::anyhow!("{path}: {}: {}", e.pos, e.message))?;
@@ -351,11 +407,16 @@ pub fn parse_strings(path: &str, text: &str) -> Result<Vec<(String, String)>> {
     Ok(out)
 }
 
+/// The port's strings (`strings/eng_us.json` as compiled in, [`files::PortFiles`]) for the string table in either
+/// front-end mode: with the classic front end the port's screens are off, not its text — a port notice in a disc
+/// screen (the results' dock, `fe::notify::post_best_not_kept`) shows them.
 pub fn builtin_strings() -> Result<Vec<(String, String)>> {
     let path = format!("{ROOT}strings/eng_us.json");
     parse_strings(&path, &read_text(&files::PortFiles, &path)?)
 }
 
+/// The port's strings in `language`: its own file's (`strings/<language>.json`), then the English ones it has no word
+/// for ([`builtin_strings`]).
 pub fn builtin_strings_in(language: crate::game::loc::Language) -> Result<Vec<(String, String)>> {
     let english = builtin_strings()?;
     if language == crate::game::loc::Language::English {
@@ -368,6 +429,7 @@ pub fn builtin_strings_in(language: crate::game::loc::Language) -> Result<Vec<(S
     Ok(own)
 }
 
+/// `viewmodels/extensions.json`: providers the port adds to the disc's view models (`{view_model, providers}`).
 pub fn parse_extensions(path: &str, text: &str) -> Result<Vec<(String, Vec<String>)>> {
     let root = json::parse(text, &crate::author::limits::JSON)
         .map_err(|e| anyhow::anyhow!("{path}: {}: {}", e.pos, e.message))?;
@@ -408,6 +470,12 @@ pub fn parse_extensions(path: &str, text: &str) -> Result<Vec<(String, Vec<Strin
 }
 
 impl crate::game::GameUi {
+    /// Turns the port's front-end layer on (after the front end is attached, before the first update): its view
+    /// models, data definitions and popups join the disc's — none may take a name the disc has — its providers are
+    /// added to the disc's view models it extends, its nav overlay to the statechart, its strings to the table; its
+    /// views are registered when the framework announces itself. `files` is the session's mount (the port's files
+    /// over the disc, [`files::PortFiles`]); with the layer on, the game starts with the Project Avalanche intro (no
+    /// boot movie: `fe::ava::intro::turn_on`) and the boot's end leads to the Project Avalanche menu.
     pub fn enable_port_fe(&mut self, files: &dyn FileSource, mut port: PortFe) -> Result<()> {
         if self.nav.started() {
             bail!("the port's front-end layer must be enabled before the nav starts");
@@ -421,6 +489,7 @@ impl crate::game::GameUi {
             let text = read_text(files, &path)?;
             self.store.add_view_model(stem(&path, ".vm")?, &text).with_context(|| format!("port file {path}"))?;
         }
+        // the menu's extensions, then the network session's (the `net` feature's file, when it is there)
         for path in [format!("{ROOT}viewmodels/extensions.json"), format!("{ROOT}viewmodels/extensions_net.json")] {
             if path.ends_with("_net.json") && !files.exists(&path) {
                 continue;
@@ -444,6 +513,7 @@ impl crate::game::GameUi {
         let chart: serde_json::Value = serde_json::from_slice(&data).context("parsing ssxgame.nav")?;
         let overlay = overlay::Overlay::parse(&read_text(files, &format!("{ROOT}nav/overlay.json"))?)?;
         let mut chart = overlay.apply(&chart)?;
+        // the server browser's states, over the menu's (the `net` feature)
         let net = format!("{ROOT}nav/overlay_net.json");
         if files.exists(&net) {
             chart = overlay::Overlay::parse(&read_text(files, &net)?)?.apply(&chart)?;
@@ -457,6 +527,7 @@ impl crate::game::GameUi {
         for (key, text) in &port.strings {
             self.loc.add_port_string(key, text)?;
         }
+        // the packages' strings over the port's too (a package may replace a `TXT_AVA_*` string)
         for line in super::apply_package_strings(files, &mut self.loc) {
             self.stats.content_notices.push(line);
         }
@@ -468,11 +539,14 @@ impl crate::game::GameUi {
             port.layouts.push(Layout::parse(&path, &read_text(files, &path)?).map_err(anyhow::Error::msg)?);
         }
         fe.ava.hub.on = true;
+        // the Project Avalanche intro, the game's first picture: no boot movie (the port choice is there)
         crate::game::fe::ava::intro::turn_on(fe, &mut self.values);
         self.port = Some(port);
         Ok(())
     }
 
+    /// The port's views registered with the framework, once it announced its handler (`kNavViewReady`: the
+    /// `Application` has made its navigator and the navigator's ViewMap, `application.gfx` `Application.Init`).
     pub(crate) fn port_register(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player) {
         let Some(port) = self.port.as_mut() else { return };
         if port.registered {
@@ -509,6 +583,7 @@ impl crate::game::GameUi {
         }
         if let Some(fe) = self.fe.as_mut() {
             fe.ava.keyboard.glyphs = keyboard_glyphs(lib, &layouts);
+            // the disc's fonts (both regions' libraries) and the packages' (`shown` adds the shipped set's)
             let all = lib
                 .font_library()
                 .values()
@@ -521,14 +596,20 @@ impl crate::game::GameUi {
         }
     }
 
+    /// A text field has the focus (the on-screen keyboard is open): a PC keyboard's keys type into it instead of
+    /// being pad buttons (§10.4).
     pub fn text_focused(&self) -> bool {
         self.fe.as_ref().is_some_and(|f| f.ava.keyboard.active)
     }
 
+    /// A PC keyboard's text or editing key into the focused field.
     pub fn text_input(&mut self, input: crate::game::fe::ava::keyboard::TextInput) {
         self.fe_call(|fe, env| crate::game::fe::ava::keyboard::text_input(fe, env, input));
     }
 
+    /// A text entry asked of the on-screen keyboard (title, length, password mode, who receives the result): it opens
+    /// over the screen that is up. Refused without the port's front-end layer, while the keyboard serves another
+    /// request, or for a length outside 1 … `keyboard::MAX_LEN`.
     pub fn request_text(&mut self, req: crate::game::fe::ava::keyboard::TextRequest) -> Result<()> {
         if self.port.is_none() {
             bail!("the on-screen keyboard is the port's front-end layer's (off with the classic front end)");
@@ -538,16 +619,19 @@ impl crate::game::GameUi {
         out.map_err(anyhow::Error::msg)
     }
 
+    /// What the server browser asks of the host (a join, its cancel), in order.
     #[cfg(feature = "net")]
     pub fn take_net_requests(&mut self) -> Vec<crate::game::fe::ava::browser::NetRequest> {
         self.fe.as_mut().map(|f| std::mem::take(&mut f.ava.browser.requests)).unwrap_or_default()
     }
 
+    /// The host's word on a join the browser asked for.
     #[cfg(feature = "net")]
     pub fn net_progress(&mut self, p: crate::game::fe::ava::browser::NetProgress) {
         self.fe_call(|fe, env| crate::game::fe::ava::browser::connect::progress(fe, env, p));
     }
 
+    /// A link's server (read strictly by the host): the browser asks the player before anything is sent.
     #[cfg(feature = "net")]
     pub fn open_link(&mut self, address: ssx_net_join::browse::ServerAddress) {
         if let Some(fe) = self.fe.as_mut() {
@@ -556,6 +640,8 @@ impl crate::game::GameUi {
         }
     }
 
+    /// T on a PC keyboard (`quick` false: the keyboard for a chat line) or the pad's chat button (`quick`: the quick
+    /// chat) in a network session's level (the `net` feature); whether it opened.
     pub fn chat_open(&mut self, quick: bool) -> bool {
         #[cfg(feature = "net")]
         {
@@ -575,6 +661,8 @@ impl crate::game::GameUi {
         }
     }
 
+    /// Quick Join's key (F1, or a click of the `pad`'s left stick): the event of the card the screen offers is wanted;
+    /// whether there was one (the `net` feature).
     pub fn chat_join(&mut self, pad: bool) -> bool {
         #[cfg(feature = "net")]
         {
@@ -595,6 +683,7 @@ impl crate::game::GameUi {
         }
     }
 
+    /// The clips of the chat's prompts in the screen's bar, for the pointer (none without the `net` feature).
     pub(in crate::game) fn chat_clips(&self) -> [Option<crate::display::InstanceId>; 2] {
         #[cfg(feature = "net")]
         return self.chat_prompt.clips();
@@ -602,6 +691,8 @@ impl crate::game::GameUi {
         [None; 2]
     }
 
+    /// The host's word on the pad's D-pad (the classic controls or the one who watches a ride use its left) and the way
+    /// into the quick chat with it; and whether the ride is still before its start (a pad may type then).
     #[cfg(feature = "net")]
     pub fn chat_pad_key(
         &mut self,
@@ -615,6 +706,8 @@ impl crate::game::GameUi {
         chat.pad_key()
     }
 
+    /// A network session's chat entry or quick chat is open (the `net` feature): the host holds the ride's pads and keys,
+    /// and START is the entry's, not the pause's.
     pub fn chat_held(&self) -> bool {
         #[cfg(feature = "net")]
         return self.fe.as_ref().is_some_and(crate::game::fe::ava::session::chat::held);
@@ -622,6 +715,7 @@ impl crate::game::GameUi {
         false
     }
 
+    /// The server browser is the screen (the shell then reads the right stick's click as its search key).
     pub fn browser_active(&self) -> bool {
         #[cfg(feature = "net")]
         return self.fe.as_ref().is_some_and(|f| f.ava.browser.active);
@@ -629,17 +723,24 @@ impl crate::game::GameUi {
         false
     }
 
+    /// The host's finished text entries (`Requester::Host`), in order; a provider takes its own with
+    /// `keyboard::take_result`.
     pub fn take_text_results(&mut self) -> Vec<crate::game::fe::ava::keyboard::TextResult> {
         self.fe.as_mut().map(|f| f.ava.keyboard.take_host()).unwrap_or_default()
     }
 
+    /// The test option's opening: once the Project Avalanche menu is up and nothing loads, its event is raised
+    /// (once).
     pub(crate) fn port_open(&mut self) {
+        // the profile's renames answered off the frame, before the prompt's step that waits for its own; the Options'
+        // refusal popup is theirs (`AvaOptions`, `AvaOptionsPage`: `nav/overlay_net.json`)
         #[cfg(feature = "net")]
         if self.fe.as_ref().is_some_and(|f| f.ava.profile.waiting() || f.ava.options.refused.is_some()) {
             let options_up = self.nav.is_active("AvaOptions") || self.nav.is_active("AvaOptionsPage");
             self.fe_call(|fe, env| crate::game::fe::ava::profile::renamed(fe, env, options_up));
         }
         let ready = self.nav.is_active(OPEN_FROM) && !self.views_loading();
+        // the first start's name prompt holds the menu: the opening waits for its answer
         #[cfg(feature = "net")]
         if self.name_prompt_step(ready) {
             return;
@@ -655,6 +756,11 @@ impl crate::game::GameUi {
     }
 }
 
+/// `_global.Avalanche` with its four native classes (`view::VIEW_METHODS`, `view::CELL_METHODS`): `View.prototype`'s
+/// `__proto__` is `ux.view.View.prototype`, `FEView.prototype`'s `ssx.FEView.prototype` (the front-end screens' class of
+/// `classloader.gfx`, which `MainMenu` extends), `ActivityFeedView.prototype`'s `ssx.FEActivityFeedView.prototype`
+/// (which `SettingsMenu` extends); `Cell.prototype`'s is `ux.view.component.Cell.prototype`, and it implements
+/// `components.IGridMenuCell`.
 fn install_classes(cx: &mut Ctx) -> Result<()> {
     let view_proto = view::global_path(cx, "ux.view.View.prototype");
     let fe_view_proto = view::global_path(cx, "ssx.FEView.prototype");
@@ -701,6 +807,11 @@ fn install_classes(cx: &mut Ctx) -> Result<()> {
     Ok(())
 }
 
+/// One view: its movie checked and left to the library to build when the framework first loads it
+/// ([`crate::library::MovieBuilder`]), its view class and cell classes registered (`Object.registerClass` by export
+/// name, as the disc's movies register theirs), the view added to the ViewMap (`AddToViewMap(id, ViewMap.LAYER_*,
+/// url)`).
+/// A package's layout (`origin`) is built as that package's movie (`content.md` §18.14).
 fn register_view(
     vm: &mut Vm,
     lib: &mut Library,
@@ -770,6 +881,7 @@ fn register_view(
         }
     }
     let url = Value::str(&crate::author::movie_url(&l.view));
+    // the movie under each of its ids (`also`: the disc's `settingsmenu.swf` is registered twice)
     for (id, layer) in ids {
         let layer = vm.get_path(lib, player, &format!("_global.ViewMap.{layer}")).context("the layer's constant")?;
         vm.invoke(lib, player, &format!("{map}.AddToViewMap"), &[Value::str(id), layer, url.clone()])
@@ -778,6 +890,8 @@ fn register_view(
     Ok(())
 }
 
+/// The port's strings and the credits must be drawable by the region's fonts (the `na` library has 229 glyphs): each
+/// character missing from every font of the library is a problem.
 fn glyph_problems(
     lib: &Library,
     loc: &mut crate::game::loc::Localization,
@@ -803,6 +917,8 @@ fn glyph_problems(
     out
 }
 
+/// The characters the on-screen keyboard can type: the glyphs of the font of the keyboard's entry field (the text bound
+/// to `ava_keyboard.text`).
 fn keyboard_glyphs(lib: &Library, layouts: &[Layout]) -> Option<std::collections::BTreeSet<char>> {
     let l = layouts.iter().find(|l| l.view == "ava_keyboard")?;
     let binding = l.logic.texts.iter().find(|t| t.data == "ava_keyboard" && t.field == "text")?;
@@ -833,6 +949,7 @@ mod tests {
         assert!(parse_strings("s", r#"{"TXT_AVA_A": 1}"#).is_err());
         assert_eq!(stem("ava/fe/popups/ava_exit.pop", ".pop").unwrap(), "ava_exit");
         assert!(stem("ava/fe/popups/Ava Exit.pop", ".pop").is_err());
+        // every compiled-in file reads as the strict readers want it
         let files = files::PortFiles;
         for (path, _) in all_files() {
             let text = read_text(&files, &format!("{ROOT}{path}")).unwrap();
@@ -847,8 +964,10 @@ mod tests {
         {
             let net = read_text(&files, &format!("{ROOT}viewmodels/extensions_net.json")).unwrap();
             assert_eq!(parse_extensions("e", &net).unwrap(), [("pausemenu".into(), vec!["avapausemenu".into()])]);
+            // (the base file's own: the main menu's, the Mods item's and the Photo item's)
             let base = read_text(&files, &format!("{ROOT}viewmodels/extensions.json")).unwrap();
-            let pause = ("pausemenu".into(), vec!["avamodspause".into(), "avaphotopause".into()]);
+            let pause =
+                ("pausemenu".into(), vec!["avamodspause".into(), "avaphotopause".into(), "avaspectatepause".into()]);
             assert!(parse_extensions("e", &base).unwrap().contains(&pause));
             overlay::Overlay::parse(&read_text(&files, &format!("{ROOT}nav/overlay_net.json")).unwrap()).unwrap();
         }
@@ -861,16 +980,20 @@ mod tests {
         for key in ["TXT_AVA_BEST_NOT_KEPT_TITLE", "TXT_AVA_BEST_NOT_KEPT_FULL", "TXT_AVA_BEST_NOT_KEPT_NO_ID"] {
             assert!(strings.iter().any(|(k, t)| k == key && !t.is_empty()), "{key}");
         }
+        // `GameUi::new` adds them, the layer's enabling again: the second add keeps the first
         for _ in 0..2 {
             for (k, t) in &strings {
                 loc.add_port_string(k, t).unwrap();
             }
         }
         assert_eq!(loc.text("TXT_AVA_BEST_NOT_KEPT_TITLE"), "Best Not Saved");
+        // a table key of the same hash still refuses a port string
         loc.strings.by_hash.insert(ssx_formats::t3db::loc_hash("TXT_AVA_X"), ("TXT_AVA_X".into(), None));
         assert!(loc.add_port_string("TXT_AVA_X", "x").is_err());
     }
 
+    /// Every language has words of its own for the create screen's Public, for RiderNet's chat and for the quick lines,
+    /// with the English text's places for values, no key the English file lacks, and the English text for the rest.
     #[test]
     fn a_language_s_own_words_come_before_the_english_ones() {
         use crate::game::loc::{Language, Localization};
@@ -894,6 +1017,9 @@ mod tests {
         }
     }
 
+    // round ps3words1
+    /// The Xbox 360's name of a pad button a text says in words, if any: LB, RB, LT, RT, LS, RS, BACK, Guide; A, B,
+    /// X, Y or Back after "pad's", "Pad", "Press" or "with", or A, B, X, Y before a colon; a stick's click.
     fn xbox_button(text: &str) -> Option<String> {
         let mut words: Vec<(&str, usize)> = Vec::new();
         let mut start = None;
@@ -923,6 +1049,9 @@ mod tests {
         None
     }
 
+    /// The port's strings' PlayStation 3 wordings (`<KEY>_PS3`): each has its key, which names a button the Xbox 360's
+    /// way, and says it otherwise; with that set of button icons no text names a button the Xbox 360's way (the HUD
+    /// editor's two keyboard lines name keys: their Y and X are keys).
     #[test]
     fn the_ps3_wordings_name_no_xbox_button() {
         use crate::game::loc::PS3_SUFFIX;
@@ -944,13 +1073,17 @@ mod tests {
             assert_eq!(xbox_button(shown), None, "{key}: {shown:?}");
         }
         assert!(KEYBOARD.iter().all(|k| xbox_button(&strings[*k]).is_some()), "the keyboard lines' exception is used");
-        assert_eq!(worded.len(), 34, "{worded:?}");
+        assert_eq!(worded.len(), 33, "{worded:?}");
+        // the reader: words, not letters inside them
         assert_eq!(xbox_button("Press Y on a server").as_deref(), Some("Y"));
         assert_eq!(xbox_button("LB/RB: part").as_deref(), Some("LB"));
         assert_eq!(xbox_button("A: take").as_deref(), Some("A"));
         assert_eq!(xbox_button("A list, a BACKUP, Back to the menus"), None);
     }
 
+    /// The packages' notice (raised by the script host on the Project Avalanche menu: `POPUP_BODY` set, then the nav
+    /// event `ava_mods_notice`): the menu's state pushes its popup, whose one button's event pops it again; the host's
+    /// `ava_mods_notice_close` pops it on any screen once the menu is left with it up.
     #[test]
     fn the_mods_notice_opens_and_closes_on_the_menu() {
         let files = files::PortFiles;
@@ -968,6 +1101,7 @@ mod tests {
         let none = serde_json::json!([]);
         assert_eq!(on("ava_mods_notice"), (none.clone(), serde_json::json!([["pushPopup", ["ava_mods_notice"]]])));
         assert_eq!(on("ava_mods_notice_ok"), (none.clone(), serde_json::json!([["popPopup", ["ava_mods_notice"]]])));
+        // it never outlives the hub: a region of the root (active on every screen) pops it on the host's close
         let (parent, region) = overlay.0.states.iter().find(|(_, s)| s["name"] == "AvaModsNotice").unwrap();
         assert_eq!(parent, "root");
         let close = &region["transitions"][0];
@@ -978,6 +1112,9 @@ mod tests {
         );
     }
 
+    /// The Mods list's callouts name the buttons its inputs bind: Y (`DIGITAL_THREE`, the callout
+    /// `CALLOUT_FACE_BUTTON_QUATERNARY`) assigns a key, X (`DIGITAL_FOUR`, `…_TERTIARY`) clears it; a click on a callout
+    /// presses its icon's button (`pointer::lists`), so a swapped icon would clear where it says assign.
     #[test]
     fn the_mods_lists_callouts_name_their_buttons() {
         let files = files::PortFiles;
@@ -1001,6 +1138,17 @@ mod tests {
         assert_eq!(action_of(button_of("TXT_AVA_MODS_CLEAR_KEY")), "A_AvaModsClearKey");
     }
 
+    // gamemodes (M8c): the Maps page's mode keys dispatched an action no data definition declared, which the store
+    // routes to no provider (found in the game, 2026-11-06)
+    /// The port's screens keep the disc's text roles and frame (`Docs/research/ui.md` §35): no text below DIN
+    /// Engschrift 18 (the disc's smallest outside the dock), the activity-feed screens' callouts at (90, 634) (the
+    /// keyboard's and the quick chat's inside their panels, the quit's loading screen's prompt at (1080, 544) above
+    /// that screen's Pro Tip band), a table's scroll bar 5 px right of its list (its track 8 px
+    /// right of the panel's edge line, as the track listing's: edge 897, track 905) over the listing's stripes and its
+    /// column headers over their rows' texts 7 px under the header band's top, another list's bar 2 px right of it, no
+    /// text shrinking but a player-name field (the disc's only shrinking table text is
+    /// `exploredrop.gfx`'s gamertag `txtName`), and a 4:3 display moving the views' parts (`RepositionIfSD`), never
+    /// scaling them.
     #[test]
     fn the_port_views_keep_the_discs_text_roles_and_frame() {
         use crate::author::{CellDef, ChildKind, MenuKind, TextFit};
@@ -1008,6 +1156,7 @@ mod tests {
         for (path, _) in all_files() {
             let Some(view) = path.strip_prefix("views/") else { continue };
             let l = Layout::parse(view, &read_text(&files, &format!("{ROOT}{path}")).unwrap()).unwrap();
+            // a path's place on the stage (the placements' offsets added up)
             let at = |path: &str| -> Option<(f32, f32)> {
                 let mut sym = l.symbol(&l.view_symbol)?;
                 let (mut x, mut y) = (l.view_x, l.view_y);
@@ -1037,6 +1186,10 @@ mod tests {
             for t in l.logic.texts.iter().filter(|t| t.fit == TextFit::Shrink) {
                 assert!(name(&t.target), "{view} {}: shrinks", t.target);
             }
+            // a shrinking field is one line high: `textAutoSize` centres a field that is not multiline (+0xF0 bits
+            // 2-3), so its text rectangle (the height less the 2-px gutters) holds the line (the row's height:
+            // ascent + descent rounded, twips; a shorter one would shrink it) with less than a pixel free, and its
+            // text stands within half a pixel of its row's other texts
             let line = |t: &crate::author::TextDef| {
                 let units = match t.font.as_str() {
                     "DIN Engschrift Std" => 959.0 + 256.0,
@@ -1069,6 +1222,9 @@ mod tests {
                     }
                 }
             }
+            // a table with a details panel spans x 90 … 1170 as the RiderNet manual's frame (views/activityfeedmanual.gfx:
+            // its rules end at 1170.3, its panel at 1170.0) and is scaled 0.75 about the stage's middle on 4:3, inside
+            // the 226 … 1048 the disc's edge clips reach there (90 + 136, 1184 − 136); every other view moves by 136
             let scale = l.logic.sd.as_ref().and_then(|sd| sd.scale);
             if at("mcDetailsPanel").is_some() {
                 let edges = l.logic.panels.iter().filter_map(|p| at(&p.target).map(|(x, _)| (x, x + p.width)));
@@ -1079,6 +1235,8 @@ mod tests {
             } else {
                 assert_eq!(scale, None, "{view}");
             }
+            // (`ux.view.View.Initialize`, classloader.gfx, initialises the views among a view's own children alone: a bar
+            // deeper in it has no list of prompts and shows none)
             if let Some(c) = &l.logic.callouts {
                 assert!(!c.target.contains('.'), "{view}: {}", c.target);
             }
@@ -1087,12 +1245,15 @@ mod tests {
             {
                 let place = match l.view.as_str() {
                     "ava_quitback" => (1080.0, 544.0),
+                    // (inside its panel: the bar under it is the friends page's own, `mcButtonCalloutBar` at (91, 645))
                     "ava_feedevents" => (889.0, 602.0),
+                    // (over the drop screen's own bar at y 634)
                     "ava_shareevent" => (96.0, 594.0),
                     _ => (90.0, 634.0),
                 };
                 assert_eq!(at(&c.target), Some(place), "{view}");
             }
+            // a table: the rows over the stripes of `views/activityfeedtracklisting.gfx`'s `mcListBackgroundContainer`
             let table = at("mcTablePanel").is_some();
             for b in &l.logic.scrollbars {
                 let menu = l.logic.menus.iter().find(|m| m.target == b.menu).unwrap();
@@ -1114,9 +1275,12 @@ mod tests {
                 for (k, c) in stripes.iter().enumerate() {
                     let ChildKind::Rect(r) = &c.kind else { panic!("{view} {}: not a rect", c.instance) };
                     assert_eq!((r.width, r.height, r.color), (width, 36.0, [0x43, 0x7e, 0x89, 17]), "{view}");
+                    // 2 or 1.95 px under the even rows (the disc's 40, 40, 39 and 39 twips)
                     assert!((c.y - 2.0 - 68.0 * k as f32).abs() < 0.06, "{view} {}: y {}", c.instance, c.y);
                 }
             }
+            // a table's column headers over their rows' texts (the same x, width and alignment), 7 px under the
+            // header band's top as the track listing's header text in its band (y 190 in the band at 183)
             if table {
                 let menu = l.logic.menus.iter().find(|m| m.target == "mcRows").unwrap();
                 let (rows, band) = (at("mcRows").unwrap(), at("mcHeaderPanel").unwrap());
@@ -1136,6 +1300,12 @@ mod tests {
         }
     }
 
+    /// Every own cell's texts sit centred (±1 px) in the band its `components.Highlight` draws, and the band holds them
+    /// (`Docs/research/ui.md` §35). The band: the component's `mcHighlightBar` at y 1, its `highlightbar` at y 25 with
+    /// a y scale of 0.83332825 and the `bar` at y −30 inside (components/highlight.gfx), so it runs from 1 px under the
+    /// cell's placement of the highlight, `SetHeight`'s height × 0.83332825 high. A text's box: the field's y plus its
+    /// 2-px gutter, the line's ascent plus descent high (gfxfontlib.gfx's `DefineFont2`: DIN Engschrift Std 959 + 256,
+    /// DIN Mittelschrift Std 961 + 256 of 1 024 units, × the size).
     #[test]
     fn every_own_cells_text_sits_centred_in_its_highlight() {
         use crate::author::{CellDef, ChildKind};
@@ -1165,9 +1335,13 @@ mod tests {
                 cells += 1;
             }
         }
+        // the Maps' rows, the events' rows, the mods' rows and tiles, the keyboard's keys; with `net` the browser's rows, the Players'
+        // rows and the quick chat's lines
         assert_eq!(cells, if cfg!(feature = "net") { 8 } else { 5 }, "own cells");
     }
 
+    /// Every action a port view dispatches (its inputs' actions, its paging setup) is declared by one of the port's data
+    /// definitions: the store routes an action to a provider only by its definition (`DataStore::action_provider`).
     #[test]
     fn every_action_a_port_view_dispatches_is_declared() {
         let files = files::PortFiles;
@@ -1194,6 +1368,9 @@ mod tests {
         assert!(checked > 0);
     }
 
+    /// Every data name a port view binds (its texts, menus, scroll bars' windows) is declared by a data definition of a
+    /// provider its view model names: the store serves a subscription only through the view model's providers'
+    /// definitions, so an undeclared name (a window the bar waits for) would never arrive.
     #[test]
     fn every_data_a_port_view_binds_is_declared_by_its_providers() {
         let files = files::PortFiles;
@@ -1224,6 +1401,8 @@ mod tests {
         assert!(checked > 0);
     }
 
+    /// Every own symbol's name is its view's alone: the framework registers them as classes by name, and a second view's
+    /// registration of one is refused, whose load then holds the nav for good.
     #[test]
     fn no_two_port_views_share_a_symbols_name() {
         let files = files::PortFiles;
@@ -1240,6 +1419,8 @@ mod tests {
         assert!(owners.len() > 10);
     }
 
+    /// The port's flow files ssx-content compiles in for `mod check` (`ssx_content::ui::flow::port::FILES`) are the
+    /// front end's: the same paths, texts and `net` flags.
     #[test]
     fn the_flow_files_mod_check_knows_are_the_ports() {
         let flow = |p: &str| ["views/", "viewmodels/", "popups/", "nav/"].iter().any(|d| p.starts_with(d));

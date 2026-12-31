@@ -600,6 +600,9 @@ pub struct Ride {
     /// The terrain streaming measures from [`Ride::stream_start`] (since the level's load, a restart or a survive loop)
     /// rather than the camera (since `MsgEnteredGameplay`).
     stream_from_start: bool,
+    /// PORT(choice): a Global Event's watcher: the terrain streaming follows the camera from the level's load (its own
+    /// rider never enters gameplay). The console's game has no spectator.
+    pub stream_with_camera: bool,
     /// The level's runs before this one ([`Ride::respawn`]: a restart shuts the level's entity down and builds it again,
     /// 0x823FF9F8 → 0x823FEB90): what belongs to that entity starts over ([`Ride::run`]).
     run: u32,
@@ -617,7 +620,7 @@ impl Ride {
     /// survive loop until `MsgEnteredGameplay`: the drop's start, `start::stream_start`); `None` when it follows the
     /// camera (FMWorldManager +0x50, its +0x10 the camera's eye each frame, 0x824D1998).
     pub fn stream_from_start(&self) -> Option<Vec3> {
-        self.stream_from_start.then_some(self.stream_start)
+        (self.stream_from_start && !self.stream_with_camera).then_some(self.stream_start)
     }
 
     /// The run of the level: 0 from its load, one more at each restart ([`Ride::respawn`]). What the level's entity
@@ -737,6 +740,11 @@ impl Ride {
 
     pub fn live_clock(&self) -> bool {
         matches!(self.clock, Clock::Fixed)
+    }
+
+    /// Where the frame is drawn between the last two steps, 0 to 1.
+    pub fn drawn_part(&self) -> f32 {
+        (1.0 - (self.steps as f32 - self.render_time * SIM_HZ)).clamp(0.0, 1.0)
     }
 
     pub fn seconds(&self) -> f32 {
@@ -1014,6 +1022,14 @@ pub fn register(app: &mut App, hud: bool) {
     rumble::register(app);
     app.add_observer(controls::pad_axes_as_read);
     app.init_resource::<PausedFrames>()
+        .init_resource::<crate::camera::spectator::Spectator>()
+        .add_systems(
+            Update,
+            (crate::camera::spectator::focus, crate::camera::spectator::drive)
+                .chain()
+                .after(crate::camera::chase::follow)
+                .run_if(riding),
+        )
         .add_systems(FixedUpdate, fixed_step.in_set(RideStepSet).run_if(riding))
         .add_systems(FixedUpdate, tap_script::steps.after(RideStepSet).run_if(riding))
         .add_systems(FixedUpdate, (pad_script::check, ride_trace::write).after(RideStepSet).run_if(riding))

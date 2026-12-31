@@ -8,7 +8,7 @@ const MAX_DEGREES_FOR_COLLISION_TEST: f32 = 10.0;
 const MAX_DISTANCE_FOR_COLLISION_TEST: f32 = 1.0;
 
 const QUERY_RADII: [f32; 9] = [0.25, 0.25, 0.25, 0.25, 0.25, 0.0, 0.0, 0.0, 0.0];
-const QUERY_CLASS_MASK: u32 = 0x1C00;
+pub(in crate::camera) const QUERY_CLASS_MASK: u32 = 0x1C00;
 
 const RAY_GRID: [Vec2; 9] = [
     Vec2::ZERO,

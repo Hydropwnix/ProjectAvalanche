@@ -1,3 +1,6 @@
+//! Unit tests without game data: round trips, unknown fields, every limit at its maximum and one past it, the byte
+//! limits against the largest bodies, and hostile JSON.
+
 mod activity;
 mod batch;
 mod bigworld;
@@ -16,6 +19,7 @@ mod public;
 mod samples;
 mod sizes;
 mod social;
+mod spectate;
 mod users;
 
 use std::fmt::Debug;
@@ -26,18 +30,22 @@ use serde::de::DeserializeOwned;
 use crate::command::decode;
 use crate::{DecodeError, Endpoint, Invalid, Reason, Validate};
 
+/// The entity id `n`.
 fn id(n: u64) -> crate::EntityId {
     crate::EntityId::new(n).expect("test id in range")
 }
 
+/// The account name `s`.
 fn name(s: &str) -> crate::AccountName {
     crate::AccountName::try_from(s.to_owned()).expect("test name valid")
 }
 
+/// A name of 16 bytes, all `"` but its number in front: the most a name costs in JSON.
 fn worst_name(n: usize) -> crate::AccountName {
     name(&worst_text(crate::AccountName::MAX_BYTES, n))
 }
 
+/// A text of `bytes` bytes: `n` in decimal, then `"` (each escaped to two bytes in JSON).
 fn worst_text(bytes: usize, n: usize) -> String {
     let mut text = n.to_string();
     while text.len() < bytes {
@@ -47,6 +55,7 @@ fn worst_text(bytes: usize, n: usize) -> String {
     text
 }
 
+/// `E`'s request and response survive writing and reading unchanged.
 fn round_trip<E: Endpoint>(request: &E::Request, response: &E::Response)
 where
     E::Request: PartialEq + Debug,
@@ -58,6 +67,7 @@ where
     assert_eq!(&crate::decode_response::<E>(&bytes).expect("response decodes"), response, "{}", E::PATH);
 }
 
+/// `value` with one field more than its type has, at the top of the object `path` names (a list of keys and indexes).
 fn with_extra_field<T: Serialize>(value: &T, path: &[&str]) -> Vec<u8> {
     let mut json = serde_json::to_value(value).expect("value serialises");
     let mut at = &mut json;
@@ -71,6 +81,7 @@ fn with_extra_field<T: Serialize>(value: &T, path: &[&str]) -> Vec<u8> {
     serde_json::to_vec(&json).expect("json writes")
 }
 
+/// A body with a field the type does not have, at `path`, is refused by serde before validation.
 fn refuses_unknown_field<T: Serialize + DeserializeOwned + Validate + Debug>(value: &T, path: &[&str]) {
     let bytes = with_extra_field(value, path);
     match decode::<T>(&bytes, usize::MAX) {
@@ -82,6 +93,7 @@ fn refuses_unknown_field<T: Serialize + DeserializeOwned + Validate + Debug>(val
     }
 }
 
+/// The reason `value` fails validation.
 fn reason<T: Validate>(value: &T) -> Reason {
     match value.validate() {
         Err(Invalid { reason, .. }) => reason,
@@ -89,6 +101,7 @@ fn reason<T: Validate>(value: &T) -> Reason {
     }
 }
 
+/// `value` passes validation and fits `max` bytes as JSON; returns its size.
 fn fits<T: Serialize + Validate>(value: &T, max: usize) -> usize {
     let bytes = crate::command::encode(value, max).expect("the largest value fits its byte limit");
     bytes.len()

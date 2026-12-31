@@ -5,8 +5,11 @@
 // http://opensource.org/licenses/MIT>, at your option. This file may not be
 // copied, modified, or distributed except according to those terms.
 
+use super::sdl::{lock, SdlSource};
 use super::FfDevice;
 use crate::native_ev_codes as nec;
+use crate::sdl_arbiter::{self, Change, Controller};
+use crate::sdl_pads::{self, Pad};
 use crate::wgi_reading::{raw_axis_value, raw_controller_guid, Readings, Timestamped};
 use crate::{utils, AxisInfo, Event, EventType, PlatformError, PowerInfo};
 
@@ -14,6 +17,7 @@ use crate::{utils, AxisInfo, Event, EventType, PlatformError, PowerInfo};
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -33,7 +37,12 @@ use windows::System::Power::BatteryStatus;
 // The general consensus is that standard xbox controllers poll at ~125 hz which
 // means 8 ms between updates.
 // Seems like a good target for how often we update the background thread.
-const EVENT_THREAD_SLEEP_TIME: u64 = 8;
+// Project Avalanche patch T31: the SDL thread sleeps as long.
+pub(super) const EVENT_THREAD_SLEEP_TIME: u64 = 8;
+
+/// Project Avalanche patch T31: which of the backend's two sources offers a gamepad both can see, by
+/// `NonRoamableId`.
+pub(super) type Arbiter = sdl_arbiter::Arbiter<HSTRING, RawGameController>;
 
 const WGI_TO_GILRS_BUTTON_MAP: [(GamepadButtons, crate::EvCode); 14] = [
     (GamepadButtons::DPadUp, nec::BTN_DPAD_UP),
@@ -52,23 +61,47 @@ const WGI_TO_GILRS_BUTTON_MAP: [(GamepadButtons, crate::EvCode); 14] = [
     (GamepadButtons::Y, nec::BTN_NORTH),
 ];
 
+/// Project Avalanche patch T31: whose event it is: a controller of Windows.Gaming.Input or a gamepad SDL has open.
+#[derive(Debug)]
+enum Source {
+    Wgi(RawGameController),
+    Sdl(Arc<Pad>),
+}
+
 /// This is similar to `gilrs_core::Event` but has a raw_game_controller that still needs to be
 /// converted to a gilrs gamepad id.
 #[derive(Debug)]
-struct WgiEvent {
-    raw_game_controller: RawGameController,
+pub(super) struct WgiEvent {
+    source: Source,
     event: EventType,
     pub time: SystemTime,
 }
 
 impl WgiEvent {
-    fn new(raw_game_controller: RawGameController, event: EventType) -> Self {
+    pub(super) fn new(raw_game_controller: RawGameController, event: EventType) -> Self {
         let time = utils::time_now();
         WgiEvent {
-            raw_game_controller,
+            source: Source::Wgi(raw_game_controller),
             event,
             time,
         }
+    }
+
+    /// Project Avalanche patch T31: an event of a gamepad SDL has open.
+    pub(super) fn of_sdl(pad: Arc<Pad>, event: EventType) -> Self {
+        WgiEvent {
+            source: Source::Sdl(pad),
+            event,
+            time: utils::time_now(),
+        }
+    }
+}
+
+/// Project Avalanche patch T31: a controller's vendor and product, 0 for what it does not say.
+fn controller_id(controller: &RawGameController) -> sdl_pads::Id {
+    sdl_pads::Id {
+        vendor: controller.HardwareVendorId().unwrap_or(0),
+        product: controller.HardwareProductId().unwrap_or(0),
     }
 }
 
@@ -78,10 +111,19 @@ pub struct Gilrs {
     rx: Receiver<WgiEvent>,
     join_handle: Option<JoinHandle<()>>,
     stop_tx: Sender<()>,
+    /// Project Avalanche patch T31: the gamepads read through SDL.
+    sdl: Option<SdlSource>,
 }
 
 impl Gilrs {
     pub(crate) fn new() -> Result<Self, PlatformError> {
+        Self::excluding(&|_, _| false)
+    }
+
+    /// Project Avalanche patch T31: as `new`; SDL does not open the gamepads `excluded` names by vendor and product.
+    pub(crate) fn excluding(excluded: &dyn Fn(u16, u16) -> bool) -> Result<Self, PlatformError> {
+        let listed = sdl_pads::listed(excluded);
+        let arbiter = Arbiter::new(listed.clone());
         let raw_game_controllers = RawGameController::RawGameControllers()
             .map_err(|e| PlatformError::Other(Box::new(e)))?;
         let count = raw_game_controllers
@@ -90,30 +132,53 @@ impl Gilrs {
         // Intentionally avoiding using RawGameControllers.into_iter() as it triggers a crash when
         // the app is run through steam.
         // https://gitlab.com/gilrs-project/gilrs/-/issues/132
-        let gamepads = (0..count)
-            .map(|i| {
-                let controller = raw_game_controllers
-                    .GetAt(i)
-                    .map_err(|e| PlatformError::Other(Box::new(e)))?;
-                Gamepad::new(i, controller)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        // Project Avalanche patch T31: a controller SDL may read is not in this first list. SDL reports it, or the
+        // thread below when the arbiter gives it to WGI.
+        let mut gamepads = Vec::new();
+        for i in 0..count {
+            let controller = raw_game_controllers
+                .GetAt(i)
+                .map_err(|e| PlatformError::Other(Box::new(e)))?;
+            if !arbiter.is_listed(controller_id(&controller)) {
+                gamepads.push(Gamepad::new(gamepads.len() as u32, controller)?);
+            }
+        }
 
         let (tx, rx) = mpsc::channel();
         let (stop_tx, stop_rx) = mpsc::channel();
-        let join_handle = Some(Self::spawn_thread(tx, stop_rx));
+        let arbiter = Arc::new(Mutex::new(arbiter));
+        let join_handle = Some(Self::spawn_thread(
+            tx.clone(),
+            stop_rx,
+            listed.clone(),
+            arbiter.clone(),
+        ));
+        let sdl = SdlSource::start(listed, &arbiter, tx);
         Ok(Gilrs {
             gamepads,
             rx,
             join_handle,
             stop_tx,
+            sdl,
         })
     }
 
-    fn spawn_thread(tx: Sender<WgiEvent>, stop_rx: Receiver<()>) -> JoinHandle<()> {
+    fn spawn_thread(
+        tx: Sender<WgiEvent>,
+        stop_rx: Receiver<()>,
+        listed: Vec<sdl_pads::Id>,
+        arbiter: Arc<Mutex<Arbiter>>,
+    ) -> JoinHandle<()> {
         let added_tx = tx.clone();
+        // Project Avalanche patch T31: a controller SDL may read is reported by the thread below, as the arbiter
+        // decides, not by these two handlers. They do not wait for the arbiter: the thread calls WGI while it holds
+        // it, and WGI calls the handlers.
+        let sdl_may_read = listed.clone();
         let added_handler = EventHandler::<RawGameController>::new(move |_, g| {
             if let Some(g) = g.as_ref() {
+                if sdl_may_read.contains(&controller_id(g)) {
+                    return Ok(());
+                }
                 added_tx
                     .send(WgiEvent::new(g.clone(), EventType::Connected))
                     .expect("should be able to send to main thread");
@@ -126,6 +191,9 @@ impl Gilrs {
         let removed_tx = tx.clone();
         let removed_handler = EventHandler::<RawGameController>::new(move |_, g| {
             if let Some(g) = g.as_ref() {
+                if listed.contains(&controller_id(g)) {
+                    return Ok(());
+                }
                 removed_tx
                     .send(WgiEvent::new(g.clone(), EventType::Disconnected))
                     .expect("should be able to send to main thread");
@@ -146,6 +214,8 @@ impl Gilrs {
                 let mut readings: Vec<(HSTRING, Readings<Reading>)> = Vec::new();
                 let mut last_failed_get_id: Option<Instant> = None;
                 let mut last_failed_reading: Option<Instant> = None;
+                // Project Avalanche patch T31: the listed controllers of this look, for the arbiter.
+                let mut listed: Vec<Controller<HSTRING, RawGameController>> = Vec::new();
                 loop {
                     match stop_rx.try_recv() {
                         Ok(_) => break,
@@ -156,6 +226,9 @@ impl Gilrs {
                         Err(TryRecvError::Empty) => {}
                     }
                     controllers.clear();
+                    listed.clear();
+                    // Project Avalanche patch T31: whether WGI listed its controllers at all.
+                    let mut complete = false;
                     // Avoiding using RawGameControllers().into_iter() here due to it causing an
                     // unhandled exception when the app is running through steam.
                     // https://gitlab.com/gilrs-project/gilrs/-/issues/132
@@ -165,6 +238,40 @@ impl Gilrs {
                             if let Ok(controller) = raw_game_controllers.GetAt(index) {
                                 controllers.push(controller);
                             }
+                        }
+                        complete = true;
+                    }
+
+                    // Project Avalanche patch T31: a controller SDL may read is WGI's only while the arbiter says so.
+                    // The arbiter is held until this look's events are sent, so that none of them follows the
+                    // Disconnected SDL's thread sends for a controller it takes over.
+                    let mut arbiter = lock(&arbiter);
+                    if complete {
+                        for controller in controllers.iter() {
+                            let id = controller_id(controller);
+                            if arbiter.is_listed(id) {
+                                if let Ok(key) = controller.NonRoamableId() {
+                                    let controller = controller.clone();
+                                    listed.push(Controller { key, id, controller });
+                                }
+                            }
+                        }
+                        for change in arbiter.wgi_lists(Instant::now(), &listed) {
+                            let event = match change {
+                                Change::Connected(controller) => {
+                                    let id = controller_id(&controller);
+                                    info!(
+                                        "SDL has not taken {:04x}:{:04x}: Windows.Gaming.Input \
+                                         reads it",
+                                        id.vendor, id.product
+                                    );
+                                    WgiEvent::new(controller, EventType::Connected)
+                                }
+                                Change::Disconnected(controller) => {
+                                    WgiEvent::new(controller, EventType::Disconnected)
+                                }
+                            };
+                            let _ = tx.send(event);
                         }
                     }
 
@@ -183,6 +290,12 @@ impl Gilrs {
                                 continue;
                             }
                         };
+                        // Project Avalanche patch T31: a controller held back is not read; when it is offered, its
+                        // first reading then is the base of the comparisons.
+                        if arbiter.is_listed(controller_id(controller)) && !arbiter.offers(&id) {
+                            readings.retain(|(other_id, ..)| id != *other_id);
+                            continue;
+                        }
                         // Find readings for this controller or insert new ones.
                         let index = match readings.iter().position(|(other_id, ..)| id == *other_id)
                         {
@@ -232,6 +345,7 @@ impl Gilrs {
                             }
                         }
                     }
+                    drop(arbiter);
                     thread::sleep(Duration::from_millis(EVENT_THREAD_SLEEP_TIME));
                 }
 
@@ -273,22 +387,40 @@ impl Gilrs {
 
     fn handle_event(&mut self, wgi_event: WgiEvent) -> Option<Event> {
         // Find the index of the gamepad in our vec or insert it
-        let id = match self.gamepads.iter().position(|gamepad| {
-            match wgi_event.raw_game_controller.NonRoamableId() {
-                Ok(id) => id == gamepad.non_roamable_id,
-                _ => false,
+        // Project Avalanche patch T31: of the event's source; a gamepad of SDL's that comes back has a new connection.
+        let id = match wgi_event.source {
+            Source::Wgi(raw_game_controller) => {
+                match self.gamepads.iter().position(|gamepad| {
+                    match (&gamepad.device, raw_game_controller.NonRoamableId()) {
+                        (Device::Wgi(device), Ok(id)) => id == device.non_roamable_id,
+                        _ => false,
+                    }
+                }) {
+                    Some(id) => id,
+                    None => match Gamepad::new(self.gamepads.len() as u32, raw_game_controller) {
+                        Ok(gamepad) => {
+                            self.gamepads.push(gamepad);
+                            self.gamepads.len() - 1
+                        }
+                        Err(_) => {
+                            return None;
+                        }
+                    },
+                }
             }
-        }) {
-            Some(id) => id,
-            None => match Gamepad::new(self.gamepads.len() as u32, wgi_event.raw_game_controller) {
-                Ok(gamepad) => {
-                    self.gamepads.push(gamepad);
-                    self.gamepads.len() - 1
+            Source::Sdl(pad) => {
+                let known = self.gamepads.iter().map(|gamepad| match &gamepad.device {
+                    Device::Sdl(known) => Some((&**known, gamepad.is_connected)),
+                    Device::Wgi(_) => None,
+                });
+                let id = sdl_pads::position(known, &pad).unwrap_or(self.gamepads.len());
+                if id == self.gamepads.len() {
+                    self.gamepads.push(Gamepad::of_sdl(id as u32, pad));
+                } else if wgi_event.event == EventType::Connected {
+                    self.gamepads[id] = Gamepad::of_sdl(id as u32, pad);
                 }
-                Err(_) => {
-                    return None;
-                }
-            },
+                id
+            }
         };
 
         match wgi_event.event {
@@ -314,6 +446,8 @@ impl Gilrs {
 
 impl Drop for Gilrs {
     fn drop(&mut self) {
+        // Project Avalanche patch T31: SDL's thread first, which uses the arbiter and the event queue too.
+        drop(self.sdl.take());
         if let Err(e) = self.stop_tx.send(()) {
             warn!("Failed to send stop signal to thread: {e:?}");
         }
@@ -535,12 +669,9 @@ impl Reading {
     }
 }
 
+/// Project Avalanche patch T31: a controller as Windows.Gaming.Input gives it (the fields were `Gamepad`'s).
 #[derive(Debug)]
-pub struct Gamepad {
-    id: u32,
-    name: String,
-    uuid: Uuid,
-    is_connected: bool,
+struct WgiDevice {
     /// This is the generic controller handle without any mappings
     /// https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input.rawgamecontroller
     raw_game_controller: RawGameController,
@@ -553,6 +684,22 @@ pub struct Gamepad {
     /// If the controller has a [Gamepad](https://learn.microsoft.com/en-us/uwp/api/windows.gaming.input.gamepad?view=winrt-22621)
     /// mapping, this is used to access the mapped values.
     wgi_gamepad: Option<WgiGamepad>,
+}
+
+/// Project Avalanche patch T31: what reads a gamepad.
+#[derive(Debug)]
+enum Device {
+    Wgi(WgiDevice),
+    Sdl(Arc<Pad>),
+}
+
+#[derive(Debug)]
+pub struct Gamepad {
+    id: u32,
+    name: String,
+    uuid: Uuid,
+    is_connected: bool,
+    device: Device,
     axes: Option<Vec<EvCode>>,
     buttons: Option<Vec<EvCode>>,
 }
@@ -588,23 +735,48 @@ impl Gamepad {
             }
         };
 
+        // Project Avalanche patch T31: the log says which source reads the gamepad.
+        let ids = controller_id(&raw_game_controller);
+        info!(
+            "{name} ({:04x}:{:04x}): read with Windows.Gaming.Input ({})",
+            ids.vendor,
+            ids.product,
+            match wgi_gamepad.is_some() {
+                true => "Gamepad",
+                false => "RawGameController",
+            }
+        );
         let mut gamepad = Gamepad {
             id,
             name,
             uuid,
             is_connected,
-            raw_game_controller,
-            non_roamable_id,
-            wgi_gamepad,
+            device: Device::Wgi(WgiDevice {
+                raw_game_controller,
+                non_roamable_id,
+                wgi_gamepad,
+            }),
             axes: None,
             buttons: None,
         };
 
-        if gamepad.wgi_gamepad.is_none() {
-            gamepad.collect_axes_and_buttons();
-        }
+        gamepad.collect_axes_and_buttons();
 
         Ok(gamepad)
+    }
+
+    /// Project Avalanche patch T31: a gamepad SDL has open. As a `Gamepad` of WGI's it has gilrs' own codes and no
+    /// UUID, which gilrs' default mapping reads.
+    fn of_sdl(id: u32, pad: Arc<Pad>) -> Gamepad {
+        Gamepad {
+            id,
+            name: pad.name.clone(),
+            uuid: Uuid::nil(),
+            is_connected: true,
+            axes: Some(sdl_pads::AXES.iter().map(|(_, code)| code.0).collect()),
+            buttons: Some(sdl_pads::BUTTONS.iter().map(|(_, code)| code.0).collect()),
+            device: Device::Sdl(pad),
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -616,11 +788,17 @@ impl Gamepad {
     }
 
     pub fn vendor_id(&self) -> Option<u16> {
-        self.raw_game_controller.HardwareVendorId().ok()
+        match &self.device {
+            Device::Wgi(device) => device.raw_game_controller.HardwareVendorId().ok(),
+            Device::Sdl(pad) => Some(pad.id.vendor),
+        }
     }
 
     pub fn product_id(&self) -> Option<u16> {
-        self.raw_game_controller.HardwareProductId().ok()
+        match &self.device {
+            Device::Wgi(device) => device.raw_game_controller.HardwareProductId().ok(),
+            Device::Sdl(pad) => Some(pad.id.product),
+        }
     }
 
     pub fn is_connected(&self) -> bool {
@@ -633,10 +811,14 @@ impl Gamepad {
 
     /// Using this function so we can easily map errors to unknown
     fn power_info_err(&self) -> windows::core::Result<PowerInfo> {
-        if !self.raw_game_controller.IsWireless()? {
+        let raw_game_controller = match &self.device {
+            Device::Wgi(device) => &device.raw_game_controller,
+            Device::Sdl(pad) => return Ok(pad.power()),
+        };
+        if !raw_game_controller.IsWireless()? {
             return Ok(PowerInfo::Wired);
         }
-        let report: BatteryReport = self.raw_game_controller.TryGetBatteryReport()?;
+        let report: BatteryReport = raw_game_controller.TryGetBatteryReport()?;
         let status: BatteryStatus = report.Status()?;
 
         let power_info = match status {
@@ -659,17 +841,25 @@ impl Gamepad {
     }
 
     pub fn is_ff_supported(&self) -> bool {
-        self.wgi_gamepad.is_some()
-            && self
-                .raw_game_controller
-                .ForceFeedbackMotors()
-                .ok()
-                .map(|motors| motors.First())
-                .is_some()
+        match &self.device {
+            Device::Wgi(device) => {
+                device.wgi_gamepad.is_some()
+                    && device
+                        .raw_game_controller
+                        .ForceFeedbackMotors()
+                        .ok()
+                        .map(|motors| motors.First())
+                        .is_some()
+            }
+            Device::Sdl(pad) => pad.rumbles,
+        }
     }
 
     pub fn ff_device(&self) -> Option<FfDevice> {
-        Some(FfDevice::new(self.id, self.wgi_gamepad.clone()))
+        Some(match &self.device {
+            Device::Wgi(device) => FfDevice::new(self.id, device.wgi_gamepad.clone()),
+            Device::Sdl(pad) => FfDevice::of_sdl(self.id, pad.clone()),
+        })
     }
 
     pub fn buttons(&self) -> &[EvCode] {
@@ -687,8 +877,12 @@ impl Gamepad {
     }
 
     pub(crate) fn axis_info(&self, nec: EvCode) -> Option<&AxisInfo> {
+        let device = match &self.device {
+            Device::Wgi(device) => device,
+            Device::Sdl(_) => return sdl_pads::axis_info(crate::EvCode(nec)),
+        };
         // If it isn't a Windows "Gamepad" then return what we want SDL mappings to be able to use
-        if self.wgi_gamepad.is_none() {
+        if device.wgi_gamepad.is_none() {
             return match nec.kind {
                 EvCodeKind::Button => None,
                 EvCodeKind::Axis => Some(&AxisInfo {
@@ -722,10 +916,15 @@ impl Gamepad {
         }
     }
 
+    /// For a raw controller of WGI's.
     fn collect_axes_and_buttons(&mut self) {
-        let axis_count = self.raw_game_controller.AxisCount().unwrap() as u32;
-        let button_count = self.raw_game_controller.ButtonCount().unwrap() as u32;
-        let switch_count = self.raw_game_controller.SwitchCount().unwrap() as u32;
+        let raw_game_controller = match &self.device {
+            Device::Wgi(device) if device.wgi_gamepad.is_none() => &device.raw_game_controller,
+            _ => return,
+        };
+        let axis_count = raw_game_controller.AxisCount().unwrap() as u32;
+        let button_count = raw_game_controller.ButtonCount().unwrap() as u32;
+        let switch_count = raw_game_controller.SwitchCount().unwrap() as u32;
         self.buttons = Some(
             (0..button_count)
                 .map(|index| EvCode {

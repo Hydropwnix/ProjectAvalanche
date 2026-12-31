@@ -31,6 +31,9 @@ impl ScriptReceived {
     }
 }
 
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct RiderLevels(pub std::collections::BTreeMap<u16, u8>);
+
 #[derive(Resource)]
 pub struct ScriptSend {
     out: Outgoing,
@@ -61,7 +64,7 @@ impl ScriptSend {
 pub(super) fn receive(
     mut links: Query<(Entity, &mut MessageReceiver<Wire<ScriptDown>>), Connection>,
     mut wrong: Query<(Entity, &mut MessageReceiver<Wire<ScriptUp>>), Connection>,
-    mut got: ResMut<ScriptReceived>,
+    (mut got, mut levels): (ResMut<ScriptReceived>, ResMut<RiderLevels>),
     mut poses: ResMut<RemotePoses>,
     mut commands: Commands,
 ) {
@@ -86,6 +89,10 @@ pub(super) fn receive(
             for bytes in items {
                 match ScriptItem::decode(&bytes, Direction::ToClient) {
                     Ok(item) => {
+                        if let Some(of) = ssx_net_proto::watch::told_levels(&item) {
+                            levels.0 = of;
+                            continue;
+                        }
                         got.held += bytes.len();
                         if got.held > QUEUE_BYTES {
                             refused = Some(format!("the server's script messages wait beyond {QUEUE_BYTES} bytes"));

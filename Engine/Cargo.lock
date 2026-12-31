@@ -4361,6 +4361,7 @@ dependencies = [
 name = "gilrs-core"
 version = "0.6.8"
 dependencies = [
+ "gilrs-core-sdl",
  "inotify",
  "js-sys",
  "libc",
@@ -4374,6 +4375,15 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "windows",
+]
+
+[[package]]
+name = "gilrs-core-sdl"
+version = "0.1.0"
+dependencies = [
+ "cmake",
+ "sdl3-src",
+ "sdl3-sys",
 ]
 
 [[package]]
@@ -8489,6 +8499,18 @@ dependencies = [
  "smithay-client-toolkit 0.19.2",
  "tiny-skia",
 ]
+
+[[package]]
+name = "sdl3-src"
+version = "3.4.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc5181b85760f18170dbc15b27b00d5aaaa003058bb14333ec7dd280665ef3a4"
+
+[[package]]
+name = "sdl3-sys"
+version = "0.7.3+SDL-3.4.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e68da4d2bcf29a81a1ea71ec27b93bb27151d649c2b186eb5988ad4dcb17d11"
 
 [[package]]
 name = "seahash"

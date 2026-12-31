@@ -9,6 +9,7 @@ const A: u32 = 0xA1;
 const B: u32 = 0xB2;
 const C: u32 = 0xC3;
 
+/// A pose block standing at `at`, in the air or not.
 fn pose_at(at: [f32; 3], in_air: bool) -> GhostPose {
     GhostPose {
         trajectory_rotation: [0.0, 0.0, 0.0, 1.0],
@@ -23,11 +24,13 @@ fn pose_at(at: [f32; 3], in_air: bool) -> GhostPose {
         landing_impact: 0.0,
         snow_coverage: 0.0,
         snow_coverage_code: 0,
+        depth_below_snow: 0.0,
         velocity_code: 0,
         ground_normal: [0.0; 3],
     }
 }
 
+/// A notified player's record (key `key`, character `character`), fed and with its `GMPY` window held.
 fn record(key: u32, character: u32) -> NetRecord {
     NetRecord {
         key,
@@ -42,6 +45,7 @@ fn record(key: u32, character: u32) -> NetRecord {
     }
 }
 
+/// A live event's spawner with the roster's rows (the base row, then A, B, C), its entities made and `records` in.
 fn spawner(records: Vec<NetRecord>) -> Spawner {
     let objects: std::collections::BTreeMap<u32, u32> =
         [(A, 0x1000_00A1), (B, 0x1000_00B2), (C, 0x1000_00C3)].into_iter().collect();
@@ -55,6 +59,7 @@ fn spawner(records: Vec<NetRecord>) -> Spawner {
     sp
 }
 
+/// Two samples into record `key`'s entry at y = `y`, the first at the ring's time 0.
 fn feed(sp: &mut Spawner, key: u32, y: f32, in_air: bool) {
     for t in [0.0, 1.0] {
         assert!(sp.push_pose(key, PoseEntry { time: t, pose: pose_at([0.0, y, 30.0], in_air) }));
@@ -62,6 +67,8 @@ fn feed(sp: &mut Spawner, key: u32, y: f32, in_air: bool) {
     sp.set_ring_times();
 }
 
+/// `Racers_Activate` appends the bound entry's entity to the group "ghost" (0x82D3D858: `array[count]`, `count + 1`),
+/// `Racers_Deactivate` takes it out with the last moved into its place (0x82D3D6B0).
 #[test]
 fn the_group_appends_the_binds_and_swap_removes_a_release() {
     let mut sp = spawner(vec![record(1, A), record(2, B), record(3, C), record(4, A)]);
@@ -79,6 +86,8 @@ fn the_group_appends_the_binds_and_swap_removes_a_release() {
     assert!(sp.group().is_empty());
 }
 
+/// `FUN_824FDE78`: the presence +0x454 of each record-held entry is its record's flag 0x20; a released entry's entity
+/// keeps the last one written.
 #[test]
 fn the_presence_is_the_records_fed_flag_and_outlives_the_release() {
     let mut sp = spawner(vec![record(1, A)]);
@@ -98,6 +107,8 @@ fn the_presence_is_the_records_fed_flag_and_outlives_the_release() {
     assert!(sp.present(entry), "no holder: the entity keeps its last presence");
 }
 
+/// The identity kinds (+0x1888 1 → 1, 2 → 3, else 2) and the collect's test: 1 and 2 always, 3 in 3.02's
+/// head-to-head event alone.
 #[test]
 fn a_notified_players_entity_is_a_rival_only_in_a_head_to_head_event() {
     assert_eq!([0, 1, 2, 3].map(record_identity_kind), [2, 1, 3, 2]);
@@ -111,16 +122,21 @@ fn a_notified_players_entity_is_a_rival_only_in_a_head_to_head_event() {
     assert!(race.streamed_rivals.entries.is_empty(), "the disc's and 1.02's test");
     race.collect_streamed_rivals(true);
     assert_eq!(race.streamed_rivals.entries, group, "the group's order, record 2 first");
+    // an emptied vector is collected again from the group as it stands
     if let Some(sp) = race.spawner.as_mut() {
         sp.release_record(2);
     }
     race.collect_streamed_rivals(true);
     assert_eq!(race.streamed_rivals.entries.len(), 1);
+    // without a spawner: none
     let mut none = BotRace::default();
     none.collect_streamed_rivals(true);
     assert!(none.streamed_rivals.entries.is_empty());
 }
 
+/// The score manager's inputs of a collected rival: its entity's height and `BLN_InAir` from the pose the rewind
+/// playback last applied, kept through a release, its "Touch" in `end`, points 0 and no `BLN_TriggerWipeout`; the slots
+/// after the bots'.
 #[test]
 fn a_streamed_rivals_inputs_follow_its_entitys_pose() {
     let mut sp = spawner(vec![record(1, A), record(2, B)]);
@@ -147,11 +163,13 @@ fn a_streamed_rivals_inputs_follow_its_entitys_pose() {
     );
     let b = race.streamed_rivals.input(slots[1].1, near_end);
     assert_eq!((b.y, b.touching_end, b.in_air), (Some(-5.0), true, false));
+    // released, its ring cleared: the entity stays where its last pose put it
     if let Some(sp) = race.spawner.as_mut() {
         sp.release_record(1);
     }
     race.track_pooled_entities();
     assert_eq!(race.streamed_rivals.input(slots[0].1, near_end).y, Some(40.0));
+    // a pose whose trajectory point is not finite does not move it
     if let Some(sp) = race.spawner.as_mut() {
         sp.clear_ring(2);
         for t in [2.0, 3.0] {
@@ -160,9 +178,13 @@ fn a_streamed_rivals_inputs_follow_its_entitys_pose() {
     }
     race.track_pooled_entities();
     assert_eq!(race.streamed_rivals.input(slots[1].1, near_end).y, Some(-5.0));
+    // an entry never posed has no height
     assert_eq!(race.streamed_rivals.input(3, near_end).y, None);
 }
 
+/// The session's score manager in a 3.02 head-to-head race: the vector collected in every update of state 0 (each
+/// rival's race interface reset, the vector as long as the rivals), frozen from the race start; the rivals' progress
+/// from their entities' heights, no split gap in game mode 3.
 #[test]
 fn the_score_manager_collects_in_state_0_and_keeps_the_vector_in_the_race() {
     use crate::event::{Course, EventManager, EventSetup, EventState, EventType};
@@ -198,12 +220,14 @@ fn the_score_manager_collects_in_state_0_and_keeps_the_vector_in_the_race() {
     let collected = rivals(&x);
     assert_eq!(collected.len(), 2);
     assert_eq!(x.event.racers.len(), 2, "a race interface per rival");
+    // a third bound before the race start joins at the next state-0 update
     if let Some(sp) = x.bots.as_mut().and_then(|b| b.spawner.as_mut()) {
         assert!(sp.bind_record(3));
         feed(sp, 3, 90.0, false);
     }
     step(&mut x, &mut s);
     assert_eq!(rivals(&x).len(), 3);
+    // the race start: the vector stands as the last state-0 update left it, a release changes nothing
     x.event.on_trigger_race_start(&mut x.timer);
     if let Some(sp) = x.bots.as_mut().and_then(|b| b.spawner.as_mut()) {
         sp.release_record(3);

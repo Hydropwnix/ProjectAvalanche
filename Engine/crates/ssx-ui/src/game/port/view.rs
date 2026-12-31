@@ -1,3 +1,16 @@
+//! The native classes of the generated views, `_global.Avalanche.View` and `Avalanche.FEView` (a front-end screen under
+//! `ssx.FEView`, as `MainMenu`), and of their menu cells, `Avalanche.Cell` (`Docs/research/ui.md` §24, §25). A view's
+//! prototype chain reaches `ux.view.View.prototype`, so the framework loads and
+//! unloads it as one of its own: the inherited `onLoad` reports the load to `ux.utility.MovieLoader`, whose
+//! `ux.view.Layer._OnMovieLoaded` calls `Initialize(inputManager)` and dispatches `kNavPostOnEnterView`; `Terminate`
+//! ends in `MovieLoader.OnMovieActionComplete(ACTION_TERMINATE)`. What a view does is its layout's logic
+//! ([`crate::author::Logic`]), done in the order the disc's own views do it (`MainMenu.Initialize`: the menu set up and
+//! initialised before `super.Initialize`; `ActivityFeedCredits`: the input priority, the callouts and their labels
+//! through the resource manager, the data). A cell forwards the cell protocol (`ux.view.component.Cell`) to the disc
+//! cell it places (a `components.MainMenuCell` can be played with its title-only frames, [`title_frames`]) or is a cell
+//! of its own, and implements `components.IGridMenuCell`, which `components.GridMenu` casts its clips to.
+//! Port feature, not in the original.
+
 use std::sync::Arc;
 
 use crate::author::{InputDo, Logic, MenuKind, MenuOp, PanelHeight, TextFit, listing};
@@ -8,15 +21,19 @@ use crate::avm1::value::Value;
 use crate::geom::Cxform;
 use ssx_formats::gfx::types::ColorTransform;
 
+/// What a view class keeps (per prototype, `Vm::class_data`).
 pub struct ViewClass {
     pub logic: Logic,
+    /// The view's movie (its path below `data/common/fe/`): a package's layout's calls go to its Luau as that movie's.
     pub movie: String,
 }
 
+/// What a cell class keeps: what it does with the cell protocol.
 pub struct CellClass {
     pub def: crate::author::CellDef,
 }
 
+/// A dotted path from `_global` (`ux.view.View.prototype`).
 pub fn global_path(cx: &mut Ctx, path: &str) -> Value {
     let mut cur = Value::Object(cx.vm.global);
     for p in path.split('.') {
@@ -28,6 +45,7 @@ pub fn global_path(cx: &mut Ctx, path: &str) -> Value {
     cur
 }
 
+/// A dotted path of members from `base`.
 pub(super) fn path_from(cx: &mut Ctx, base: &Value, path: &str) -> Value {
     let mut cur = base.clone();
     for p in path.split('.') {
@@ -39,6 +57,7 @@ pub(super) fn path_from(cx: &mut Ctx, base: &Value, path: &str) -> Value {
     cur
 }
 
+/// `obj.method(args)`; undefined when the object lacks it (AS2's call of a missing method).
 pub(super) fn call_method(cx: &mut Ctx, obj: &Value, method: &str, args: &[Value]) -> R {
     if obj.is_nullish() {
         return Ok(Value::Undefined);
@@ -51,6 +70,8 @@ pub(super) fn call_method(cx: &mut Ctx, obj: &Value, method: &str, args: &[Value
     cx.call(&f, obj.clone(), args, home)
 }
 
+/// `super.method(args)` from a class whose superclass prototype is at `proto_path`: the method looked up from that
+/// prototype, called with `this` kept (`avm1.md` §3.2).
 fn super_call(cx: &mut Ctx, proto_path: &str, method: &str, this: &Value, args: &[Value]) -> R {
     let proto = global_path(cx, &format!("{proto_path}.prototype"));
     if proto.is_nullish() {
@@ -63,6 +84,7 @@ fn super_call(cx: &mut Ctx, proto_path: &str, method: &str, this: &Value, args: 
     cx.call(&f, this.clone(), args, home)
 }
 
+/// The class data of the nearest prototype on `this`'s chain that has some of type `T`.
 fn class_of<T: Send + Sync + 'static>(cx: &mut Ctx, this: &Value) -> Option<Arc<T>> {
     let mut cur = cx.proto_of(this);
     for _ in 0..64 {
@@ -75,6 +97,8 @@ fn class_of<T: Send + Sync + 'static>(cx: &mut Ctx, this: &Value) -> Option<Arc<
     None
 }
 
+/// The constant `class.member` of a class on `_global` (a static, else its prototype's member: the input manager's
+/// `KEY_STATE_*` are on the prototype).
 fn constant(cx: &mut Ctx, class: &str, member: &str) -> Value {
     let c = global_path(cx, class);
     let v = cx.get_member(&c, member).unwrap_or_default();
@@ -85,6 +109,8 @@ fn constant(cx: &mut Ctx, class: &str, member: &str) -> Value {
     cx.get_member(&proto, member).unwrap_or_default()
 }
 
+/// The front end's sound (`Dispatcher.Action(gameData.Events.kFEPlaySFX, gameData.AudioActions.<name>)`, as
+/// `MainMenu.OnDpadUpPressed` plays it).
 fn play_sound(cx: &mut Ctx, name: &str) -> R {
     let event = constant(cx, "gameData.Events", "kFEPlaySFX");
     let id = constant(cx, "gameData.AudioActions", name);
@@ -92,10 +118,15 @@ fn play_sound(cx: &mut Ctx, name: &str) -> R {
     call_method(cx, &dispatcher, "Action", &[event, id])
 }
 
+// ----- the view -----
+
+/// The class a view's class extends (its layout's `base`).
 fn base_class(cx: &mut Ctx, this: &Value) -> &'static str {
     class_of::<ViewClass>(cx, this).map_or(crate::author::Base::View.class(), |c| c.logic.base.class())
 }
 
+/// `super()` from a native constructor: the superclass constructor run on `this` with its prototype as the home
+/// object, as the VM's own `super(...)` calls it (so the superclass's own `super()` reaches its superclass).
 fn super_construct(cx: &mut Ctx, class: &str, this: Value) -> R {
     let sup = global_path(cx, class);
     if cx.is_function(&sup) {
@@ -105,11 +136,15 @@ fn super_construct(cx: &mut Ctx, class: &str, this: Value) -> R {
     Ok(Value::Undefined)
 }
 
+/// The constructor of a view class: `super()` (`ux.view.View`, whose own constructor calls MovieClip's, or
+/// `ssx.FEView`, which calls `ux.view.View`'s).
 pub fn view_ctor(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
     let base = base_class(cx, &this);
     super_construct(cx, base, this)
 }
 
+/// The view on a 4:3 display ([`crate::author::SdDef`]): its edge clips through the disc's
+/// `utility.ViewUtil.RepositionIfSD`, then, when `IsWidescreen()` is false, its symbol scaled about the stage's middle.
 fn sd_layout(cx: &mut Ctx, this: &Value, sd: &crate::author::SdDef) -> R {
     let view_util = global_path(cx, "utility.ViewUtil");
     for (target, left) in &sd.moves {
@@ -117,6 +152,7 @@ fn sd_layout(cx: &mut Ctx, this: &Value, sd: &crate::author::SdDef) -> R {
         call_method(cx, &view_util, "RepositionIfSD", &[clip, Value::Bool(*left)])?;
     }
     if let Some(k) = sd.scale {
+        // Docs/research/ui.md §33.3
         // PORT(choice): a port screen wider than the 4:3 picture (the server browser, the maps and the mods' menu:
         // 90 … 1170 of the 1280 stage pixels, the RiderNet manual's frame, where the 4:3 display keeps 160 … 1120) is
         // scaled about the stage's middle there instead of an own 4:3 layout (the port's screens); the disc's screens
@@ -128,6 +164,7 @@ fn sd_layout(cx: &mut Ctx, this: &Value, sd: &crate::author::SdDef) -> R {
     Ok(Value::Undefined)
 }
 
+/// `Initialize(inputManager)`, called by `ux.view.Layer._OnMovieLoaded`.
 pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     let Some(class) = class_of::<ViewClass>(cx, &this) else { return Ok(Value::Undefined) };
     let logic = &class.logic;
@@ -160,6 +197,7 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
                 let n = |v: f32| Value::Number(f64::from(v));
                 let setup = [data, index, cell, Value::Number(f64::from(rows)), n(cell_width), n(cell_height)];
                 call_method(cx, &menu, "Setup", &setup)?;
+                // `SettingsMenu.Publish` (views/settingsmenu.gfx 0x0924): right after the menu's `Setup`
                 if use_panel {
                     call_method(cx, &menu, "SetUsePanel", &[Value::Bool(true)])?;
                 }
@@ -168,6 +206,7 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
                 if let Some((top, bottom)) = panel_gaps {
                     call_method(cx, &menu, "SetPanelToRowVerticalSpacing", &[n(top), n(bottom)])?;
                 }
+                // a panel sized around the rows follows the items (`MainMenu`: `SetMenuUpdateCallback`)
                 if logic.panels.iter().any(|p| p.height == PanelHeight::FitMenu(m.target.clone())) {
                     let refreshed = cx.new_native(menu_refreshed);
                     call_method(cx, &menu, "SetMenuUpdateCallback", &[Value::Object(refreshed)])?;
@@ -198,6 +237,7 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     if let Some(c) = &logic.callouts {
         let bar = path_from(cx, &this, &c.target);
         let style = constant(cx, "components.ButtonWithLabel", c.style);
+        // a button with a `shown` binding waits for its field (`view_publish`)
         for ((icon, _), _) in c.buttons.iter().zip(&c.shown).filter(|(_, s)| s.is_none()) {
             let icon = constant(cx, "components.ButtonCallout", icon);
             call_method(cx, &bar, "AddButton", &[icon, Value::str(""), style.clone()])?;
@@ -216,11 +256,12 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
             cx.set_member(&bar, "_visible", Value::Bool(true))?;
         }
     }
+    // a lone callout's glyph, as the disc's views set one (`mcSelectButtonCallout.SetButtonIcon(CALLOUT_SELECT, …)`)
     for i in &logic.icons {
         let callout = path_from(cx, &this, &i.target);
         if !callout.is_nullish() {
             let icon = constant(cx, "components.ButtonCallout", i.icon);
-            let style = constant(cx, "components.ButtonCallout", "STYLE_NORMAL");
+            let style = constant(cx, "components.ButtonCallout", i.style);
             call_method(cx, &callout, "SetButtonIcon", &[icon, style])?;
         }
     }
@@ -242,6 +283,7 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
         call_method(cx, &container, "AddBillboardDataProvider", &[Value::str(&b.data), Value::str(&b.symbol)])?;
     }
     if let Some(event) = logic.on_enter.event {
+        // `ssx.StaticDispatcher.GetDispatcher().DispatchEvent(new ux.event.Event(ssx.UIEvents.<event>))`
         let kind = constant(cx, "ssx.UIEvents", event);
         let ctor = global_path(cx, "ux.event.Event");
         if cx.is_function(&ctor) {
@@ -254,6 +296,7 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     if let Some(sound) = logic.on_enter.sound {
         play_sound(cx, sound)?;
     }
+    // the inventory's paging protocol: the window's rows told to the provider (`A_EquipmentInventorySetup`'s fields)
     // PORT(choice): `unselectableData` is the window's last row (a step down moves the focus to the last row, then the
     // window) in the port's list; the inventory's own grid (`EnabledPagedData`, views/equipmentinventory.gfx 0x0ae1)
     // sends `{maxData: columns × rows, unselectableData: mNumUnselectableGridsTop}` for a carousel whose end columns
@@ -271,6 +314,10 @@ pub fn view_initialize(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     Ok(Value::Undefined)
 }
 
+/// A list menu's update callback (`SetMenuUpdateCallback`, called by `ListMenu.RefreshMenuItems` with the menu as
+/// `this`): the panels fitted to it are sized again — `ListMenu.RedrawPanel`'s rule, rows · cell height + (rows − 1) ·
+/// spacing + the panel gaps, for the rows shown (`MainMenu.RepositionElements` does the same with a 60-px last row of
+/// its RiderNet cell, which no port menu has).
 pub fn menu_refreshed(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
     let view = cx.get_member(&this, "_parent")?;
     let Some(class) = class_of::<ViewClass>(cx, &view) else { return Ok(Value::Undefined) };
@@ -293,6 +340,7 @@ pub fn menu_refreshed(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
     Ok(Value::Undefined)
 }
 
+/// `Publish(varName, value)`: the texts bound to the data object.
 pub fn view_publish(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     let Some(class) = class_of::<ViewClass>(cx, &this) else { return Ok(Value::Undefined) };
     let name = cx.to_string(&arg(args, 0))?;
@@ -322,6 +370,7 @@ pub fn view_publish(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
             cx.set_member(&target, "_visible", Value::Bool(shown))?;
         }
     }
+    // operation (net4b): an image path into its loader, as an own cell's (`cell_method`'s `Update`)
     for i in class.logic.images.iter().filter(|i| *i.data == *name) {
         let path = cx.get_member(&value, &i.field)?;
         let path = if path.is_nullish() { String::new() } else { cx.to_string(&path)?.to_string() };
@@ -349,6 +398,7 @@ pub fn view_publish(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
             cx.set_member(&panel, "_visible", Value::Bool(false))?;
             continue;
         }
+        // `components.DockFE`'s selected drop (dockfe.gfx 0x1d01…0x1d6b)
         let square = constant(cx, "gameData.FEGameData", "PanelType_Square");
         cx.set_member(&value, "ePanelType", square)?;
         cx.set_member(&value, "strIcon", Value::Null)?;
@@ -360,9 +410,14 @@ pub fn view_publish(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     Ok(Value::Undefined)
 }
 
+/// Items a list may hold ([`TextFit::List`]; the provider's lists are capped far below).
 const MAX_LIST_ITEMS: u32 = 1024;
+/// A text field's gutter on each side in pixels (40 twips, inside which `textHeight` is laid out).
 const GUTTER_PX: f64 = 2.0;
 
+/// A [`TextFit::List`]: the head, the most items that keep the text's laid-out height within the field, and the
+/// published `more` text (`%1s` = the items left out) when some are left out; the count found by halving (a text with
+/// more items is never shorter).
 fn fit_list(cx: &mut Ctx, target: &Value, data: &Value, head: &str, items: &str, more: &str, separator: &str) -> R {
     let list = cx.get_member(data, items)?;
     let n = if list.is_nullish() { Value::Undefined } else { cx.get_member(&list, "length")? };
@@ -391,6 +446,7 @@ fn fit_list(cx: &mut Ctx, target: &Value, data: &Value, head: &str, items: &str,
     if fits(cx, names.len())? {
         return Ok(Value::Undefined);
     }
+    // the most items that fit, in [0, len): `lo` fits (or is 0), `hi` does not
     let (mut lo, mut hi) = (0, names.len());
     while hi - lo > 1 {
         let mid = (lo + hi) / 2;
@@ -400,8 +456,11 @@ fn fit_list(cx: &mut Ctx, target: &Value, data: &Value, head: &str, items: &str,
     Ok(Value::Undefined)
 }
 
+/// The view's member holding its callouts' label texts by key (a button a `shown` binding adds later takes its label).
 const CALLOUT_LABELS: &str = "__avaCalloutLabels";
 
+/// `ResourceAcquired(tag, {locString})`: a callout's label (`ActivityFeedCredits.ResourceAcquired`), by its icon (the
+/// bar keeps one button per icon; a button not shown yet takes it when it is added).
 pub fn view_resource_acquired(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     let Some(class) = class_of::<ViewClass>(cx, &this) else { return Ok(Value::Undefined) };
     let Some(c) = &class.logic.callouts else { return Ok(Value::Undefined) };
@@ -421,6 +480,8 @@ pub fn view_resource_acquired(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     Ok(Value::Undefined)
 }
 
+/// The callouts whose `shown` binding reads `name`: added at their place among the shown ones (the bar's
+/// `AddButton(icon, label, style, eventType, eventMessage, index)`) or removed (`RemoveButtonById`) as the field says.
 fn publish_callouts(cx: &mut Ctx, this: &Value, logic: &Logic, name: &str, value: &Value) -> R {
     let Some(c) = &logic.callouts else { return Ok(Value::Undefined) };
     if !c.shown.iter().flatten().any(|(d, _)| **d == *name) {
@@ -461,6 +522,7 @@ fn publish_callouts(cx: &mut Ctx, this: &Value, logic: &Logic, name: &str, value
     Ok(Value::Undefined)
 }
 
+/// The code an input key names: `ux.input.InputCode.<KEY>`, or the platform's advance / back code.
 fn key_code(cx: &mut Ctx, key: &str) -> R {
     let util = global_path(cx, "utility.ViewUtil");
     match key {
@@ -470,9 +532,12 @@ fn key_code(cx: &mut Ctx, key: &str) -> R {
     }
 }
 
+/// `HandleInput(input)` from the input manager (listeners by priority, the first that answers true takes it): a
+/// mapped press does its move or action and is taken; an unmapped input is taken when the logic says so (a modal view).
 pub fn view_handle_input(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     let Some(class) = class_of::<ViewClass>(cx, &this) else { return Ok(Value::Bool(false)) };
     let logic = &class.logic;
+    // an input lock after an input with `lock_ms` (`MainMenu.TemporaryDisableInput`): nothing is taken meanwhile
     let until = cx.get_member(&this, INPUT_LOCKED_UNTIL)?;
     if !until.is_undefined() && cx.vm.timer_ms() < cx.to_number(&until) {
         return Ok(Value::Bool(false));
@@ -532,6 +597,8 @@ pub fn view_handle_input(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
                 if let Some(s) = sound {
                     play_sound(cx, s)?;
                 }
+                // a view's change of view: the native `Dispatcher.DispatchEvent(kNavChangeView, event)` the disc's
+                // views reach through their dispatcher (`ssx.StaticDispatcher`)
                 let dispatcher = global_path(cx, "Dispatcher");
                 let kind = Value::Number(f64::from(crate::avm1::runtime::nav::CHANGE_VIEW));
                 call_method(cx, &dispatcher, "DispatchEvent", &[kind, Value::str(name)])?;
@@ -556,41 +623,68 @@ pub fn view_handle_input(cx: &mut Ctx, this: Value, args: &[Value]) -> R {
     Ok(Value::Bool(logic.consume_unmapped))
 }
 
+/// The view's member holding the end of an input lock (`getTimer` milliseconds).
 const INPUT_LOCKED_UNTIL: &str = "__avaInputLockedUntil";
 
+/// `Terminate()`: the framework's (managers, child views, then the movie's unload through the movie loader; `ssx.FEView`
+/// first removes its activity feed listeners). The class stays registered: the port registers it once, where the disc's
+/// views re-register theirs with every load.
 pub fn view_terminate(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
     let base = base_class(cx, &this);
     super_call(cx, base, "Terminate", &this, &[])
 }
 
+// ----- the cell -----
+
+/// The constructor of a cell class: `super()` (`ux.view.component.Cell`).
 pub fn cell_ctor(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
     super_construct(cx, "ux.view.component.Cell", this.clone())?;
+    // an own cell sizes its highlight as it is made (the disc's text cells do their setup in their constructors:
+    // `ListMenuCellSmall`)
     if matches!(cell_def(cx, &this), Some(crate::author::CellDef::Own { .. })) {
         cell_method(cx, this, "Initialize", &[])?;
     }
     Ok(Value::Undefined)
 }
 
+/// The adapter's member holding the calls that wait for a child's class.
 const PENDING: &str = "__avaPending";
+/// The own cell's state: enabled.
 const ENABLED: &str = "__avaEnabled";
+/// The own cell's image path last loaded into a loader (the member's name ends with the loader's).
 const IMAGE_PATH: &str = "__avaImage_";
+/// The glyph an own cell's callout shows (round modinput1), on the cell.
 const GLYPH_ICON: &str = "__avaGlyph_";
+/// The own cell's look's tint under way (`"look": "listing"`): the next frame of it (1 … 7) …
 const LOOK_STEP: &str = "__avaLookStep";
+/// … and whether it is the `Highlight` frames' (else the `Unhighlight` frames'): the cell's highlight as its look shows
+/// it.
 const LOOK_ON: &str = "__avaLookOn";
+/// The own cell's look waits for a text's layout: a glyph of it waits for its conversion
+/// ([`crate::text::TextLayout::pending`]), so whether the text fits its field is known on a later frame ([`fit_look`]).
 const LOOK_FIT: &str = "__avaLookFit";
+/// `ListMenuCellSmall.ALPHA_ENABLED` / `ALPHA_DISABLED` (`classloader.gfx`): the disc's text cell's dimming.
 // PORT(choice): an own cell (the port's) dims as the disc's small text cell (100 / 50 %); the disc's `MainMenuCell`
 // uses 100 / 10, `ListMenuCellLarge` 100 / 10.
 const ALPHA_ENABLED: f64 = 100.0;
 const ALPHA_DISABLED: f64 = 50.0;
 
+/// `child.method(args)` of a disc component the cell places. The menu attaches the cell symbol and updates it at once;
+/// the port constructs an attached clip's own children with the queue's next run (`avm1.md` §4), so the child may not
+/// have its class yet. A call it cannot take yet waits for the cell's next frame, the way
+/// `components.Menu.UpdateCellsWithData` defers a cell's `Update` to its `onEnterFrame` (`updateData`,
+/// `shouldHighlight`): kept in order, replayed by [`cell_replay`].
 fn child_call(cx: &mut Ctx, this: &Value, child: &str, method: &str, args: &[Value]) -> R {
     reach_child(cx, this, child, method, args, false)
 }
 
+/// [`title_frames`] over the `components.MainMenuCell` child, once its class is constructed (the calls wait as
+/// [`child_call`]'s).
 fn title_call(cx: &mut Ctx, this: &Value, child: &str, method: &str, args: &[Value]) -> R {
     reach_child(cx, this, child, method, args, true)
 }
 
+/// A call of the cell's child, at once or waiting (`title`: [`title_frames`] instead of the child's own method).
 fn reach_child(cx: &mut Ctx, this: &Value, child: &str, method: &str, args: &[Value], title: bool) -> R {
     let inner = cx.get_member(this, child)?;
     let (f, home) =
@@ -620,6 +714,11 @@ fn reach_child(cx: &mut Ctx, this: &Value, child: &str, method: &str, args: &[Va
     Ok(Value::Undefined)
 }
 
+/// The cell's `onEnterFrame` while calls wait or its look's tint runs: the tint's next frame ([`step_look`]); each
+/// waiting call whose child has its class now, in order (the first that still cannot be taken waits with the rest for
+/// the next frame); then the handler removed unless the tint runs on (`delete this.onEnterFrame; this.onEnterFrame =
+/// null`, as the menu's) and the highlight the menu asked for meanwhile (`shouldHighlight`: `Menu.SelectItem` sets it
+/// instead of calling `Highlight` for a cell with an `onEnterFrame`, `classloader.gfx` 0x1c16 … 0x1c43).
 pub fn cell_replay(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
     let tinting = step_look(cx, &this)?;
     let fitting = refit_look(cx, &this)?;
@@ -639,6 +738,7 @@ pub fn cell_replay(cx: &mut Ctx, this: Value, _: &[Value]) -> R {
     Ok(Value::Undefined)
 }
 
+/// The waiting calls of [`cell_replay`]: whether all were taken (the queue removed); else the rest waits.
 fn replay_calls(cx: &mut Ctx, this: &Value, queue: &Value) -> Result<bool, crate::avm1::Fault> {
     let n = cx.get_member(queue, "length")?;
     let n = cx.to_number(&n).clamp(0.0, 4096.0) as u32;
@@ -670,6 +770,7 @@ fn replay_calls(cx: &mut Ctx, this: &Value, queue: &Value) -> Result<bool, crate
         i += 1;
     }
     if i < n {
+        // the rest waits: the queue keeps its calls from `i` on
         call_method(cx, queue, "splice", &[Value::Number(0.0), Value::Number(f64::from(i))])?;
         return Ok(false);
     }
@@ -677,6 +778,7 @@ fn replay_calls(cx: &mut Ctx, this: &Value, queue: &Value) -> Result<bool, crate
     Ok(true)
 }
 
+/// The colour transform `ct` on the cell's text field `name` (none: nothing to do).
 fn set_transform(cx: &mut Ctx, this: &Value, name: &str, ct: ColorTransform) -> Result<(), crate::avm1::Fault> {
     let field = cx.get_member(this, name)?;
     if let Some(id) = cx.display_of(&field) {
@@ -685,6 +787,10 @@ fn set_transform(cx: &mut Ctx, this: &Value, name: &str, ct: ColorTransform) -> 
     Ok(())
 }
 
+/// The own cell's look turns to highlighted (`on`) or back, as the track listing's song row plays its `Highlight` or
+/// `Unhighlight` frames when the listing's index moves to it or away (`views/activityfeedtracklisting.gfx` 0x1a00…
+/// 0x1a4e; the same index plays nothing, 0x18b4): the label's own frame now, the 7 after it on the cell's next frames
+/// ([`step_look`]).
 fn start_look(cx: &mut Ctx, this: &Value, texts: &[(String, String)], on: bool) -> Result<(), crate::avm1::Fault> {
     let shown = cx.get_member(this, LOOK_ON)?;
     if matches!(shown, Value::Bool(b) if b == on) || (shown.is_undefined() && !on) {
@@ -698,6 +804,7 @@ fn start_look(cx: &mut Ctx, this: &Value, texts: &[(String, String)], on: bool) 
     look_frames(cx, this)
 }
 
+/// [`cell_replay`] on the cell's next frames, unless a handler of the cell's is already there.
 fn look_frames(cx: &mut Ctx, this: &Value) -> Result<(), crate::avm1::Fault> {
     let handler = cx.get_member(this, "onEnterFrame")?;
     if !cx.is_function(&handler) {
@@ -707,6 +814,9 @@ fn look_frames(cx: &mut Ctx, this: &Value) -> Result<(), crate::avm1::Fault> {
     Ok(())
 }
 
+/// The look's copies follow their texts: a copy holds its text while the text fits its field and is empty while the
+/// player clips the text ([`crate::text::TextLayout::drawn`]); whether a text's layout still waits for a glyph
+/// ([`LOOK_FIT`]).
 // PORT(choice): the blurred copy of a text its field cuts stays empty. The disc's listing never cuts a text with the
 // look (the track listing's `mcLeftText` and `mcRightText` fields are 620 px wide); the player clips a cut text's
 // glyphs to the text rectangle (0x8271CFB8), the copy's 8-px blur with them, which draws the blur as a box over the
@@ -734,6 +844,7 @@ fn fit_look(cx: &mut Ctx, this: &Value, texts: &[(String, String)]) -> Result<bo
     Ok(waiting)
 }
 
+/// [`fit_look`] again while a text's layout waits; whether it still waits.
 fn refit_look(cx: &mut Ctx, this: &Value) -> Result<bool, crate::avm1::Fault> {
     if !matches!(cx.get_member(this, LOOK_FIT)?, Value::Bool(true)) {
         return Ok(false);
@@ -742,6 +853,8 @@ fn refit_look(cx: &mut Ctx, this: &Value) -> Result<bool, crate::avm1::Fault> {
     fit_look(cx, this, &texts)
 }
 
+/// The look's next frame, if a tint is under way ([`listing::HIGHLIGHT`] / [`listing::UNHIGHLIGHT`]); whether more
+/// frames follow.
 fn step_look(cx: &mut Ctx, this: &Value) -> Result<bool, crate::avm1::Fault> {
     let at = cx.get_member(this, LOOK_STEP)?;
     if at.is_undefined() {
@@ -766,6 +879,12 @@ fn step_look(cx: &mut Ctx, this: &Value) -> Result<bool, crate::avm1::Fault> {
     Ok(true)
 }
 
+/// `components.MainMenuCell`'s `Update`, `Highlight` and `Unhighlight` (`classloader.gfx`, sprite 124: 0x036c, 0x064a,
+/// 0x06db) played with the component's title-only frames: the frame is `FRAME_OFF` (the first update) +
+/// `FRAME_HIGHLIGHT` or `FRAME_UNHIGHLIGHT`, without the `FRAME_INFO` / `FRAME_RIDERNET` its class always appends; the
+/// title into `mcTitle` and `mcTitleGlow`, the focus and the dimming by the class's own `CanFocus`, `Enable` and
+/// `Disable`. `inner` is the component (its class constructed); its `mIsAnimatedIn` and `mIsHighlighted` stay the
+/// class's own state.
 fn title_frames(cx: &mut Ctx, inner: &Value, method: &str, args: &[Value]) -> R {
     const CLASS: &str = "components.MainMenuCell";
     let timeline = cx.get_member(inner, "mcCell")?;
@@ -815,12 +934,14 @@ fn cell_def(cx: &mut Ctx, this: &Value) -> Option<crate::author::CellDef> {
     class_of::<CellClass>(cx, this).map(|c| c.def.clone())
 }
 
+/// An own cell's enabled state and its dimming.
 fn set_enabled(cx: &mut Ctx, this: &Value, on: bool) -> R {
     cx.set_member(this, ENABLED, Value::Bool(on))?;
     cx.set_member(this, "_alpha", Value::Number(if on { ALPHA_ENABLED } else { ALPHA_DISABLED }))?;
     Ok(Value::Undefined)
 }
 
+/// One method of the cell protocol forwarded to the disc cell (`IsEnabled` answers nothing while calls wait).
 fn forward(cx: &mut Ctx, this: &Value, child: &str, method: &str, args: &[Value]) -> R {
     if method == "IsEnabled" && !cx.get_member(this, PENDING)?.is_undefined() {
         return Ok(Value::Undefined);
@@ -828,6 +949,7 @@ fn forward(cx: &mut Ctx, this: &Value, child: &str, method: &str, args: &[Value]
     child_call(cx, this, child, method, args)
 }
 
+/// One method of the cell protocol: forwarded to the disc cell, or done by the own cell.
 fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
     use crate::author::CellDef;
     match cell_def(cx, &this) {
@@ -852,6 +974,7 @@ fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
                     }
                 }
                 if look.is_some() {
+                    // unhighlighted: the copies hidden (the end of the sprite's `Unhighlight` frames)
                     for (text, _) in &texts {
                         set_transform(cx, &this, &listing::twin_name(text), listing::plain(0))?;
                     }
@@ -874,6 +997,8 @@ fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
                 if look.is_some() {
                     fit_look(cx, &this, &texts)?;
                 }
+                // an image path into its loader (`ImageLoader.LoadImage`, as the HUD's leaderboard rows load their
+                // pictures); an empty one hides the loader
                 for (loader, name) in &images {
                     let path = cx.get_member(&data, name)?;
                     let path = if path.is_nullish() { String::new() } else { cx.to_string(&path)?.to_string() };
@@ -882,6 +1007,7 @@ fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
                         continue;
                     }
                     cx.set_member(&clip, "_visible", Value::Bool(!path.is_empty()))?;
+                    // (loaded again only when the path changes: a paged list updates every cell at every move)
                     let key = format!("{IMAGE_PATH}{loader}");
                     let shown = cx.get_member(&this, &key)?;
                     let same = !shown.is_undefined() && *cx.to_string(&shown)? == *path;
@@ -890,6 +1016,8 @@ fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
                     }
                     cx.set_member(&this, &key, Value::str(&path))?;
                 }
+                // a pad button's glyph (round modinput1): one of the callout's constants given with `SetButtonIcon`,
+                // as a lone callout's (again only when it changes); empty or another name hides the callout
                 for (callout, name) in &glyphs {
                     let icon = cx.get_member(&data, name)?;
                     let icon = if icon.is_nullish() { String::new() } else { cx.to_string(&icon)?.to_string() };
@@ -942,6 +1070,7 @@ fn cell_method(cx: &mut Ctx, this: Value, method: &str, args: &[Value]) -> R {
 macro_rules! cell_methods {
     ($($f:ident => $m:literal),* $(,)?) => {
         $(pub fn $f(cx: &mut Ctx, this: Value, args: &[Value]) -> R { cell_method(cx, this, $m, args) })*
+        /// The cell protocol's methods and their natives.
         pub const CELL_METHODS: &[(&str, crate::avm1::object::NativeFn)] = &[$(($m, $f)),*];
     };
 }
@@ -959,6 +1088,7 @@ cell_methods! {
     cell_is_enabled => "IsEnabled",
 }
 
+/// The view natives by method name.
 pub const VIEW_METHODS: &[(&str, crate::avm1::object::NativeFn)] = &[
     ("Initialize", view_initialize),
     ("Publish", view_publish),
@@ -967,10 +1097,12 @@ pub const VIEW_METHODS: &[(&str, crate::avm1::object::NativeFn)] = &[
     ("Terminate", view_terminate),
 ];
 
+/// A native function object.
 pub fn native(cx: &mut Ctx, f: crate::avm1::object::NativeFn) -> ObjId {
     cx.new_native(f)
 }
 
+/// `name` on `obj` as the class definitions set their members (not enumerable, not deletable).
 pub fn hidden(cx: &mut Ctx, obj: ObjId, name: &str, v: Value) {
     cx.define(obj, name, v, flags::DONT_ENUM | flags::DONT_DELETE);
 }

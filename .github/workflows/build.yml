@@ -415,6 +415,10 @@ jobs:
         run: |
           choco install nasm --no-progress -y
           "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      # SDL, which reads Sony's and Nintendo's gamepads on Windows (vendor/PATCHES.md, T31), is built with CMake 3.16 or
+      # newer; the image has it, and on one without it the run ends here
+      - name: CMake
+        run: cmake --version
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install
@@ -701,6 +705,10 @@ jobs:
         run: |
           choco install nasm --no-progress -y
           "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      # SDL, which reads Sony's and Nintendo's gamepads on Windows (vendor/PATCHES.md, T31), is built with CMake 3.16 or
+      # newer; the image has it, and on one without it the run ends here
+      - name: CMake
+        run: cmake --version
       - name: Rust toolchain
         # The version Engine/rust-toolchain.toml names, with its components (the run steps' directory is Engine).
         run: rustup toolchain install

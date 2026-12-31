@@ -73,7 +73,8 @@ pub trait RiderNet: Send {
     fn client_config(&self) -> Option<&ssx_ridernet_proto::util::ClientConfig> {
         None
     }
-    fn reset_client_config(&mut self) {}
+    fn store_client_config(&mut self) {}
+    fn reset_client_config(&mut self, _state: i32) {}
     fn open_page(&mut self, url: &str) {
         let _ = url;
     }

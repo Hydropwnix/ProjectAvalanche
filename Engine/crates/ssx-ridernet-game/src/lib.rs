@@ -57,6 +57,7 @@ struct Current {
     me: Me,
     me_failures: u32,
     me_due: Option<Instant>,
+    answered: Option<ClientConfig>,
     config: Option<ClientConfig>,
 }
 
@@ -140,9 +141,15 @@ impl GameRiderNet {
         // settlement and no command waits behind the poll; the order of the console's one connection is kept across
         // them (`Lanes`). The console's Blaze hub had one connection that carried the answers and the pushes.
         self.online.replace(Box::new(Lanes::new(Box::new(commands), Box::new(polls))));
-        let current =
-            Current { tokens, check: Check::NotSent, me: Me::Unknown, me_failures: 0, me_due: None, config: None };
-        self.current = Some(current);
+        self.current = Some(Current {
+            tokens,
+            check: Check::NotSent,
+            me: Me::Unknown,
+            me_failures: 0,
+            me_due: None,
+            answered: None,
+            config: None,
+        });
         Ok(session)
     }
 
@@ -152,7 +159,9 @@ impl GameRiderNet {
     // (`GameRiderNet::lost`). The check is Util `fetchClientConfig` (`CFID` "ssx", no body), its answer kept for the
     // online managers. The console was connected through its Blaze hub over Xbox Live, which the port does not have
     // (the sign-in and HTTPS replace Blaze's session); its connect job 0x828A8BC8 connected below 8 (0x8289BD70) and
-    // sent the same request (0x828A8CC0 → 0x8289CC30) once CONNECTED.
+    // sent the same request (0x828A8CC0 → 0x8289CC30) once CONNECTED. So one answer is both: the link takes it when it
+    // comes (`GameRiderNet::poll_check`), the configuration when the hub's pump runs (`store_client_config`), after
+    // the connection's states 1, 2 and 3 were posted, each of which resets the configuration (0x8289BF00).
     fn send_check(&mut self) {
         let Some(current) = self.current.as_mut() else { return };
         current.check = match ssx_ridernet_proto::online::send::<FetchClientConfig>(&mut self.online, &Empty::default())
@@ -235,7 +244,7 @@ impl GameRiderNet {
         match pending.poll(&mut self.online) {
             Status::Pending => {}
             Status::Ready(Ok(config)) => {
-                current.config = Some(config);
+                current.answered = Some(config);
                 current.check = Check::Answered;
                 self.notes.push("ridernet: connected (the service answered the connection's check)".into());
             }
@@ -296,7 +305,14 @@ impl GameRiderNet {
         }
     }
 
+    fn clear_config(&mut self, why: &str) {
+        if self.current.as_mut().is_some_and(|current| current.config.take().is_some()) {
+            self.notes.push(format!("ridernet: the client configuration cleared: {why}"));
+        }
+    }
+
     fn offline(&mut self, why: &str) {
+        self.clear_config("the session ended");
         if self.current.take().is_some() {
             self.notes.push(format!("ridernet: offline: {why}"));
             self.poller.restart(&mut self.online);
@@ -417,18 +433,23 @@ impl RiderNet for GameRiderNet {
         if matches!(current.check, Check::Pending(_)) {
             return;
         }
-        current.config = None;
         if matches!(current.me, Me::Suspended(_)) {
             current.me = Me::Unknown;
         }
+        self.clear_config("a connect job asks for it again");
         self.notes.push("ridernet: the connection's check sent (a connect job)".into());
         self.send_check();
     }
 
-    fn reset_client_config(&mut self) {
-        if let Some(current) = self.current.as_mut() {
-            current.config = None;
-        }
+    fn store_client_config(&mut self) {
+        let Some(current) = self.current.as_mut() else { return };
+        let Some(config) = current.answered.take() else { return };
+        self.notes.push(format!("ridernet: the client configuration stored: {}", keys(&config)));
+        current.config = Some(config);
+    }
+
+    fn reset_client_config(&mut self, state: i32) {
+        self.clear_config(&format!("the online state is {state}, below 4 (connected)"));
     }
 
     // PORT(choice): a sign-out or another account that a request's token found (the launcher signed out or in while
@@ -498,6 +519,45 @@ impl RiderNet for GameRiderNet {
     fn datagrams(&self) -> Box<dyn ssx_ridernet_proto::bigworld::Datagrams> {
         Box::new(ssx_ridernet::UdpDatagrams::new())
     }
+}
+
+fn keys(config: &ClientConfig) -> String {
+    fn value(v: Option<impl ToString>) -> String {
+        v.map_or_else(|| "-".into(), |v| v.to_string())
+    }
+    fn address(v: Option<&String>) -> &'static str {
+        v.map_or("-", |v| if v.is_empty() { "empty" } else { "set" })
+    }
+    let ClientConfig {
+        min_globalevent_exp,
+        max_globalevent_exp,
+        globalevent_exp_playerscale,
+        online_pass_reminder_threshold,
+        bigworld_enabled,
+        h2h_enabled,
+        max_own_running,
+        onlinepass_enabled,
+        tuning_update_crc,
+        tuning_update_url,
+        dime_config_url,
+        dime_description_url,
+    } = config;
+    [
+        ("bigworld_enabled", value(*bigworld_enabled)),
+        ("h2h_enabled", value(*h2h_enabled)),
+        ("onlinepass_enabled", value(*onlinepass_enabled)),
+        ("max_own_running", value(*max_own_running)),
+        ("min_globalevent_exp", value(*min_globalevent_exp)),
+        ("max_globalevent_exp", value(*max_globalevent_exp)),
+        ("globalevent_exp_playerscale", value(*globalevent_exp_playerscale)),
+        ("online_pass_reminder_threshold", value(*online_pass_reminder_threshold)),
+        ("tuning_update_crc", value(*tuning_update_crc)),
+        ("tuning_update_url", address(tuning_update_url.as_ref()).into()),
+        ("dime_config_url", address(dime_config_url.as_ref()).into()),
+        ("dime_description_url", address(dime_description_url.as_ref()).into()),
+    ]
+    .map(|(key, value)| format!("{key} {value}"))
+    .join(", ")
 }
 
 fn described(session: &Session) -> String {

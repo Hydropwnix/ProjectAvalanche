@@ -944,6 +944,59 @@
     {
       "state": "PauseMenu",
       "transition": {
+        "event": "ava_spectate_confirm",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_spectate_confirm"]]
+        ]
+      }
+    },
+    {
+      "state": "PauseMenu",
+      "transition": {
+        "event": "ava_spectate_yes",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_spectate_confirm"]],
+          ["do_ava_spectate_yes", []]
+        ]
+      }
+    },
+    {
+      "state": "PauseMenu",
+      "transition": {
+        "event": "ava_spectate_no",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_spectate_confirm"]],
+          ["do_close_popup", []]
+        ]
+      }
+    },
+    {
+      "state": "PauseMenu",
+      "transition": {
+        "event": "ava_spectate_message",
+        "targets": [],
+        "actions": [
+          ["pushPopup", ["ava_spectate_message"]]
+        ]
+      }
+    },
+    {
+      "state": "PauseMenu",
+      "transition": {
+        "event": "ava_spectate_ok",
+        "targets": [],
+        "actions": [
+          ["popPopup", ["ava_spectate_message"]],
+          ["do_close_popup", []]
+        ]
+      }
+    },
+    {
+      "state": "PauseMenu",
+      "transition": {
         "event": "go_to_ava_mods_pause",
         "targets": ["AvaModMenuPause"]
       }

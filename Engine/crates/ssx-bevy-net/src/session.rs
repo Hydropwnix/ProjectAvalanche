@@ -1,3 +1,11 @@
+//! The session's life (`multiplayer.md` §5.2, §6.2, §10.3): the join on a worker thread (`ssx_net_join::browse::
+//! JoinTask`: the player's identity, the server's key trusted on first use, the sealed join; cancellable), the token
+//! checked and the UDP connect, the welcome and the instance — its drop checked against this game's disc before
+//! anything loads — and the end: every refusal, kick, protocol fault, lost server or changed key ends the session with
+//! its reason for the player. A session comes from `--connect` (at the start) or from the server browser (a join the
+//! player asked for); each starts from nothing (`ssx_net::reset_session`).
+// Docs/architecture/net-protocol.md §11, §14, §16
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -9,49 +17,74 @@ use ssx_net_join::browse::{JoinRequest, JoinTask, ServerAddress, Zeroizing};
 use ssx_net_proto::{GhostStyle, Rewinds};
 use ssx_ui::game::fe::ava::browser::NetProgress;
 
+use ssx_bevy_world::ride::live::{LiveRewinds, LiveRules};
+// maps (net8)
 use ssx_bevy_shell::shell::game_mode::{GameUiRes, NetConnect};
 use ssx_bevy_shell::shell::live::SessionLevel;
 use ssx_bevy_shell::shell::live::{LiveEnd, LiveLevel, LiveOrigin, LiveSession};
-use ssx_bevy_world::ride::live::{LiveRewinds, LiveRules};
 
+/// The longest password file read (a password is at most `MAX_PASSWORD_BYTES`; the rest is a mistake).
 const MAX_PASSWORD_FILE: u64 = 1024;
 
+/// How long the shell may take from the instance's drop to its level loading (the boot flow, the sign-in).
 // PORT(choice): 60 s (the Project Avalanche intro's start, a classic front end's boot movie, the sign-in's job);
 // tuning: the launch times of real sessions from a cold start; the original has no real-time multiplayer.
 pub(super) const LAUNCH_WAIT: Duration = Duration::from_secs(60);
 
 enum State {
+    /// The join runs on its worker thread.
     Joining(JoinTask),
+    /// The join granted a token: the client's link is made next ([`connect_granted`]).
     Granted { server: SocketAddr, granted: Box<ssx_net_join::Granted> },
+    /// The UDP connect runs.
     Connecting { client: Entity },
+    /// Connected; `since`: the instance's drop handed to the shell.
     Connected { client: Entity, launched: Option<Instant> },
+    /// Over (its reason handed to the shell).
     Ended,
 }
 
+/// The network session.
 #[derive(Resource)]
 pub struct NetSession {
     server: String,
     state: State,
+    /// The instance's look for the remote riders (`ghost_style`).
     pub hologram: bool,
+    /// The player joined to watch: not yet told to the server.
+    pub watch: bool,
+    // resources (net6)
+    /// While the join runs: the mount its check makes, the download's progress, the player's limits.
     joining: Option<Joining>,
+    /// The join's new key on its way to `known_servers.txt` (written by the join's thread after the token was handed
+    /// on: `ssx_net_join::browse::Joined::pinned`).
     pinned: Option<std::sync::Mutex<std::sync::mpsc::Receiver<ssx_net_join::browse::Pinned>>>,
 }
 
+// resources (net6)
+/// What the join's resource stage leaves with the session until the join ends (protocol 9).
 struct Joining {
     slot: ssx_bevy_shell::shell::session_content::MountSlot,
     progress: std::sync::Arc<ssx_net_join::resources::Progress>,
     options: ssx_net_join::resources::ResourceOptions,
+    /// The bytes and the step the download screen showed last.
     shown: Option<(u64, u64, ssx_net_join::resources::Step)>,
 }
 
+/// A join as the session makes it: the server, the player's name, the password (empty: an open server).
 pub struct JoinSpec {
     pub address: ServerAddress,
     pub name: String,
     pub password: Zeroizing<Vec<u8>>,
     pub origin: LiveOrigin,
+    /// The key a master listed for the server (phase 5: the join is sealed to it, not to a key trusted on first use).
     pub key: Option<ssx_net_proto::keys::ServerKey>,
+    pub watch: bool,
 }
 
+/// The password file: at most `MAX_PASSWORD_FILE` bytes; one line end at its end is not part of the password, and a file
+/// without a password is refused (a server without a password needs no file; an empty one is a mistake the player is
+/// told of, before anything is sent).
 fn read_password(path: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|e| format!("the password file {}: {e}", path.display()))?;
@@ -80,6 +113,8 @@ fn read_password(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// `--connect`'s join: the address (the game's port when none is given), the password file read before anything is
+/// sent, the name (`--name`, else `name`: the stored one or the name prompt's).
 pub fn spec_of(connect: &NetConnect, name: String) -> Result<JoinSpec, String> {
     let address = ServerAddress::parse(connect.server.trim(), Some(ssx_net_proto::DEFAULT_PORT))
         .map_err(|e| format!("the server {}: {e}", connect.server))?;
@@ -88,27 +123,39 @@ pub fn spec_of(connect: &NetConnect, name: String) -> Result<JoinSpec, String> {
         None => Vec::new(),
     };
     let name = connect.name.clone().unwrap_or(name);
-    Ok(JoinSpec { address, name, password: Zeroizing::new(password), origin: LiveOrigin::Hub, key: None })
+    Ok(JoinSpec {
+        address,
+        name,
+        password: Zeroizing::new(password),
+        origin: LiveOrigin::Hub,
+        key: None,
+        watch: connect.watch,
+    })
 }
 
 impl NetSession {
+    /// The session for `spec`: its join started on a worker thread, the server's resources first (protocol 9: fetched
+    /// into the cache below the app folder, mounted over the game's content at `big_root`, checked).
     pub fn start(spec: JoinSpec, big_root: &Path) -> Result<Self, String> {
         let server = spec.address.to_string();
         let app_dir = ssx_assets::setup::app_dir();
+        // resources (net6)
         let settings = ssx_bevy_shell::shell::session_content::stored_resource_settings();
         let (with, slot) = ssx_bevy_shell::shell::session_content::resource_join(big_root, &app_dir, settings);
         let (progress, options) = (with.progress.clone(), with.options.clone());
+        // title update (tunet1): the game's own, read and checked on the join's thread
         let title_update = ssx_ui::game::fe::ava::browser::title_update_source();
         let req =
             JoinRequest { address: spec.address, name: spec.name, password: spec.password, app_dir, title_update };
         let task = JoinTask::spawn(req, spec.key, with).map_err(|e| format!("the join's thread: {e}"))?;
         info!("network: joining {server}");
         let joining = Some(Joining { slot, progress, options, shown: None });
-        Ok(Self { server, state: State::Joining(task), hologram: false, joining, pinned: None })
+        Ok(Self { server, state: State::Joining(task), hologram: false, watch: spec.watch, joining, pinned: None })
     }
 
+    /// A session that ended before it began (its reason is the shell's to show).
     pub fn ended(server: String) -> Self {
-        Self { server, state: State::Ended, hologram: false, joining: None, pinned: None }
+        Self { server, state: State::Ended, hologram: false, watch: false, joining: None, pinned: None }
     }
 
     pub fn client(&self) -> Option<Entity> {
@@ -126,8 +173,11 @@ impl NetSession {
         matches!(self.state, State::Ended)
     }
 
+    /// The player's cancel: the join stopped at its next step (its thread ends by itself within its request's
+    /// timeout, keeping nothing); the UDP connect's link returned for its disconnect; the session over without a word.
     pub fn cancel(&mut self) -> Option<Entity> {
         info!("network: the join to {} cancelled", self.server);
+        // resources (net6): the join's mount taken down (a check still running takes its own down)
         self.joining = None;
         match std::mem::replace(&mut self.state, State::Ended) {
             State::Joining(task) => {
@@ -140,10 +190,12 @@ impl NetSession {
     }
 }
 
+/// Ends the session: the reason to the shell (`None`: the player left), the connection closed.
 fn end(session: &mut NetSession, live: &mut LiveSession, reason: Option<String>, commands: &mut Commands) {
     end_refused(session, live, reason, None, commands);
 }
 
+/// [`end`] with the server's refusal of the join (the browser asks for the password again on `Password`).
 fn end_refused(
     session: &mut NetSession,
     live: &mut LiveSession,
@@ -159,12 +211,17 @@ fn end_refused(
         None => info!("network: the session with {} ends (the player left)", session.server),
     }
     session.state = State::Ended;
+    // resources (net6): a join that did not come through takes its mount down (a session's stays with
+    // `SessionContent` until the shell's end of it)
     session.joining = None;
     if live.end.is_none() {
         live.end = Some(LiveEnd { reason, refusal });
     }
 }
 
+// resources (net6)
+/// The download screen: each resource's line and the bytes once the join's resource stage has something to fetch
+/// (nothing to fetch: the connecting popup stays).
 fn downloading(j: &mut Joining, ui: &mut GameUiRes) {
     use std::sync::atomic::Ordering;
     let (received, total) = (j.progress.received.load(Ordering::Relaxed), j.progress.total.load(Ordering::Relaxed));
@@ -177,6 +234,10 @@ fn downloading(j: &mut Joining, ui: &mut GameUiRes) {
     ui.net_progress(NetProgress::Downloading { lines, received, total, step });
 }
 
+// maps (net8)
+/// The instance's level as the shell launches it: a drop checked against this game's disc ([`check_drop`]); a map
+/// ridden as the server's event type in the mode it names (a gamemode's id, or the built-in mode of the event type:
+/// race 5, trick 0, survive 3, death 4, freeride 8), checked against the installed map at its launch (the shell's).
 pub(super) fn session_level(
     ui: &GameUiRes,
     level: &ssx_net_proto::instance::Level,
@@ -197,6 +258,12 @@ pub(super) fn session_level(
     }
 }
 
+/// The instance's drop against this game's disc: an unknown drop or a tutorial drop is refused before anything loads,
+/// and a round mode's drop must be an event of its kind (a race's a race event, `UI_EventType` 5…7; a trick round's
+/// 0…2; a survive round's 3 and 4): the server reads no disc, so the client's own event decides the measure.
+// blocklists (net6c)
+/// The followed master the join's check asked, into the log (taken from the join's progress, so once), whether the join
+/// goes on, is refused or is cancelled.
 fn log_blocklists(j: Option<&Joining>) {
     let Some(j) = j else { return };
     let lines = std::mem::take(&mut *j.progress.blocklists.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
@@ -221,6 +288,7 @@ pub(super) fn check_drop(ui: &GameUiRes, drop: &str, mode: ssx_net_proto::Mode) 
         Mode::Survive => (3..=4).contains(&event.event_type),
     };
     if !fits {
+        // the disc's event type in a player's words (`UI_EventType`: 0…2 trick, 3 and 4 survive, 5…7 race, 8 freeride)
         let is = match event.event_type {
             0..=2 => "a trick event",
             3..=4 => "a survive event",
@@ -235,6 +303,7 @@ pub(super) fn check_drop(ui: &GameUiRes, drop: &str, mode: ssx_net_proto::Mode) 
 
 type ClientState<'a> = (Has<Connected>, Option<&'a Disconnected>);
 
+/// Every frame after the network's receive: the join's answer, the connect, the welcome and the instance, the end.
 pub fn drive(
     mut session: ResMut<NetSession>,
     mut live: ResMut<LiveSession>,
@@ -244,6 +313,7 @@ pub fn drive(
     mut commands: Commands,
 ) {
     let s = &mut *session;
+    // the join's pin of a new key, written after its token was handed on
     if let Some(rx) = &s.pinned {
         let got = rx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).try_recv();
         match got {
@@ -265,6 +335,8 @@ pub fn drive(
     if s.is_ended() {
         return;
     }
+    // the player left (the shell's quit) or the shell ended the session (its reason: a level that did not come up, a
+    // server's level this game cannot launch), or a network system's error (`super::errors`)
     if let Some(e) = live.end.as_ref() {
         let reason = e.reason.clone();
         end(s, &mut live, reason, &mut commands);
@@ -274,9 +346,11 @@ pub fn drive(
         end(s, &mut live, Some(format!("the network session failed: {e}")), &mut commands);
         return;
     }
+    // resources (net6): the download screen while the join's resource stage fetches
     if let (State::Joining(_), Some(j)) = (&s.state, s.joining.as_mut()) {
         downloading(j, &mut ui);
     }
+    // scripts (net7): a join the server's scripts hold, its text on the connecting popup
     if let State::Joining(task) = &s.state
         && let Some(text) = task.held()
     {
@@ -285,11 +359,16 @@ pub fn drive(
     match &s.state {
         State::Joining(task) => match task.poll() {
             Some(Ok(joined)) => {
+                // blocklists (net6c): the followed master the join's check asked
                 log_blocklists(s.joining.as_ref());
+                // a server that serves no resource list states no client_scripts policy: the client mods' scripts
+                // stay held for the session, saying so (until the join read the list they waited for it)
                 #[cfg(feature = "scripts")]
                 if joined.resources.is_none() {
                     live.content.client_scripts = ssx_content::policy::ClientScripts::Unstated;
                 }
+                // resources (net6): the session keeps the server's resources (mounted by the join's check) until its
+                // end
                 if let (Some(j), Some(fetched)) = (s.joining.take(), joined.resources) {
                     #[cfg(feature = "scripts")]
                     let server_key = joined.granted.info.identity_key.clone();
@@ -331,19 +410,24 @@ pub fn drive(
                     granted.info.name, granted.info.drop, granted.trust
                 );
                 live.server = Some(granted.info.name.clone());
+                // the in-level screens' session (nothing of the last kept, its mutes included)
                 let max = u16::try_from(granted.info.max_players).ok();
                 ui.session_begin(&granted.info.name, max);
                 ui.net_progress(NetProgress::Joined { name: granted.info.name.clone() });
                 s.state = State::Granted { server: joined.server, granted };
             }
             Some(Err(f)) if f.cancelled => {
+                // blocklists (net6c)
                 log_blocklists(s.joining.as_ref());
                 s.state = State::Ended;
+                // resources (net6)
                 s.joining = None;
             }
             Some(Err(f)) => {
+                // blocklists (net6c): the master asked before a refusal too
                 log_blocklists(s.joining.as_ref());
                 let why = format!("could not join {}: {}", s.server, f.text);
+                // title update (tunet1): the game's own words (the log keeps the text)
                 let why = match &f.title_update {
                     Some(block) => {
                         warn!("network: {why}");
@@ -357,6 +441,7 @@ pub fn drive(
         },
         State::Connecting { client } | State::Connected { client, .. } => {
             let client = *client;
+            // why a connection ended, the server's own word first
             let gone = clients.get(client).map_or(Some(None), |(connected, d)| {
                 (!connected && d.is_some()).then(|| d.map(|d| d.reason.to_string()))
             });
@@ -373,6 +458,7 @@ pub fn drive(
                 && (gone.is_some() || matches!(s.state, State::Connected { .. }))
             {
                 let why = if text.is_empty() { format!("{reason:?}") } else { format!("{reason:?}: {text}") };
+                // operation (net4b): a ban's goodbye names its end (protocol 10)
                 let why = match said.ban {
                     Some(until) => {
                         let now = std::time::SystemTime::now()
@@ -398,10 +484,12 @@ pub fn drive(
                 s.state = State::Connected { client, launched: None };
             }
             if let State::Connected { launched, .. } = &mut s.state {
+                // the welcome's instance: its level checked, then launched by the shell
                 if launched.is_none()
                     && let (Some(_), Some(instance)) = (roster.own, roster.instance.as_ref())
                 {
                     let spec = &instance.spec;
+                    // maps (net8): a drop or a map
                     let level = match session_level(&ui, &spec.level, spec.mode) {
                         Ok(l) => l,
                         Err(e) => {
@@ -410,6 +498,7 @@ pub fn drive(
                         }
                     };
                     live.rules = Some(instance_rules(spec));
+                    // world (modworld1): a script's rider is the session's own
                     if let Some(fe) = ui.fe.as_mut() {
                         fe.session_rider = None;
                     }
@@ -433,6 +522,7 @@ pub fn drive(
     }
 }
 
+/// The instance's rules for the ride (its rewinds, explore ghosts, rounds).
 pub(super) fn instance_rules(spec: &ssx_net_proto::InstanceSpec) -> LiveRules {
     let rewinds = match spec.rewinds {
         Rewinds::On => LiveRewinds::Event,
@@ -442,6 +532,9 @@ pub(super) fn instance_rules(spec: &ssx_net_proto::InstanceSpec) -> LiveRules {
     LiveRules { explore_ghosts: spec.ghosts, rewinds, rounds: spec.mode.has_rounds() }
 }
 
+/// The granted join's connect (an exclusive system: the client's link is spawned into the world): the token checked
+/// (`ssx_net::connect_token`: this protocol, exactly the address joined, a bounded life), the UDP socket on the
+/// server's family (the loopback for a loopback server), lightyear's connect.
 pub fn connect_granted(world: &mut World) {
     let granted = world.get_resource_mut::<NetSession>().and_then(|mut s| match &s.state {
         State::Granted { .. } => match std::mem::replace(&mut s.state, State::Ended) {
@@ -469,6 +562,7 @@ pub fn connect_granted(world: &mut World) {
             }
         }
         Err(e) => {
+            // the state is `Ended` already (taken above): only the reason for the shell
             warn!("network: the session ends: the server's connect token: {e}");
             if let Some(mut live) = world.get_resource_mut::<LiveSession>() {
                 let reason = Some(format!("the server's connect token: {e}"));
@@ -484,6 +578,7 @@ mod tests {
 
     use super::*;
 
+    /// A file of these bytes in a directory of this test's own.
     fn file(tag: &str, bytes: &[u8]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ssx-password-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("the test's directory");

@@ -63,6 +63,8 @@ pub struct Rounds {
     /// at which `Ready` goes: the validator's check of the first executions whatever the samples' parity).
     pub handover: Option<NetPose>,
     pub second: Option<NetPose>,
+    /// A freeride player watched: its ride, held at the start, goes by itself once the player rides again.
+    watched: bool,
     /// The ride's intro could not be held for this round's start (its last scene ran already): said once.
     unheld_said: bool,
 }
@@ -170,7 +172,7 @@ pub fn track(
     session: Res<NetSession>,
     mut live: ResMut<LiveSession>,
     (roster, said): (Res<ClientRoster>, Res<ServerSaid>),
-    mut rounds: ResMut<Rounds>,
+    (mut rounds, mut sent): (ResMut<Rounds>, ResMut<super::send::Sent>),
     mut ui: ResMut<GameUiRes>,
     (mut ride, level): (Option<ResMut<Ride>>, Option<ResMut<ssx_bevy_shell::shell::game_level::LevelGame>>),
 ) {
@@ -191,11 +193,15 @@ pub fn track(
     let mode = instance.spec.mode.has_rounds().then_some(instance.spec.mode);
     rounds.mode = mode;
     ui.session_rounds(mode);
+    let own = roster.own.and_then(|(r, _)| roster.players.get(&r));
+    let spectates = own.is_some_and(|p| p.status == Some(PlayerStatus::Spectating));
+    let began = !std::mem::replace(&mut rounds.spectator, spectates) && spectates;
     if mode.is_none() {
+        if began && live.level == LiveLevel::Up {
+            watching_begun(&mut rounds, &mut sent, &mut ui, ride);
+        }
         return;
     }
-    let own = roster.own.and_then(|(r, _)| roster.players.get(&r));
-    rounds.spectator = own.is_some_and(|p| p.status == Some(PlayerStatus::Spectating));
     let (state, round, on) = (instance.state, instance.round, instance.spec.level.clone());
     if rounds.state != Some(state) {
         info!("network: the round {round}: {} on {on}", state.name());
@@ -205,6 +211,10 @@ pub fn track(
     (rounds.state, rounds.round, rounds.level) = (Some(state), Some(round), Some(on.clone()));
     if next {
         next_round(&mut rounds, &mut live, &mut ui, ride, old_level.as_ref(), &on, round);
+        return;
+    }
+    if began && live.level == LiveLevel::Up && !rounds.results_shown {
+        watching_begun(&mut rounds, &mut sent, &mut ui, ride);
         return;
     }
     if let Some((r, t)) = said.start
@@ -236,6 +246,19 @@ pub fn track(
         && let Some(mut level) = level
     {
         level.session_results_shown(true);
+    }
+}
+
+/// The player watches from now on: its run is over, and its ride goes back to the start and waits there (one still
+/// before its start waits as it is).
+fn watching_begun(rounds: &mut Rounds, sent: &mut super::send::Sent, ui: &mut GameUiRes, ride: Option<ResMut<Ride>>) {
+    rounds.rerun();
+    sent.watching();
+    let Some(mut ride) = ride else { return };
+    ride.start_gate = StartGate::Hold;
+    if ride.state.start.is_none() || ride.go_step.is_some() {
+        info!("network: the player watches: its ride goes back to the start");
+        ui.fe_call(ssx_ui::game::fe::pause::do_restart);
     }
 }
 
@@ -352,6 +375,7 @@ fn show_results(rounds: &mut Rounds, roster: &ClientRoster, ui: &mut GameUiRes, 
         character,
     };
     let place = ui.session_results(&input);
+    ui.fe_call(ssx_ui::game::fe::pause::close_for_results);
     ui.fe_call(|fe, env| ssx_ui::game::fe::flow::results_posted(fe, env, false));
     ride.hold_pads(true);
     rounds.results_shown = true;
@@ -410,7 +434,7 @@ pub fn gate(
 ) {
     let Some(mut ride) = ride else { return };
     if !live.rules.is_some_and(|r| r.rounds) {
-        ride.start_gate = StartGate::Free;
+        freeride_gate(&mut rounds, &mut ride);
         return;
     }
     if ride.state.start.is_none() {
@@ -451,6 +475,25 @@ pub fn gate(
             ride.start_gate = StartGate::Go { pressed: false };
         }
         _ => ride.start_gate = StartGate::Hold,
+    }
+}
+
+/// Freeride's start gate: free, but held at the start while the player watches; the ride then goes by itself as soon as
+/// it can.
+fn freeride_gate(rounds: &mut Rounds, ride: &mut Ride) {
+    if ride.state.start.is_none() || ride.go_step.is_some() || !(rounds.spectator || rounds.watched) {
+        rounds.watched &= rounds.spectator;
+        ride.start_gate = StartGate::Free;
+        return;
+    }
+    if rounds.spectator {
+        rounds.watched = true;
+        if let Some(i) = ride.state.start.as_mut().and_then(|l| l.intro.as_mut()) {
+            let _ = i.hold_for_round();
+        }
+        ride.start_gate = StartGate::Hold;
+    } else if waiting(ride) && !matches!(ride.start_gate, StartGate::Go { .. }) {
+        ride.start_gate = StartGate::Go { pressed: false };
     }
 }
 

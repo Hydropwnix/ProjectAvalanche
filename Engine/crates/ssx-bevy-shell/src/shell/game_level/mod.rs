@@ -34,6 +34,9 @@ mod photo;
 mod prompt_player;
 mod results;
 mod step;
+// a Global Event's watcher: RiderNet's, so with `net` (`ssx-ridernet-game`, `ssx-ui`'s session screens)
+#[cfg(feature = "net")]
+mod watch;
 
 pub use frame::level_frame;
 pub use pause::pause_frame;
@@ -125,22 +128,19 @@ impl LevelGame {
         (&self.feed, &self.launch)
     }
 
-    /// A rival ghost a script's camera follows: its replay's slot, position, velocity (m per tick) and air flag as the
-    /// ghosts' last step left its racer entity (`ssx_ui::game::ride::RivalGhosts::playback`: the trajectory, the
-    /// `VEC_Velocity` and `FLAG_IN_AIR` of the pose block the ring gives; before the rewind playback wrote it one, where
-    /// its idle at its start slot put it, at rest: `ssx_ui::game::ride::RivalGhosts::idle_position`); none once its
+    /// A rival ghost a script's camera follows: its replay's slot, its place and its pose block as the ghosts' last step
+    /// left its racer entity (`ssx_ui::game::ride::RivalGhosts::playback`: the ring's read with the rider's own velocity
+    /// word, `ssx_assets::ghosts::GhostPlayback::recorded_pose`; before the rewind playback wrote it one, where its idle
+    /// at its start slot put it, without a block: `ssx_ui::game::ride::RivalGhosts::idle_position`); none once its
     /// playback ended or while it stands nowhere (no block and no idle).
-    pub fn script_ghost(&self, id: u64) -> Option<(usize, [f32; 3], [f32; 3], bool)> {
+    pub fn script_ghost(&self, id: u64) -> Option<(usize, [f32; 3], Option<ssx_assets::ghosts::GhostPose>)> {
         let (k, r, play) = self.ghosts.playback(id)?;
         if !play.playing() {
             return None;
         }
-        Some(match play.pose(r) {
-            Some(pose) => {
-                let air = pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0;
-                (k, pose.trajectory_position, pose.velocity, air)
-            }
-            None => (k, self.ghosts.idle_position(id)?, [0.0; 3], false),
+        Some(match play.recorded_pose(r) {
+            Some(block) => (k, block.trajectory_position, Some(block)),
+            None => (k, self.ghosts.idle_position(id)?, None),
         })
     }
 }
@@ -209,7 +209,9 @@ pub struct LevelGame {
     live_start_due: bool,
     /// The game is paused (the simulation's +0x22, as of this frame's start).
     paused: bool,
-    /// A network session's pause: the simulation's side of the UI held (`ssx_ui::game::sim_hold`, `step::feed_step`).
+    /// The pause holds the pads alone, and the ride steps on under it: a network session's, a Global Event's watcher's.
+    runs_on: bool,
+    /// Such a pause: the simulation's side of the UI held (`ssx_ui::game::sim_hold`, `step::feed_step`).
     sim_hold: Option<ssx_ui::game::sim_hold::SimHold>,
     /// `--autoplay`, and since when a tutorial popup has been up unanswered.
     autoplay: bool,
@@ -523,6 +525,13 @@ impl LevelGame {
 /// Registers the level's game-side systems (they run while a [`LevelGame`] exists).
 pub fn register(app: &mut App) {
     let up = resource_exists::<LevelGame>;
+    // the spectator's camera (the world's), and a Global Event's watcher (`watch`): its camera's rider and its held
+    // ride, before the frame's steps and the spawner's records
+    app.init_resource::<ssx_bevy_world::camera::spectator::Spectator>();
+    #[cfg(feature = "net")]
+    app.init_resource::<watch::Watching>()
+        .add_systems(Update, watch::frame.before(RideStepSet).before(live_ride::spawner_sync))
+        .add_systems(FixedUpdate, watch::step.after(RideStepSet).after(live_ride::spawner_apply));
     // a Global Event ride's spawner around the ride's steps, the fixed clock's and the screenshot clock's (`live_ride`)
     app.add_systems(FixedUpdate, live_ride::spawner_sync.before(RideStepSet).run_if(up))
         .add_systems(FixedUpdate, live_ride::spawner_apply.after(RideStepSet).run_if(up))
@@ -762,6 +771,7 @@ pub fn start(world: &mut World, load: LevelLoad) {
         leader_ghost: live_ride::LeaderGhost::default(),
         live_start_due: false,
         paused: false,
+        runs_on: false,
         sim_hold: None,
         autoplay: opts.autoplay,
         popup_since: None,

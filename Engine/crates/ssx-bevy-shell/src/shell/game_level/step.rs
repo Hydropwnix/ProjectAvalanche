@@ -1,3 +1,5 @@
+//! The level's game side around every simulation step: the test player's keys before it, the HUD feed after it.
+
 use bevy::prelude::*;
 
 use super::pause::pause_now;
@@ -9,11 +11,14 @@ use ssx_bevy_world::ride::Ride;
 use ssx_ui::game::GameUi;
 use ssx_ui::game::sim_hold::SimHold;
 
+/// The game camera for the HUD's projections (`ssx_ui::game::hud::billboards::Camera`): `V·P` as rows with the D3D
+/// depth row (near 0.5 m, far 8000 m), points on the HUD's 1280 × 720 stage.
 fn hud_camera(camera: &Camera, transform: &GlobalTransform) -> ssx_ui::game::hud::billboards::Camera {
     let viewport = camera.logical_viewport_size().filter(|v| v.x > 0.0 && v.y > 0.0);
     hud_projection(camera.clip_from_view(), transform.to_matrix(), viewport)
 }
 
+/// [`hud_camera`] of a projection, the camera's world matrix and its viewport.
 fn hud_projection(
     clip_from_view: Mat4,
     world_from_view: Mat4,
@@ -29,6 +34,8 @@ fn hud_projection(
         *row = [c.x, c.y, c.w * s, c.w];
     }
     rows[3][2] = (rows[3][3] - NEAR) * s;
+    // the stage on the viewport as it is drawn (`ssx_gfx::render::stage_scale`): off 16:9 the clip x / y are scaled
+    // onto the part of the stage the window shows (narrower: its middle; wider: the stage and beyond its sides)
     if let Some(v) = viewport {
         let (k, _) = ssx_gfx::render::stage_scale((1280.0, 720.0), (v.x, v.y), ssx_gfx::render::ScaleMode::NoBorder);
         let (kx, ky) = (v.x / k / 1280.0, v.y / k / 720.0);
@@ -40,6 +47,8 @@ fn hud_projection(
     ssx_ui::game::hud::billboards::Camera { view_proj: rows, screen: [1280.0, 720.0] }
 }
 
+/// `--follow-prompts`, before every simulation step: the test player's keys read into the step's controls at once (a
+/// run does not depend on the frame times).
 pub(super) fn prompt_step(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     pads: Query<(Entity, &Gamepad)>,
@@ -55,6 +64,8 @@ pub(super) fn prompt_step(
     ride.read_by_test_player(&keys, &pads, chase);
 }
 
+/// After every simulation step: the rival ghosts, the camera, the HUD feed (`ScoreManager_FeedHud`), the geotags paid
+/// at the pickup (`Profile::collect_geotag`), the result once posted. After a paused frame: its HUD side.
 pub(super) fn feed_step(
     mut ride: ResMut<Ride>,
     mut level: ResMut<LevelGame>,
@@ -73,6 +84,8 @@ pub(super) fn feed_step(
     l.fed_paused = paused_frames.0;
     if ride.steps <= l.fed {
         l.fed = ride.steps;
+        // the frame modules the pause does not hold (the ghosts' names, the tombstones: `HudFeed::paused_frame`; the
+        // HUD message component's update, `GameUi::tutorial_paused_frame`)
         if paused_frame {
             l.feed.camera = cams.iter().next().map(|(c, t)| hud_camera(c, t));
             l.feed.paused_frame(&mut ui.0, &ride.state, &ride.session);
@@ -83,16 +96,20 @@ pub(super) fn feed_step(
     l.fed = ride.steps;
     let Some(e) = ride.last_exec else { return };
     let ui = &mut ui.0;
-    // PORT(choice): a session's ride steps under the pause, and its HUD feed and tutorial step write into held copies
-    // of the value table, the HUD's messages, the gear slots and the screen fader that the pause's end hands over (each
-    // value's last, the messages in order, the held fader when a fade message reached it); the game's pause holds the
-    // simulation and with it every write the simulation makes into the UI (0x823D2590: the step +0x22, the scripts
-    // +0x1BC, the score manager +0x1DC; in game mode 3 also the live-event manager, 0x823833E8 → 0x82422640), so a ride
-    // never steps under it.
-    let held = l.live && l.paused;
+    // a network session's pause: the ride steps on, the simulation's side of the UI waits for the pause's end (the
+    // screen keeps what the pause left; the step's frame modules run on it: `HudFeed::paused_frame`)
+    // Docs/architecture/multiplayer.md §6.4
+    // PORT(choice): a session's or a watcher's ride steps under the pause, and its HUD feed and tutorial step write into
+    // held copies of the value table, the HUD's messages, the gear slots and the screen fader that the pause's end hands
+    // over (each value's last, the messages in order, the held fader when a fade message reached it); the game's pause
+    // holds the simulation and with it every write the simulation makes into the UI (0x823D2590: the step +0x22, the
+    // scripts +0x1BC, the score manager +0x1DC; in game mode 3 also the live-event manager, 0x823833E8 → 0x82422640), so
+    // a ride never steps under it.
+    let held = l.runs_on && l.paused;
     if held && l.sim_hold.is_none() {
         l.sim_hold = Some(SimHold::new(ui));
     }
+    // the screen fader's step of this frame (`FMMetaManager_Update` 0x82399544), the held one's with it
     if let Some(fe) = ui.fe.as_mut().filter(|f| f.fader_by_ride) {
         fe.fader.step(1.0 / ssx_physics::SIM_HZ);
         if let Some(hold) = l.sim_hold.as_mut() {
@@ -109,8 +126,14 @@ pub(super) fn feed_step(
         race_start: e.race_start,
     };
     let (ghosts, racers) = l.ghosts.step(rival, &ride.world().triggers, &mut ui.loc);
+    // explore ghosts ride only the `exp_` ghost events (GameMode_StartDrop 0x82483248; the drop record's ghost flag
+    // 0x63180FCC is true exactly on those); their racers must not be ranked otherwise
     let explore = ssx_physics::event::shows_explore_ghosts(ride.session.event.setup.event_type);
     l.feed.ghost_racers = if explore { racers } else { Vec::new() };
+    // `HUD_GhostList` 0x8253C7C8 names the entities of the group `ghost` at their drawn transforms: the session's racers
+    // (bots and explore racers alike, `ride::bots::Bots::labels`), each under its request's name in its tint, then a
+    // network session's riders; only while the ghost manager's +0x1E8 holds (0x824B6224…0x824B6234, `GhostLatches`):
+    // from the race start to the results, after which the HUD keeps the last list
     let ui_loc = &mut ui.loc;
     let listed = ride.session.ghost_manager.hud_list;
     l.feed.ghosts = match (bots.as_deref(), ride.session.bots.as_ref()) {
@@ -135,6 +158,9 @@ pub(super) fn feed_step(
             list.extend(b.streamed.billboards());
             list
         }),
+        // without racers the viewer's holograms (`shell::level`'s fallback, listed as the racers they stand in for):
+        // each drawn one at its drawn pose, on the renderer's clock, not the replay's POSI stream at the newest clock
+        // (`Docs/research/ghost.md` §3: the two differ by up to 108 m); no racers: the list is empty
         _ => listed.then(|| match ghost_models.as_mut().filter(|_| explore) {
             Some(g) => {
                 let t = g.drawn_time(&ride);
@@ -161,6 +187,7 @@ pub(super) fn feed_step(
         }
         None => l.feed.feed(ui, &ride.state, &ride.session, ride.world(), Some(&e)),
     }
+    // the race start's camera fallback, before the camera's update of this step (`FixedPostUpdate`)
     if let (Some(mut link), Some(v)) = (link, ui.fe.as_mut().and_then(|f| f.camera_restore.take())) {
         if let Some(old) = link.restore {
             warn!("level: the camera did not take the last race start's camera type {old}");
@@ -170,6 +197,8 @@ pub(super) fn feed_step(
     if let Some(g) = &ride.session.geotags {
         for ev in &g.events {
             if let ssx_physics::session::geotags::GeotagEvent::Collected { id, value, .. } = ev {
+                // the pickup's UI list, stats, payment, `USER_bank` and notification (of the disc's 599); a pickup
+                // the profile already has adds none
                 let paid =
                     l.geotag_rows.iter().find(|r| r.id == *id).and_then(|row| {
                         ssx_ui::game::ride::geotag_collected(ui, g.data.track_key, row, g.data.disc_total)
@@ -182,6 +211,8 @@ pub(super) fn feed_step(
             }
         }
     }
+    // a connected ride's geotags and the online manager: the step's placements sent, its online pickups paid, UI 0x129
+    // written, the placing kept; the link for the next step (the game's pause: +0xBFF9)
     if let Some(g) = ride.session.geotags.as_mut().filter(|g| g.placing.is_some()) {
         let paused = l.paused;
         match l.sim_hold.as_mut() {
@@ -189,6 +220,8 @@ pub(super) fn feed_step(
             None => ui.geotag_ride_step(g, paused),
         }
     }
+    // a connected ride's tombstones and the online manager: the due requests, their answers into the pool, the run's
+    // mark at its results
     let course = ride.session.event.setup.course;
     if let Some(t) = ride.session.tombstones.as_mut().filter(|t| t.online.is_some()) {
         match l.sim_hold.as_mut() {
@@ -211,6 +244,7 @@ pub(super) fn feed_step(
         );
         l.result = Some(r.clone());
     }
+    // `--ride-win`: the event ends won
     if l.result.is_none() && l.win_after.is_some_and(|s| ride.seconds() >= s) {
         let r = ssx_ui::game::fe::host::forced_win(&ride.session.event, &l.rival_values);
         info!(
@@ -222,13 +256,16 @@ pub(super) fn feed_step(
             r.points,
             l.rival_values.len()
         );
+        // its results object queued as the score manager's message queues it: `Results_Process` two passes later
         ride.session.results_job.queue();
         l.result = Some(r);
     }
+    // the tutorial manager's UI side, then the pause a popup asks for (`TutorialPopup_Show` 0x824D5F40, reason 0xB)
     let events = ride.session.tutorial.as_mut().map_or_else(Vec::new, |t| t.take_events());
     let rider = l.feed.rider.clone();
     let tutorial = |ui: &mut GameUi| {
         let popups = ui.tutorial_step(&ride.state, &ride.session, &events, &rider);
+        // a message the step asked for, as the UI's values have it now (`tutorial.md` §4f)
         if events.iter().any(|e| matches!(e, ssx_physics::session::tutorial::TutorialEvent::Message { .. })) {
             use ssx_ui::game::values::id;
             let v = &ui.values;
@@ -248,6 +285,7 @@ pub(super) fn feed_step(
         Some(hold) => hold.run(ui, tutorial),
         None => tutorial(ui),
     };
+    // a network session withholds the tutorial's popups (`GameUi::tutorial_popup`)
     for key in ui.fe.as_mut().map(|fe| std::mem::take(&mut fe.withheld_popups)).unwrap_or_default() {
         info!("level: a network session: the tutorial popup {key:?} is not shown");
     }
@@ -257,6 +295,8 @@ pub(super) fn feed_step(
     }
 }
 
+/// The race flow's NIS state for the audio (+0x3C: 1 an NIS, 2 its ready loop, 0 none; 0x82510DD8, `audio.md` §13.9,
+/// `nis.md` §2.2).
 pub fn nis_state(ride: &Ride) -> u8 {
     match ride.state.start.as_ref() {
         None => 0,

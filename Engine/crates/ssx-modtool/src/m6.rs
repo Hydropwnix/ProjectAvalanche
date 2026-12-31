@@ -1,3 +1,8 @@
+//! `mod check` against the base game for screens, fonts and strings (M6a, `Docs/architecture/content.md` §18.8): a
+//! string table's base keys exist (the disc's, or the port's `TXT_AVA_*`), and each text keeps its base string's
+//! placeholders and button tokens in that language (the port's strings are English); the port's own ids a package may
+//! replace (its built views, its strings); what a replaced screen keeps of the game's calls, as notes.
+
 use std::path::Path;
 
 use ssx_assets::content::m6::{DiscStrings, PortStrings};
@@ -9,7 +14,8 @@ use ssx_content::{ContentId, Kind};
 
 use super::check::{push, push_for};
 
-const PORT_VIEWS: [&str; 15] = [
+/// The port's built views (`Engine/assets/fe/views/*.json`, built in memory as `views/<name>.gfx`).
+const PORT_VIEWS: [&str; 16] = [
     "ava_hub",
     "ava_keyboard",
     "ava_maps",
@@ -21,12 +27,16 @@ const PORT_VIEWS: [&str; 15] = [
     "ava_players",
     "ava_chat",
     "ava_chat_entry",
+    "ava_standings",
     "ava_quickchat",
     "ava_modmenu",
     "ava_hudlayout",
     "ava_quitback",
 ];
 
+/// Whether `id` is one of the port's own ids a package may replace: a built view (`ava:ui/views/ava_*`), a flow file
+/// (`ava:ui/popups/ava_*`, its view models and data definitions, `content.md` §18.14) or a string
+/// (`ava:string/txt_ava_*`).
 pub fn is_port_id(id: &ContentId) -> bool {
     match id.kind() {
         Kind::Ui => {
@@ -38,8 +48,10 @@ pub fn is_port_id(id: &ContentId) -> bool {
     }
 }
 
+/// The string tables against the base strings; notes on the movies.
 pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
     let tables = std::mem::take(&mut c.m6.tables);
+    // the game's and the port's keys (another package's, a translation's, have no base string here)
     let base_keys =
         tables.iter().any(|t| t.entries.keys().any(|id| [BASE_NAMESPACE, PORT_NAMESPACE].contains(&id.namespace())));
     let disc = if base_keys { DiscStrings::index(big_root).map_err(|e| format!("{e:#}")) } else { Err(String::new()) };
@@ -75,6 +87,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
                         continue;
                     }
                 },
+                // the package's own keys were checked with the package
                 _ => continue,
             };
             if let Err(why) = strings::check_against(&e.text, base.as_deref()) {
@@ -121,6 +134,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, big_root: &Path) {
 mod tests {
     use super::PORT_VIEWS;
 
+    /// Every view the port builds (`Engine/assets/fe/views/*.json`) is one a package may replace, and no other.
     #[test]
     fn the_port_views_are_the_built_views() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fe/views");

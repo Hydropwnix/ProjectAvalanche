@@ -1,6 +1,12 @@
 {
   "format": 1,
-  "imports": [],
+  "imports": [
+    {
+      "name": "Glyph",
+      "url": "components/ButtonCallout.swf",
+      "symbol": "components.ButtonCallout"
+    }
+  ],
   "view": "ava_chat",
   "layer": "loginbanner",
   "stage": [
@@ -373,6 +379,2773 @@
       ]
     },
     {
+      "name": "AvaCardDots",
+      "children": [
+        {
+          "instance": "mcDot0",
+          "x": 4,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot1",
+          "x": 12,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot2",
+          "x": 20,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot3",
+          "x": 28,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot4",
+          "x": 36,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot5",
+          "x": 44,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot6",
+          "x": 52,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDot7",
+          "x": 60,
+          "y": 0,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaCardTile",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 64,
+            "height": 64,
+            "color": "#19323b",
+            "cut": 14
+          }
+        },
+        {
+          "instance": "mcDots2",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 20
+        },
+        {
+          "instance": "mcDots3",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 28
+        },
+        {
+          "instance": "mcDots4",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 36
+        },
+        {
+          "instance": "mcDots5",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 44
+        },
+        {
+          "instance": "mcDots6",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 52
+        },
+        {
+          "instance": "mcDots7",
+          "symbol": "AvaCardDots",
+          "x": 0,
+          "y": 60
+        },
+        {
+          "instance": "mcDotA0",
+          "x": 4,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA1",
+          "x": 12,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA2",
+          "x": 20,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA3",
+          "x": 28,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA4",
+          "x": 36,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotA5",
+          "x": 44,
+          "y": 4,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB0",
+          "x": 4,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB1",
+          "x": 12,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB2",
+          "x": 20,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB3",
+          "x": 28,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB4",
+          "x": 36,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB5",
+          "x": 44,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcDotB6",
+          "x": 52,
+          "y": 12,
+          "rect": {
+            "width": 2,
+            "height": 2,
+            "color": "#5cd2f28c"
+          }
+        },
+        {
+          "instance": "mcPlate",
+          "x": 14,
+          "y": 16,
+          "rect": {
+            "width": 36,
+            "height": 32,
+            "color": "#162c35"
+          }
+        },
+        {
+          "instance": "txtInitials",
+          "x": 4,
+          "y": 14,
+          "text": {
+            "font": "DIN Mittelschrift Std",
+            "size": 28,
+            "color": "#9ae3f7",
+            "align": "center",
+            "width": 56,
+            "height": 38
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaCard",
+      "children": [
+        {
+          "instance": "mcFill",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 340,
+            "height": 116,
+            "color": "#061722e0",
+            "cut": 14
+          }
+        },
+        {
+          "instance": "txtName",
+          "x": 12,
+          "y": 8,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 28,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 238,
+            "height": 37.5
+          }
+        },
+        {
+          "instance": "txtRider",
+          "x": 12,
+          "y": 44,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#c0cad2",
+            "align": "left",
+            "width": 238,
+            "height": 28
+          }
+        },
+        {
+          "instance": "mcTile",
+          "symbol": "AvaCardTile",
+          "x": 262,
+          "y": 10
+        },
+        {
+          "instance": "mcRule",
+          "x": 14,
+          "y": 82,
+          "rect": {
+            "width": 312,
+            "height": 1,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "txtPlaceLabel",
+          "x": 12,
+          "y": 87,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#8fb0bd",
+            "align": "left",
+            "width": 54,
+            "height": 26
+          }
+        },
+        {
+          "instance": "txtPlace",
+          "x": 64,
+          "y": 85,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 70,
+            "height": 28
+          }
+        },
+        {
+          "instance": "txtResultLabel",
+          "x": 138,
+          "y": 87,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#8fb0bd",
+            "align": "left",
+            "width": 76,
+            "height": 26
+          }
+        },
+        {
+          "instance": "txtResult",
+          "x": 208,
+          "y": 85,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 20,
+            "color": "#ffffff",
+            "align": "right",
+            "width": 120,
+            "height": 28
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintPadFollow",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 463,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcIcon0",
+          "symbol": "Glyph",
+          "x": 45.0,
+          "y": 16.0
+        },
+        {
+          "instance": "mcIcon1",
+          "symbol": "Glyph",
+          "x": 77.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 77,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 44,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 122,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon2",
+          "symbol": "Glyph",
+          "x": 163.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 165,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 100,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 266,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon3",
+          "symbol": "Glyph",
+          "x": 307.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 309,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 53,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule3",
+          "x": 363,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon4",
+          "symbol": "Glyph",
+          "x": 405.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel3",
+          "x": 407,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 56,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintPadRotate",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 684,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcIcon0",
+          "symbol": "Glyph",
+          "x": 45.0,
+          "y": 16.0
+        },
+        {
+          "instance": "mcIcon1",
+          "symbol": "Glyph",
+          "x": 77.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 77,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 44,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 122,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon2",
+          "symbol": "Glyph",
+          "x": 163.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 165,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 98,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 264,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon3",
+          "symbol": "Glyph",
+          "x": 306.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 308,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 48,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule3",
+          "x": 357,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon4",
+          "symbol": "Glyph",
+          "x": 405.5,
+          "y": 16.0
+        },
+        {
+          "instance": "mcIcon5",
+          "symbol": "Glyph",
+          "x": 440.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel3",
+          "x": 442,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 44,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule4",
+          "x": 487,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon6",
+          "symbol": "Glyph",
+          "x": 528.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel4",
+          "x": 530,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 53,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule5",
+          "x": 584,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon7",
+          "symbol": "Glyph",
+          "x": 626.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel5",
+          "x": 628,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 56,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintPadFree",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 724,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcIcon0",
+          "symbol": "Glyph",
+          "x": 39.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 41,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 88,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 130,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon1",
+          "symbol": "Glyph",
+          "x": 172.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 174,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 30,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 205,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon2",
+          "symbol": "Glyph",
+          "x": 247.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 249,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 41,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule3",
+          "x": 291,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon3",
+          "symbol": "Glyph",
+          "x": 339.5,
+          "y": 16.0
+        },
+        {
+          "instance": "mcIcon4",
+          "symbol": "Glyph",
+          "x": 374.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel3",
+          "x": 376,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 69,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule4",
+          "x": 446,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon5",
+          "symbol": "Glyph",
+          "x": 487.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel4",
+          "x": 489,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 37,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule5",
+          "x": 527,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon6",
+          "symbol": "Glyph",
+          "x": 568.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel5",
+          "x": 570,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 53,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule6",
+          "x": 624,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon7",
+          "symbol": "Glyph",
+          "x": 666.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel6",
+          "x": 668,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 56,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintPadList",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 281,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcIcon0",
+          "symbol": "Glyph",
+          "x": 40.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 42,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 56,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 99,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon1",
+          "symbol": "Glyph",
+          "x": 140.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 142,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 50,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 193,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon2",
+          "symbol": "Glyph",
+          "x": 234.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 236,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 45,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintPadGhost",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 386,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcRule0",
+          "x": 0,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon0",
+          "symbol": "Glyph",
+          "x": 41.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 43,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 46,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 90,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon1",
+          "symbol": "Glyph",
+          "x": 132.0,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 134,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 140,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 275,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcIcon2",
+          "symbol": "Glyph",
+          "x": 316.5,
+          "y": 16.0
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 318,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 68,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintKeysFollow",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 454,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcCap0",
+          "x": 12,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn0",
+          "x": 13,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap0",
+          "x": 8,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "Q"
+          }
+        },
+        {
+          "instance": "mcCap1",
+          "x": 38,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn1",
+          "x": 39,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap1",
+          "x": 34,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "E"
+          }
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 65,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 44,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 110,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap2",
+          "x": 124,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn2",
+          "x": 125,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap2",
+          "x": 120,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "C"
+          }
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 151,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 100,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 252,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap3",
+          "x": 266,
+          "y": 5,
+          "rect": {
+            "width": 32,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn3",
+          "x": 267,
+          "y": 6,
+          "rect": {
+            "width": 30,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap3",
+          "x": 262,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 40,
+            "height": 24,
+            "text": "Tab"
+          }
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 303,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 53,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule3",
+          "x": 357,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap4",
+          "x": 371,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn4",
+          "x": 372,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap4",
+          "x": 367,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "H"
+          }
+        },
+        {
+          "instance": "txtLabel3",
+          "x": 398,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 56,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintKeysRotate",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 692,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcCap0",
+          "x": 12,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn0",
+          "x": 13,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap0",
+          "x": 8,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "Q"
+          }
+        },
+        {
+          "instance": "mcCap1",
+          "x": 38,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn1",
+          "x": 39,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap1",
+          "x": 34,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "E"
+          }
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 65,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 44,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 110,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap2",
+          "x": 124,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn2",
+          "x": 125,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap2",
+          "x": 120,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "C"
+          }
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 151,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 98,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 250,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap3",
+          "x": 264,
+          "y": 5,
+          "rect": {
+            "width": 54,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn3",
+          "x": 265,
+          "y": 6,
+          "rect": {
+            "width": 52,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap3",
+          "x": 260,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 62,
+            "height": 24,
+            "text": "Mouse"
+          }
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 323,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 48,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule3",
+          "x": 372,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap4",
+          "x": 386,
+          "y": 5,
+          "rect": {
+            "width": 54,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn4",
+          "x": 387,
+          "y": 6,
+          "rect": {
+            "width": 52,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap4",
+          "x": 382,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 62,
+            "height": 24,
+            "text": "Wheel"
+          }
+        },
+        {
+          "instance": "txtLabel3",
+          "x": 445,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 44,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule4",
+          "x": 490,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap5",
+          "x": 504,
+          "y": 5,
+          "rect": {
+            "width": 32,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn5",
+          "x": 505,
+          "y": 6,
+          "rect": {
+            "width": 30,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap5",
+          "x": 500,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 40,
+            "height": 24,
+            "text": "Tab"
+          }
+        },
+        {
+          "instance": "txtLabel4",
+          "x": 541,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 53,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule5",
+          "x": 595,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap6",
+          "x": 609,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn6",
+          "x": 610,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap6",
+          "x": 605,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "H"
+          }
+        },
+        {
+          "instance": "txtLabel5",
+          "x": 636,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 56,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintKeysFree",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 823,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcCap0",
+          "x": 12,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn0",
+          "x": 13,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap0",
+          "x": 8,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "C"
+          }
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 39,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 88,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 123,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap1",
+          "x": 132,
+          "y": 5,
+          "rect": {
+            "width": 24,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn1",
+          "x": 133,
+          "y": 6,
+          "rect": {
+            "width": 22,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap1",
+          "x": 128,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 32,
+            "height": 24,
+            "text": "W"
+          }
+        },
+        {
+          "instance": "mcCap2",
+          "x": 160,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn2",
+          "x": 161,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap2",
+          "x": 156,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "A"
+          }
+        },
+        {
+          "instance": "mcCap3",
+          "x": 186,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn3",
+          "x": 187,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap3",
+          "x": 182,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "S"
+          }
+        },
+        {
+          "instance": "mcCap4",
+          "x": 212,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn4",
+          "x": 213,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap4",
+          "x": 208,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "D"
+          }
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 239,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 30,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 265,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap5",
+          "x": 274,
+          "y": 5,
+          "rect": {
+            "width": 54,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn5",
+          "x": 275,
+          "y": 6,
+          "rect": {
+            "width": 52,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap5",
+          "x": 270,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 62,
+            "height": 24,
+            "text": "Mouse"
+          }
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 333,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 41,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule3",
+          "x": 370,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap6",
+          "x": 379,
+          "y": 5,
+          "rect": {
+            "width": 52,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn6",
+          "x": 380,
+          "y": 6,
+          "rect": {
+            "width": 50,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap6",
+          "x": 375,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 60,
+            "height": 24,
+            "text": "Space"
+          }
+        },
+        {
+          "instance": "mcCap7",
+          "x": 435,
+          "y": 5,
+          "rect": {
+            "width": 40,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn7",
+          "x": 436,
+          "y": 6,
+          "rect": {
+            "width": 38,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap7",
+          "x": 431,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 48,
+            "height": 24,
+            "text": "Ctrl"
+          }
+        },
+        {
+          "instance": "txtLabel3",
+          "x": 480,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 69,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule4",
+          "x": 545,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap8",
+          "x": 554,
+          "y": 5,
+          "rect": {
+            "width": 44,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn8",
+          "x": 555,
+          "y": 6,
+          "rect": {
+            "width": 42,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap8",
+          "x": 550,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 52,
+            "height": 24,
+            "text": "Shift"
+          }
+        },
+        {
+          "instance": "txtLabel4",
+          "x": 603,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 37,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule5",
+          "x": 636,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap9",
+          "x": 645,
+          "y": 5,
+          "rect": {
+            "width": 32,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn9",
+          "x": 646,
+          "y": 6,
+          "rect": {
+            "width": 30,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap9",
+          "x": 641,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 40,
+            "height": 24,
+            "text": "Tab"
+          }
+        },
+        {
+          "instance": "txtLabel5",
+          "x": 682,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 53,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule6",
+          "x": 731,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap10",
+          "x": 740,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn10",
+          "x": 741,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap10",
+          "x": 736,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "H"
+          }
+        },
+        {
+          "instance": "txtLabel6",
+          "x": 767,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 56,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintKeysList",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 342,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcCap0",
+          "x": 12,
+          "y": 5,
+          "rect": {
+            "width": 24,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn0",
+          "x": 13,
+          "y": 6,
+          "rect": {
+            "width": 22,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap0",
+          "x": 8,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 32,
+            "height": 24,
+            "text": "W"
+          }
+        },
+        {
+          "instance": "mcCap1",
+          "x": 40,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn1",
+          "x": 41,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap1",
+          "x": 36,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "S"
+          }
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 67,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 56,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 124,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap2",
+          "x": 138,
+          "y": 5,
+          "rect": {
+            "width": 52,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn2",
+          "x": 139,
+          "y": 6,
+          "rect": {
+            "width": 50,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap2",
+          "x": 134,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 60,
+            "height": 24,
+            "text": "Space"
+          }
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 195,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 50,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 246,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap3",
+          "x": 260,
+          "y": 5,
+          "rect": {
+            "width": 32,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn3",
+          "x": 261,
+          "y": 6,
+          "rect": {
+            "width": 30,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap3",
+          "x": 256,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 40,
+            "height": 24,
+            "text": "Tab"
+          }
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 297,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 45,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
+      "name": "AvaHintKeysGhost",
+      "children": [
+        {
+          "instance": "mcBack",
+          "x": 0,
+          "y": 0,
+          "rect": {
+            "width": 382,
+            "height": 32,
+            "color": "#061722c0"
+          }
+        },
+        {
+          "instance": "mcRule0",
+          "x": 0,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap0",
+          "x": 9,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn0",
+          "x": 10,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap0",
+          "x": 5,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "J"
+          }
+        },
+        {
+          "instance": "txtLabel0",
+          "x": 36,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 52,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule1",
+          "x": 84,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap1",
+          "x": 93,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn1",
+          "x": 94,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap1",
+          "x": 89,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "K"
+          }
+        },
+        {
+          "instance": "txtLabel1",
+          "x": 120,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 46,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule2",
+          "x": 162,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap2",
+          "x": 171,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn2",
+          "x": 172,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap2",
+          "x": 167,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "L"
+          }
+        },
+        {
+          "instance": "txtLabel2",
+          "x": 198,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 84,
+            "height": 24
+          }
+        },
+        {
+          "instance": "mcRule3",
+          "x": 278,
+          "y": 8,
+          "rect": {
+            "width": 1,
+            "height": 16,
+            "color": "#ffffff30"
+          }
+        },
+        {
+          "instance": "mcCap3",
+          "x": 287,
+          "y": 5,
+          "rect": {
+            "width": 22,
+            "height": 22,
+            "color": "#5fa9ba"
+          }
+        },
+        {
+          "instance": "mcCapIn3",
+          "x": 288,
+          "y": 6,
+          "rect": {
+            "width": 20,
+            "height": 20,
+            "color": "#0d2a36"
+          }
+        },
+        {
+          "instance": "txtCap3",
+          "x": 283,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#c3fdf9",
+            "align": "center",
+            "width": 30,
+            "height": 24,
+            "text": "R"
+          }
+        },
+        {
+          "instance": "txtLabel3",
+          "x": 314,
+          "y": 4,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 18,
+            "color": "#e6f7fa",
+            "align": "left",
+            "width": 68,
+            "height": 24
+          }
+        }
+      ]
+    },
+    {
       "name": "AvaChat",
       "export": true,
       "children": [
@@ -404,6 +3177,102 @@
             "width": 620,
             "height": 34
           }
+        },
+        {
+          "instance": "txtViewing",
+          "x": 20,
+          "y": 515,
+          "text": {
+            "font": "DIN Engschrift Std",
+            "size": 22,
+            "color": "#ffffff",
+            "align": "left",
+            "width": 324,
+            "height": 30,
+            "shadow": {
+              "color": "#0c343aff",
+              "blur": 4,
+              "strength": 2,
+              "passes": 2
+            }
+          }
+        },
+        {
+          "instance": "mcCard",
+          "symbol": "AvaCard",
+          "x": 20,
+          "y": 546,
+          "visible": false
+        },
+        {
+          "instance": "mcPadFollow",
+          "symbol": "AvaHintPadFollow",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcPadRotate",
+          "symbol": "AvaHintPadRotate",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcPadFree",
+          "symbol": "AvaHintPadFree",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcPadList",
+          "symbol": "AvaHintPadList",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcPadGhost",
+          "symbol": "AvaHintPadGhost",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcKeysFollow",
+          "symbol": "AvaHintKeysFollow",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcKeysRotate",
+          "symbol": "AvaHintKeysRotate",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcKeysFree",
+          "symbol": "AvaHintKeysFree",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcKeysList",
+          "symbol": "AvaHintKeysList",
+          "x": 20,
+          "y": 670,
+          "visible": false
+        },
+        {
+          "instance": "mcKeysGhost",
+          "symbol": "AvaHintKeysGhost",
+          "x": 20,
+          "y": 670,
+          "visible": false
         }
       ]
     }
@@ -420,6 +3289,282 @@
         "target": "txtBanner",
         "data": "ava_chat",
         "field": "banner"
+      },
+      {
+        "target": "txtViewing",
+        "data": "ava_chat",
+        "field": "viewing"
+      },
+      {
+        "target": "mcCard.txtName",
+        "data": "ava_chat",
+        "field": "cardName",
+        "fit": "shrink"
+      },
+      {
+        "target": "mcCard.mcTile.txtInitials",
+        "data": "ava_chat",
+        "field": "cardInitials"
+      },
+      {
+        "target": "mcCard.txtRider",
+        "data": "ava_chat",
+        "field": "cardRider"
+      },
+      {
+        "target": "mcCard.txtPlaceLabel",
+        "data": "ava_chat",
+        "field": "cardPlaceLabel"
+      },
+      {
+        "target": "mcCard.txtPlace",
+        "data": "ava_chat",
+        "field": "cardPlace"
+      },
+      {
+        "target": "mcCard.txtResultLabel",
+        "data": "ava_chat",
+        "field": "cardResultLabel"
+      },
+      {
+        "target": "mcCard.txtResult",
+        "data": "ava_chat",
+        "field": "cardResult"
+      },
+      {
+        "target": "mcPadFollow.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintRider"
+      },
+      {
+        "target": "mcPadFollow.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintCamFollow"
+      },
+      {
+        "target": "mcPadFollow.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintList"
+      },
+      {
+        "target": "mcPadFollow.txtLabel3",
+        "data": "ava_chat",
+        "field": "hintHideUi"
+      },
+      {
+        "target": "mcPadRotate.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintRider"
+      },
+      {
+        "target": "mcPadRotate.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintCamRotate"
+      },
+      {
+        "target": "mcPadRotate.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintRotate"
+      },
+      {
+        "target": "mcPadRotate.txtLabel3",
+        "data": "ava_chat",
+        "field": "hintZoom"
+      },
+      {
+        "target": "mcPadRotate.txtLabel4",
+        "data": "ava_chat",
+        "field": "hintList"
+      },
+      {
+        "target": "mcPadRotate.txtLabel5",
+        "data": "ava_chat",
+        "field": "hintHideUi"
+      },
+      {
+        "target": "mcPadFree.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintCamFree"
+      },
+      {
+        "target": "mcPadFree.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintFly"
+      },
+      {
+        "target": "mcPadFree.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintLook"
+      },
+      {
+        "target": "mcPadFree.txtLabel3",
+        "data": "ava_chat",
+        "field": "hintHeight"
+      },
+      {
+        "target": "mcPadFree.txtLabel4",
+        "data": "ava_chat",
+        "field": "hintFast"
+      },
+      {
+        "target": "mcPadFree.txtLabel5",
+        "data": "ava_chat",
+        "field": "hintList"
+      },
+      {
+        "target": "mcPadFree.txtLabel6",
+        "data": "ava_chat",
+        "field": "hintHideUi"
+      },
+      {
+        "target": "mcPadList.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintChoose"
+      },
+      {
+        "target": "mcPadList.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintWatch"
+      },
+      {
+        "target": "mcPadList.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintClose"
+      },
+      {
+        "target": "mcPadGhost.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintPause"
+      },
+      {
+        "target": "mcPadGhost.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintScrub"
+      },
+      {
+        "target": "mcPadGhost.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintAgain"
+      },
+      {
+        "target": "mcKeysFollow.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintRider"
+      },
+      {
+        "target": "mcKeysFollow.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintCamFollow"
+      },
+      {
+        "target": "mcKeysFollow.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintList"
+      },
+      {
+        "target": "mcKeysFollow.txtLabel3",
+        "data": "ava_chat",
+        "field": "hintHideUi"
+      },
+      {
+        "target": "mcKeysRotate.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintRider"
+      },
+      {
+        "target": "mcKeysRotate.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintCamRotate"
+      },
+      {
+        "target": "mcKeysRotate.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintRotate"
+      },
+      {
+        "target": "mcKeysRotate.txtLabel3",
+        "data": "ava_chat",
+        "field": "hintZoom"
+      },
+      {
+        "target": "mcKeysRotate.txtLabel4",
+        "data": "ava_chat",
+        "field": "hintList"
+      },
+      {
+        "target": "mcKeysRotate.txtLabel5",
+        "data": "ava_chat",
+        "field": "hintHideUi"
+      },
+      {
+        "target": "mcKeysFree.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintCamFree"
+      },
+      {
+        "target": "mcKeysFree.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintFly"
+      },
+      {
+        "target": "mcKeysFree.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintLook"
+      },
+      {
+        "target": "mcKeysFree.txtLabel3",
+        "data": "ava_chat",
+        "field": "hintHeight"
+      },
+      {
+        "target": "mcKeysFree.txtLabel4",
+        "data": "ava_chat",
+        "field": "hintFast"
+      },
+      {
+        "target": "mcKeysFree.txtLabel5",
+        "data": "ava_chat",
+        "field": "hintList"
+      },
+      {
+        "target": "mcKeysFree.txtLabel6",
+        "data": "ava_chat",
+        "field": "hintHideUi"
+      },
+      {
+        "target": "mcKeysList.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintChoose"
+      },
+      {
+        "target": "mcKeysList.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintWatch"
+      },
+      {
+        "target": "mcKeysList.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintClose"
+      },
+      {
+        "target": "mcKeysGhost.txtLabel0",
+        "data": "ava_chat",
+        "field": "hintRewind"
+      },
+      {
+        "target": "mcKeysGhost.txtLabel1",
+        "data": "ava_chat",
+        "field": "hintPause"
+      },
+      {
+        "target": "mcKeysGhost.txtLabel2",
+        "data": "ava_chat",
+        "field": "hintForward"
+      },
+      {
+        "target": "mcKeysGhost.txtLabel3",
+        "data": "ava_chat",
+        "field": "hintAgain"
       }
     ],
     "visibles": [
@@ -427,6 +3572,61 @@
         "target": "mcBanner",
         "data": "ava_chat",
         "field": "bBanner"
+      },
+      {
+        "target": "mcCard",
+        "data": "ava_chat",
+        "field": "bCard"
+      },
+      {
+        "target": "mcPadFollow",
+        "data": "ava_chat",
+        "field": "bPadFollow"
+      },
+      {
+        "target": "mcPadRotate",
+        "data": "ava_chat",
+        "field": "bPadRotate"
+      },
+      {
+        "target": "mcPadFree",
+        "data": "ava_chat",
+        "field": "bPadFree"
+      },
+      {
+        "target": "mcPadList",
+        "data": "ava_chat",
+        "field": "bPadList"
+      },
+      {
+        "target": "mcPadGhost",
+        "data": "ava_chat",
+        "field": "bPadGhost"
+      },
+      {
+        "target": "mcKeysFollow",
+        "data": "ava_chat",
+        "field": "bKeysFollow"
+      },
+      {
+        "target": "mcKeysRotate",
+        "data": "ava_chat",
+        "field": "bKeysRotate"
+      },
+      {
+        "target": "mcKeysFree",
+        "data": "ava_chat",
+        "field": "bKeysFree"
+      },
+      {
+        "target": "mcKeysList",
+        "data": "ava_chat",
+        "field": "bKeysList"
+      },
+      {
+        "target": "mcKeysGhost",
+        "data": "ava_chat",
+        "field": "bKeysGhost"
       }
     ],
     "feeds": [
@@ -498,6 +3698,157 @@
         "data": "ava_chat",
         "field": "bBeside",
         "right": 830
+      }
+    ],
+    "icons": [
+      {
+        "target": "mcPadFollow.mcIcon0",
+        "icon": "CALLOUT_L1",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFollow.mcIcon1",
+        "icon": "CALLOUT_R1",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFollow.mcIcon2",
+        "icon": "CALLOUT_FACE_BUTTON_QUATERNARY",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFollow.mcIcon3",
+        "icon": "CALLOUT_SELECT",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFollow.mcIcon4",
+        "icon": "CALLOUT_R3",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadRotate.mcIcon0",
+        "icon": "CALLOUT_L1",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadRotate.mcIcon1",
+        "icon": "CALLOUT_R1",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadRotate.mcIcon2",
+        "icon": "CALLOUT_FACE_BUTTON_QUATERNARY",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadRotate.mcIcon3",
+        "icon": "CALLOUT_RAS",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadRotate.mcIcon4",
+        "icon": "CALLOUT_L2",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadRotate.mcIcon5",
+        "icon": "CALLOUT_R2",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadRotate.mcIcon6",
+        "icon": "CALLOUT_SELECT",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadRotate.mcIcon7",
+        "icon": "CALLOUT_R3",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFree.mcIcon0",
+        "icon": "CALLOUT_FACE_BUTTON_QUATERNARY",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFree.mcIcon1",
+        "icon": "CALLOUT_LAS",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFree.mcIcon2",
+        "icon": "CALLOUT_RAS",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFree.mcIcon3",
+        "icon": "CALLOUT_R2",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFree.mcIcon4",
+        "icon": "CALLOUT_L2",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFree.mcIcon5",
+        "icon": "CALLOUT_FACE_BUTTON_PRIMARY",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFree.mcIcon6",
+        "icon": "CALLOUT_SELECT",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadFree.mcIcon7",
+        "icon": "CALLOUT_R3",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadList.mcIcon0",
+        "icon": "CALLOUT_DPAD_UD",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadList.mcIcon1",
+        "icon": "CALLOUT_FACE_BUTTON_PRIMARY",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadList.mcIcon2",
+        "icon": "CALLOUT_FACE_BUTTON_SECONDARY",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadGhost.mcIcon0",
+        "icon": "CALLOUT_FACE_BUTTON_TERTIARY",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadGhost.mcIcon1",
+        "icon": "CALLOUT_DPAD_UD",
+        "style": "STYLE_HUD"
+      },
+      {
+        "target": "mcPadGhost.mcIcon2",
+        "icon": "CALLOUT_FACE_BUTTON_SECONDARY",
+        "style": "STYLE_HUD"
+      }
+    ],
+    "drops": [
+      {
+        "target": "mcPadGhost",
+        "data": "ava_chat",
+        "field": "ghostAcross",
+        "across": true
+      },
+      {
+        "target": "mcKeysGhost",
+        "data": "ava_chat",
+        "field": "ghostAcross",
+        "across": true
       }
     ]
   }

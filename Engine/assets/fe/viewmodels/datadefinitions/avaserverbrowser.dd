@@ -10,6 +10,7 @@
 			{ "viewname": "A_AvaBrowserSearch", "actionname": "A_AvaBrowserSearch" },
 			{ "viewname": "A_AvaBrowserRefresh", "actionname": "A_AvaBrowserRefresh" },
 			{ "viewname": "A_AvaBrowserFilters", "actionname": "A_AvaBrowserFilters" },
+			{ "viewname": "A_AvaBrowserAs", "actionname": "A_AvaBrowserAs" },
 			{ "viewname": "A_AvaBrowserDirect", "actionname": "A_AvaBrowserDirect" },
 			{ "viewname": "A_AvaBrowserBack", "actionname": "A_AvaBrowserBack" }
 		],

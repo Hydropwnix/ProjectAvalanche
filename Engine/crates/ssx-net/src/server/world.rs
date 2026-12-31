@@ -1,3 +1,15 @@
+// world (modworld1)
+//! The server scripts' world orders applied by the instances (round modworld1, G15 *world*, `scripting.md` §16.13):
+//! the app hands each order of its scripts' answers to [`WorldInbox`]; every frame each is checked again against the
+//! instance (`ssx_gameplay::instance::world`: the rider's level up, its part in the round, the round's state) and the
+//! rider's link (still in that instance, its last order followed), then applied — the rider told
+//! (`ServerControl::Place`, `Freeze`, `Character`, `Moved`), the round formed, an instance made or taken down, the
+//! scene's entity changed (`InstanceScene`, in the instance's room: its riders get it, a late joiner the state). Each
+//! order's outcome goes to [`WorldLog`] with its reason; an order the client carries out (a placement, a character, a
+//! move) waits for the client's answer (`ClientControl::Answered`, [`Answering`]), which is its outcome — carried out,
+//! or refused with the client's reason — or for the client's leave.
+// Docs/architecture/net-protocol.md §34
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -20,25 +32,68 @@ use super::{Lobby, ServerStats};
 use crate::protocol::{ControlChannel, Wire};
 use crate::roster::{InInstance, InstanceProps, InstanceScene, PlayerState};
 
+/// A scene change.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneCommand {
+    /// The package's entry of the value's field (its newest on top).
     Set(SceneValue),
+    /// The package's entry of `field` taken back, blended out over `blend` s.
     Clear { field: SceneField, blend: f32 },
 }
 
+/// What a script ordered (`ssx_script::host::server::world::WorldKind`, its client named by its link).
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorldCommand {
-    Place { link: Entity, instance: u16, placement: Placement },
-    Freeze { link: Entity, instance: u16, frozen: bool },
-    Character { link: Entity, instance: u16, character: String },
-    Countdown { instance: u16, round: u16 },
-    Create { id: u16, setup: InstanceSetup },
-    Move { link: Entity, to: u16 },
-    Scene { instance: u16, change: SceneCommand },
-    Prop { instance: u16, key: u64, change: PropCommand },
+    /// `spawnRider` (at a place) or `respawnRider` (`Placement::Restart`) of the rider of `link` in `instance`.
+    Place {
+        link: Entity,
+        instance: u16,
+        placement: Placement,
+    },
+    Freeze {
+        link: Entity,
+        instance: u16,
+        frozen: bool,
+    },
+    /// `setRiderCharacter`: a character's content id the session has.
+    Character {
+        link: Entity,
+        instance: u16,
+        character: String,
+    },
+    /// `startCountdown` of `instance`'s round `round`.
+    Countdown {
+        instance: u16,
+        round: u16,
+    },
+    /// `createInstance`, its levels checked by the app (`server.toml`'s rules).
+    Create {
+        id: u16,
+        setup: InstanceSetup,
+    },
+    /// `setPlayerInstance`.
+    Move {
+        link: Entity,
+        to: u16,
+    },
+    Scene {
+        instance: u16,
+        change: SceneCommand,
+    },
+    // props (modprops1)
+    /// `createProp`, `moveProp`, `removeProp` of the package's prop `key` (its element) in `instance`.
+    Prop {
+        instance: u16,
+        key: u64,
+        change: PropCommand,
+    },
+    /// The package stopped: its scene entries taken back, its props removed, the instances it made taken down.
     Withdraw,
 }
 
+// props (modprops1)
+/// A prop order: a placement of an object whose collision the app resolved from the session's content, a move, a
+/// removal.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PropCommand {
     Create { object: String, shape: Arc<PropShape>, transform: PropTransform },
@@ -46,11 +101,15 @@ pub enum PropCommand {
     Remove,
 }
 
+/// Collision triangles of one package's live props in every instance together, and of every package's.
 // PORT(choice): 65 536 a package (two instances' worth, `ssx_gameplay::instance::props::MAX_INSTANCE_PROP_TRIANGLES`),
 // 262 144 together (eight instances' worth); the validation replays each instance's props for its riders' runs; the
 // console had no scripts.
 pub const MAX_PACKAGE_PROP_TRIANGLES: usize = 65_536;
 pub const MAX_PROP_TRIANGLES: usize = 262_144;
+/// Ticks an order of a prop takes effect after the server's tick at least, and at most: its instance's clients get it
+/// before their steps reach that tick (the largest one-way time on their links, lightyear's jitter margin and these
+/// ticks more).
 // PORT(choice): 2 ticks more, at most 30 (1 s): the server applies the order in its frame and replicates it at that
 // frame's send, a client sets its collision before its next step; a client whose link is slower takes the prop in late
 // (its own collision, which the validation's horizon allows for); the console had no scripts.
@@ -58,6 +117,7 @@ pub const PROP_LEAD_TICKS: f64 = 2.0;
 pub const MAX_PROP_LEAD_TICKS: u32 = 30;
 
 impl WorldCommand {
+    /// The call's name in the log.
     pub fn name(&self) -> &'static str {
         match self {
             Self::Place { placement: Placement::Restart, .. } => "respawnRider",
@@ -88,6 +148,8 @@ impl WorldCommand {
         }
     }
 
+    // props (modprops1)
+    /// The prop the order names.
     pub fn prop(&self) -> Option<u64> {
         match self {
             Self::Prop { key, .. } => Some(*key),
@@ -96,27 +158,39 @@ impl WorldCommand {
     }
 }
 
+/// An order of a package.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldOrder {
     pub package: String,
     pub command: WorldCommand,
 }
 
+/// The scripts' orders the app handed over, applied in the next frame's [`apply`] in their order.
 #[derive(Resource, Default)]
 pub struct WorldInbox(pub Vec<WorldOrder>);
 
+/// One order's outcome: its package and call, what it did or why it was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorldEvent {
     pub package: String,
     pub call: &'static str,
     pub refused: bool,
     pub text: String,
+    /// The player the order named, as its scripts know it (its link's script client; none: the order named no player,
+    /// the link was gone, or the server runs no scripts), and the instance (a move's: the one it moves to).
     pub client: Option<u32>,
     pub instance: Option<u16>,
+    /// The order's outcome for its scripts: not an order sent to the client to carry out (its answer, or its leave, is
+    /// its outcome: an event of its own) nor a package's stop.
     pub settles: bool,
+    // props (modprops1)
+    /// The prop a prop order named (its element).
     pub prop: Option<u64>,
 }
 
+/// What the server keeps of an order its client is to answer: the package and call it came from, the player and
+/// instance it named, whether the scripts are told its outcome (a forced move — its instance taken down by the
+/// package's stop — is only logged).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Awaiting {
     pub package: String,
@@ -126,17 +200,27 @@ pub struct Awaiting {
     pub reported: bool,
 }
 
+/// The orders a rider's client is to answer, in their order (`ssx_gameplay::instance::Unanswered`): every rider's link
+/// has it (`RiderLink` requires it); its client answers each once, and a link that goes resolves the rest as refused
+/// ("the player left").
 #[derive(Component, Clone, Debug, Default)]
 pub struct Answering(pub Unanswered<Awaiting>);
 
+/// The rooms of the instances the scripts' packages took down, each given to the next instance a script makes:
+/// lightyear's `RoomAllocator` counts its rooms up to `u16::MAX` and never takes one back (it panics past it), so the
+/// rooms a server allocates stay the lobby's, the configuration's and the most script instances alive at once (the
+/// host's cap). A room is free once its instance's entities are despawned and its riders' links are out of it (moved,
+/// or put in the lobby room alone when sent away) — all in the frame that took the instance down.
 #[derive(Resource, Default)]
 pub struct FreeRooms(Vec<lightyear::prelude::RoomId>);
 
+/// The orders' outcomes the dedicated server logs (bounded for an app that does not take them).
 #[derive(Resource, Default)]
 pub struct WorldLog {
     pub events: VecDeque<WorldEvent>,
 }
 
+/// Events the log keeps for an app that does not take them: the oldest go first.
 // PORT(choice): 1 024 events, as the validation's log (the dedicated server drains it every frame; a test app keeps
 // the newest); the console had no scripts.
 const MAX_WORLD_LOG: usize = 1024;
@@ -149,6 +233,7 @@ impl WorldLog {
         self.events.push_back(event);
     }
 
+    /// An awaited order's outcome: its client's answer, or the link's leave (`refusal` the reason).
     fn resolve(&mut self, a: Awaiting, order: Ordered, refusal: Option<&str>) {
         let text = match refusal {
             None => format!("the player's client carried out its {}", order.name()),
@@ -168,6 +253,9 @@ impl WorldLog {
     }
 }
 
+/// A client's answer to the front of its link's awaited orders, logged as that order's outcome. Refused (the caller
+/// ends the link: a correct client answers each order once, in their order): an answer no order waits for, or one to
+/// another order than the front's.
 pub(super) fn answered(
     answering: Option<&mut Answering>,
     answer: &Answer,
@@ -184,6 +272,8 @@ pub(super) fn answered(
     Ok(())
 }
 
+/// A rider's link that goes (its connection ended, or sent away): its awaited orders resolved as refused, in their
+/// order, with why it left.
 pub(super) fn on_answering_removed(
     trigger: On<Remove<Answering>>,
     mut links: Query<(&mut Answering, Option<&Leaving>, Option<&Kicked>)>,
@@ -201,12 +291,17 @@ pub(super) fn on_answering_removed(
     }
 }
 
+/// A rider whose freeze its level left ended (`ssx_gameplay::instance::Instance::control`): told with
+/// `Freeze { frozen: false }` after the `LevelLeft` it sent, so that a freeze sent before it is undone in order.
 #[derive(Component)]
 pub(super) struct FreezeEnded;
 
+/// A re-run's rider said `Loaded` at its start again (`ssx_gameplay::instance::Accepted::rerun_start`): its run's
+/// start (round, tick), told with `StartAt` to it alone.
 #[derive(Component)]
 pub(super) struct RerunStart(pub u16, pub u32);
 
+/// Every frame, before the frame's sends: the re-runs' starts told to their riders.
 pub(super) fn reruns_started(
     mut links: Query<(Entity, &RerunStart, &mut Sender), Reachable>,
     mut stats: ResMut<ServerStats>,
@@ -219,6 +314,7 @@ pub(super) fn reruns_started(
     }
 }
 
+/// Every frame, before the frame's sends: the riders whose freeze a level left ended told.
 pub(super) fn freezes_ended(
     mut links: Query<(Entity, &mut Sender), (With<FreezeEnded>, Reachable)>,
     mut commands: Commands,
@@ -229,6 +325,8 @@ pub(super) fn freezes_ended(
     }
 }
 
+/// A rider's link an order reaches: its rider, instance, player entity, sender, the order it is to follow, the orders
+/// it is to answer, its script client.
 type WorldLink<'a> = (
     Entity,
     &'a mut RiderLink,
@@ -239,10 +337,12 @@ type WorldLink<'a> = (
     (&'a mut Answering, Option<&'a ScriptLink>),
 );
 type Reachable = (With<ClientOf>, Without<Kicked>, Without<Leaving>);
+/// A link's sender of the server's control messages.
 type Sender = MessageSender<Wire<ServerControl>>;
 type Links<'w, 's> = Query<'w, 's, WorldLink<'static>, Reachable>;
 type Scenes<'w, 's> = Query<'w, 's, &'static mut InstanceScene>;
 
+/// The world's view an order is applied in.
 struct Apply<'a, 'lw, 'ls, 'sw, 'ss, 'cw, 'cs> {
     instances: &'a mut Instances,
     lobby: lightyear::prelude::RoomId,
@@ -254,13 +354,20 @@ struct Apply<'a, 'lw, 'ls, 'sw, 'ss, 'cw, 'cs> {
     links: &'a mut Links<'lw, 'ls>,
     scenes: &'a mut Scenes<'sw, 'ss>,
     commands: &'a mut Commands<'cw, 'cs>,
+    /// The orders each link given one in this frame is to follow (its `Following` is inserted with the frame's
+    /// commands).
     following: HashMap<Entity, VecDeque<Followed>>,
+    /// The instance each link moved to in this frame (its `PlacedIn` is inserted with the frame's commands): the
+    /// frame's later orders find the player there.
     moved: HashMap<Entity, u16>,
     now: u32,
     wall: std::time::Duration,
+    // props (modprops1)
+    /// The largest one-way time of each instance's links (ticks).
     one_way: HashMap<u16, f64>,
 }
 
+/// Every frame, before the frame's sends: the orders the app handed over, each applied or refused with its reason.
 pub(super) fn apply(
     (mut inbox, instances): (ResMut<WorldInbox>, Option<ResMut<Instances>>),
     (lobby, mut rooms, mut free_rooms): (Res<Lobby>, ResMut<RoomAllocator>, ResMut<FreeRooms>),
@@ -309,6 +416,7 @@ pub(super) fn apply(
     for o in orders {
         let call = o.command.name();
         let (client, instance) = target(a.links, &o.command);
+        // an order the client carries out settles with its answer; a package's stop is no call's
         let answered = matches!(
             o.command,
             WorldCommand::Place { .. } | WorldCommand::Character { .. } | WorldCommand::Move { .. }
@@ -330,6 +438,7 @@ pub(super) fn apply(
     }
 }
 
+/// The player an order names (its link's script client) and its instance (a move's: where it moves to).
 fn target(links: &Links, command: &WorldCommand) -> (Option<u32>, Option<u16>) {
     let client = |link: &Entity| links.get(*link).ok().and_then(|l| l.6.1.map(|s| s.client));
     match command {
@@ -346,6 +455,7 @@ fn target(links: &Links, command: &WorldCommand) -> (Option<u32>, Option<u16>) {
 }
 
 impl Apply<'_, '_, '_, '_, '_, '_, '_> {
+    /// One order: what it did, or why the instance refused it.
     fn order(&mut self, package: &str, command: WorldCommand) -> Result<String, String> {
         let call = command.name();
         match command {
@@ -369,6 +479,8 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         }
     }
 
+    /// The rider of `link` in `instance`: its number, the link's own checks (still there; for an order that starts
+    /// its control messages over, its last such order followed).
     fn rider_in(&self, link: Entity, instance: u16, follows: bool) -> Result<u16, String> {
         let (_, rider, placed, _, _, following, _) =
             self.links.get(link).map_err(|_| "the player has left".to_string())?;
@@ -389,11 +501,17 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         }
     }
 
+    /// Whether the link's client may be sent one more order to answer: a script's (`scripts`) within the scripts'
+    /// bound, a forced move within the forced bound.
     fn may_await(&self, link: Entity, scripts: bool) -> Result<(), String> {
         let (_, _, _, _, _, _, (answering, _)) = self.links.get(link).map_err(|_| "the player has left".to_string())?;
         if scripts { answering.0.has_room() } else { answering.0.has_forced_room() }.map_err(|e| e.0)
     }
 
+    /// The order sent to the link's client waits for its answer, with the package and call it came from (a package's
+    /// stop: a forced move, whose outcome is only logged). Its room was checked before the order
+    /// changed anything ([`Self::may_await`]); a push past the forced bound all the same sends the player away (its
+    /// client answers nothing).
     fn await_answer(&mut self, link: Entity, order: Ordered, instance: u16, (package, call): (&str, &'static str)) {
         let reported = call != WorldCommand::Withdraw.name();
         let Ok((_, _, _, _, _, _, (mut answering, script))) = self.links.get_mut(link) else { return };
@@ -410,6 +528,8 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         }
     }
 
+    /// The link's client is to follow `order` (its control messages before its `Followed` dropped; its held ones were
+    /// sent before the order too).
     fn await_follow(&mut self, link: Entity, order: Followed) {
         self.holds.0.remove(&link);
         let waiting = match self.following.get_mut(&link) {
@@ -489,6 +609,7 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         Ok(text)
     }
 
+    /// A script's instance made: its room, its entities, its level's rules asked for (a validated server's).
     fn create(&mut self, package: &str, id: u16, setup: InstanceSetup) -> Result<String, String> {
         if self.instances.by_id(id).is_some() {
             return Err(format!("instance {id} exists already"));
@@ -503,6 +624,10 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         Ok(text)
     }
 
+    /// The rider of `link` moved to instance `to` (none: the first of the configuration's with room, the instance it
+    /// was in being taken down by the stop of `by`'s package): out of its old instance, into the new one's room, told
+    /// with `Moved`, its client's answer awaited. Refused: the rider in it already, no such instance, no room there,
+    /// its last re-run or move not followed, its client's answers behind (`Unanswered`'s bounds).
     fn relocate(&mut self, link: Entity, to: Option<u16>, by: (&str, &'static str)) -> Result<u16, String> {
         let (_, rider, placed, ..) = self.links.get(link).map_err(|_| "the player has left".to_string())?;
         let (rider, from) = (rider.rider().0, self.moved.get(&link).copied().unwrap_or(placed.0));
@@ -530,7 +655,11 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         }
         let k = taken.ok_or(why)?;
         if let Some(old) = self.instances.by_id_mut(from) {
+            let watches = old.instance.watches(rider);
             old.instance.leave(rider);
+            if watches {
+                self.instances.list[k].instance.watch(rider, true);
+            }
         }
         let (to, room) = (self.instances.list[k].instance.id(), self.instances.list[k].room);
         let status = self.instances.list[k].instance.status(rider).unwrap_or(Progress::Joined.status());
@@ -574,6 +703,8 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         Ok(text)
     }
 
+    // props (modprops1)
+    /// The server's tick an order of a prop in `instance` takes effect at ([`PROP_LEAD_TICKS`]).
     fn prop_at(&self, instance: u16) -> u32 {
         let one_way = self.one_way.get(&instance).copied().unwrap_or(0.0);
         let lead = (one_way + JITTER_MARGIN_TICKS + PROP_LEAD_TICKS).ceil();
@@ -581,6 +712,8 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         self.now.saturating_add(lead)
     }
 
+    /// A prop order of `package` in `instance`, from [`Self::prop_at`] on. Refused besides the instance's own bounds
+    /// (`ssx_gameplay::instance::props::Props`): a placement past the package's or every package's collision triangles.
     fn prop(&mut self, package: &str, instance: u16, key: u64, change: PropCommand) -> Result<String, String> {
         let at = self.prop_at(instance);
         if let PropCommand::Create { shape, .. } = &change {
@@ -624,6 +757,9 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
         }
     }
 
+    /// The package stopped: its scene entries taken back and its props removed everywhere, each instance it made taken
+    /// down — its riders moved to an instance of the configuration with room (or sent away when none has), its
+    /// entities despawned.
     fn withdraw(&mut self, package: &str) -> String {
         let mut scenes = 0;
         let mut props = 0;
@@ -659,6 +795,7 @@ impl Apply<'_, '_, '_, '_, '_, '_, '_> {
                 if let Err(why) = self.relocate(link, None, (package, WorldCommand::Withdraw.name())) {
                     sent_away += 1;
                     let text = format!("the instance the server's scripts made was taken down ({why})");
+                    // out of the instance's room at once: the room is the next script instance's
                     self.commands.entity(link).insert(Rooms::single(self.lobby));
                     leave(self.commands, link, KickReason::ServerFull, &text, self.wall);
                 }
@@ -685,6 +822,10 @@ fn gone(instance: u16) -> String {
     format!("instance {instance} is gone")
 }
 
+// props (modprops1)
+/// Every frame after the orders: each instance's spans past their keep let go, its props' view put on its entity when it
+/// changed (its riders get it, a late joiner the state), and its solids handed to the validation when its spans
+/// changed (`seen`: the spans' generation each instance's were handed at).
 pub(super) fn props_tick(
     (instances, timeline): (Option<ResMut<Instances>>, Res<LocalTimeline>),
     (mut views, validation): (Query<&mut InstanceProps>, Option<ResMut<ValidationInbox>>),

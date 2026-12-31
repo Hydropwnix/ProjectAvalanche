@@ -1,3 +1,5 @@
+//! The manager and the cache against a scripted service.
+
 use ssx_assets::career::Profile;
 use ssx_physics::event::EventResult;
 use ssx_ridernet_proto::activityfeed::{OutgoingPost, PostAnswer, PostId, PostNotification, PostToWall};
@@ -49,6 +51,7 @@ fn entry(d: &EventData) -> Entry {
     Entry::from_record(d)
 }
 
+/// A scripted world: the service, the values, a new profile (4500 credits), the strings, the notifications.
 struct World {
     online: Scripted,
     values: UiValues,
@@ -58,8 +61,11 @@ struct World {
     loc: Localization,
     now: u32,
     mode: bool,
+    /// The friends, whose online ones are the joined post's targets.
     friends: crate::game::friends::Friends,
+    /// The `ui_drop` class: every key but 0xBAD up to 0x100 an Explore drop.
     drops: super::super::drops::Records,
+    /// The activity manager's wall (the replaced post's delete).
     wall: crate::game::activity::wall::Wall,
 }
 
@@ -130,6 +136,7 @@ fn path<E: Endpoint>() -> &'static str {
 #[test]
 fn a_join_charges_nothing_and_posts_the_joined_wall_post() {
     let mut w = World::new();
+    // the friends 31 (status 2) and 32 (status 1): the post's TGTS is 31 (0x8245B4D8 → 0x82452598)
     let (ann, bob) = (EntityId::new(31).expect("an id"), EntityId::new(32).expect("an id"));
     let name = |s: &str| AccountName::try_from(s.to_owned()).expect("a name");
     let members = vec![ListMember { entity: ann, name: name("ann") }, ListMember { entity: bob, name: name("bob") }];
@@ -143,6 +150,7 @@ fn a_join_charges_nothing_and_posts_the_joined_wall_post() {
     m.select(entry(&record(11, 70, ScoreId::Views, 1000, 0, 5000)));
     w.online.answer::<JoinEvent>(&Empty {}, 0).expect("scripted");
     w.with(|p| m.join(p));
+    // (the chat's question: the record itself says joined only once the ride competes)
     assert_eq!(m.entered_event(), None);
     assert_eq!(m.messages, [Message::Busy(true)]);
     m.messages.clear();
@@ -184,6 +192,8 @@ fn join_refusals_map_to_their_codes() {
     }
 }
 
+/// A run's race start, a restart (the message 0xB0E2239A's 2 copies the latch into `RES`) and the restarted ride's
+/// start with `answer`.
 fn charged_start(w: &mut World, m: &mut LiveEvents, cost: i32, answer: CompetingState) {
     m.select(entry(&record(12, 70, ScoreId::Views, cost, 0, 5000)));
     w.with(|p| m.race_start(p));
@@ -218,6 +228,9 @@ fn a_charged_start_takes_the_ride_cost_and_pings_not() {
     assert!(cached.is_none(), "the manager's record is not in the cache: 0x82413830 finds nothing");
 }
 
+/// 0x8242D6D0's end (`0x8242DDF4`…`0x8242DE30`): stat 0x27 (`NumRidersInEvent_Track`, scope 2) read (0x823A0178) and
+/// set to the answer's players (manager +0x268) only when they are more (`cmplw` / `ble`, 0x82432660). One rider gives
+/// 1, which the disc's `globalevents_badge_9_*` (`stats\awards.lua`: 1000, 15000, 50000) do not take.
 #[test]
 fn the_start_raises_the_riders_stat_to_the_event_s_players() {
     let riders = |p: &Profile| {
@@ -255,6 +268,8 @@ fn a_poor_rider_pays_the_bank_and_a_free_ride_pings() {
     assert!(m.timing.estimate.is_some());
 }
 
+/// 0x82426C18 clears +0x3F8 and +0x3FA (0x82426C50, 0x82426C5C): a run started after the selection sends `RES` 0, and
+/// its answer takes 0x82422970 whatever the event's `COST` (0x8242DC9C-0x8242DCA4), so nothing is charged.
 #[test]
 fn a_first_run_after_the_selection_sends_res_0_and_is_not_charged() {
     let mut w = World::new();
@@ -275,6 +290,7 @@ fn a_first_run_after_the_selection_sends_res_0_and_is_not_charged() {
     assert!(m.ready, "0x8241C4E0 sets +0x3F8");
 }
 
+/// An answer of another result sets +0x3F8 alone (0x8242D6F4 → 0x8242DE4C): no charge, no ping, the record kept.
 #[test]
 fn a_refused_start_lets_the_ride_spawn_and_takes_nothing() {
     let mut w = World::new();
@@ -292,6 +308,10 @@ fn a_refused_start_lets_the_ride_spawn_and_takes_nothing() {
     assert_eq!(m.event(), EventId::new(12));
 }
 
+/// 0x8242DD6C…0x8242DDBC: a start's success sends the notice 0x404 (`postNotification`, 0x824533A8) after the cost's
+/// branch, the ping's (0x8242DD68) or the charge's (0x8242DD54): `EID` the event, `CHID` UI 0xA7 read as a u32
+/// (0x823A0128), `TGTS` the friends online (0x82452598); each start its own. Its answer is polled and dropped
+/// (0x82451930 `blr`). A refused start sends none (0x8242D6F4 → 0x8242DE44).
 #[test]
 fn a_started_run_notifies_the_online_friends_with_the_character_key() {
     use crate::game::fe::setup::CHARACTER_KEY;
@@ -305,6 +325,7 @@ fn a_started_run_notifies_the_online_friends_with_the_character_key() {
         UserDataEntry { entity: bob, name: name("bob"), flags: 1, data: Default::default() },
     ];
     w.friends.users.answered(&UserDataResponse { users }, std::time::Instant::now());
+    // a key with its top bit set: the u32 read back as it was written
     w.values.set_int(CHARACTER_KEY, 0x9A0F_1C2B_u32.cast_signed());
     let notices = |w: &World| -> Vec<usize> {
         let sent = w.online.sent().iter().enumerate();
@@ -317,6 +338,7 @@ fn a_started_run_notifies_the_online_friends_with_the_character_key() {
     w.frames(&mut m, 1);
     assert!(m.ready && notices(&w).is_empty(), "a refused start sends nothing");
 
+    // the first run (RES 0): the ping first (0x8242DD68), then the notice
     w.online.answer::<PostNotification>(&Empty {}, 0).expect("scripted");
     w.online.answer::<PostNotification>(&Empty {}, 1).expect("scripted");
     w.online.answer::<StartCompeting>(&competing(None, None, true), 0).expect("scripted");
@@ -332,6 +354,7 @@ fn a_started_run_notifies_the_online_friends_with_the_character_key() {
     assert_eq!(request.targets, [ann], "the online friend");
     assert_eq!(w.online.sent()[first[0]].timeout_ms, 10_000, "0x82452EF0 li r8,0x2710");
 
+    // a charged restart: its own notice, after the charge; an unwritten UI 0xA7 reads 0 (0x8239CB38's new slot)
     w.values = UiValues::new();
     w.with(|p| m.race_start(p));
     w.with(|p| m.gameplay_state(p, 2));
@@ -344,6 +367,7 @@ fn a_started_run_notifies_the_online_friends_with_the_character_key() {
     assert_eq!(both.len(), 2, "one per start");
     let request = w.online.sent_request::<PostNotification>(both[1]).expect("the notice").expect("read");
     assert_eq!((request.notice.event.get(), request.notice.character, request.targets), (12, 0, vec![ann]));
+    // both answered: polled and dropped
     w.frames(&mut m, 2);
     assert!(m.requests.notices.is_empty(), "nothing kept");
     assert_eq!(w.online.unused_scripts(), 0);
@@ -421,6 +445,7 @@ fn a_ghost_upload_is_asked_on_a_drop_with_ghosts() {
 fn the_public_events_are_asked_for_the_drops_that_want_one_and_expire() {
     let mut w = World::new();
     let mut m = LiveEvents::default();
+    // (0xBAD is wanted here though the game does not know it: its record comes and goes)
     m.cache.want([DropKey(70), DropKey(71), DropKey(0xBAD)]);
     let events = vec![record(21, 70, ScoreId::Time, 1000, 0, 1500), record(22, 0xBAD, ScoreId::Views, 1000, 0, 9000)];
     w.online.answer::<QueryPublicEvents>(&PublicEvents { events }, 0).expect("scripted");
@@ -480,6 +505,8 @@ fn the_last_call_and_the_end_come_to_the_ride() {
     assert!(w.notes.dispatch(Notification::EventLastCall(EventRef { event })), "0x824259D0 keeps record 3");
 }
 
+/// rnhostile1: last calls of events never joined take the joined count below 0 (0x82423550 counts every one); a join
+/// then adds 0 to `NumParticipatingEvents_Track`, not the count's bits (0xFFFFFFFF on the console's unsigned add).
 #[test]
 fn a_joined_count_below_zero_adds_nothing_to_the_stat() {
     use ssx_ridernet_proto::notifications::{EventRef, Notification};
@@ -525,8 +552,11 @@ fn the_clock_runs_while_the_event_is_shown() {
     assert_eq!(w.values.int(ui::REMAINING_TIME_STATE), 0);
 }
 
+/// 0x8242C018 at the end of 0x8242C148: with +0x3FE and +0x3FF set, UI 0x99 by the sign-in state (2: EA's servers,
+/// else the first party's), +0x3FE cleared, +0x3FF kept; the event shown or not.
 #[test]
 fn the_online_notice_needs_both_flags_and_clears_the_ending_one() {
+    // (an empty table gives each key as its text)
     let mut w = World::new();
     let mut m = LiveEvents::default();
     for (ending, online) in [(true, false), (false, true)] {
@@ -545,10 +575,12 @@ fn the_online_notice_needs_both_flags_and_clears_the_ending_one() {
     assert_eq!(w.values.str(crate::game::fe::popup::POPUP_BODY), "TXT_FAILED_SIGN_IN_TO_FIRST_PARTY_NETWORK");
 }
 
+/// The eight handlers of X16 §2.3 that write +0x3FE / +0x3FF, with their game-mode tests.
 #[test]
 fn the_front_end_s_notifications_write_the_flags_as_the_handlers_do() {
     use super::super::disconnect::FeNotification as N;
     let mut m = LiveEvents::default();
+    // (+0x3FE, +0x3FF) before, the notification, game mode 3, after
     let cases = [
         ((true, true), N::PendDisconnect(1), false, (false, false)),
         ((true, true), N::PendDisconnect(0), false, (true, false)),
@@ -575,6 +607,9 @@ fn the_front_end_s_notifications_write_the_flags_as_the_handlers_do() {
     }
 }
 
+/// 0x82425900 (game mode 3 left, the FE meta manager's 0x82383A40): the followed events emptied, the event-info sync
+/// due at once (+0x9C3E4 = 0.0, not 2 s after its last pass), then 0x82417920 with 0: the ride's event unsubscribed
+/// unless it is a joined one.
 #[test]
 fn leaving_the_mode_empties_the_followed_events_and_syncs_at_once() {
     use ssx_ridernet_proto::liveevents::{UnsubscribeBrackets, UnsubscribeEventInfo};
@@ -603,6 +638,10 @@ fn leaving_the_mode_empties_the_followed_events_and_syncs_at_once() {
     }
 }
 
+/// The create's limits (0x8242B098: code 3 for an own event on the drop, code 2 at three own events, nothing sent) and
+/// its answer 0x8242A300: the node message, then the fee ([`Message::CreateFee`], after the node's post), then code 0 —
+/// nothing taken at the answer itself, so the fee is the record the node handler's selection copies, not the one held
+/// before (`0x8242A59C` → `0x8242A5A0`).
 #[test]
 fn a_create_keeps_its_limits_and_its_fee_follows_the_node_message() {
     use super::super::create::Definition;
@@ -644,6 +683,7 @@ fn a_create_keeps_its_limits_and_its_fee_follows_the_node_message() {
     let created = m.cache.get(id).expect("inserted").clone();
     assert!(created.joined && created.unk_sprt == 0);
     assert!(w.online.sent().iter().any(|s| s.path == path::<PostToWall>()));
+    // the node handler's selection copies the created event's entry into the record (0x82426C18), then the fee
     m.select(created);
     w.with(|p| m.create_fee(p));
     assert_eq!(w.profile.credits(), bank - 2000, "the creator pays the fee it set (+0x254 of the created record)");
@@ -656,6 +696,8 @@ fn a_create_keeps_its_limits_and_its_fee_follows_the_node_message() {
     assert_eq!(m.messages, [Message::CreateResult(2)], "three own events");
 }
 
+/// A refused create's code: 1 for `CUSTOM_EVENT_MAX`, the port's 5 for `PERMISSION_DENIED` (public events are off),
+/// 4 for any other.
 #[test]
 fn a_refused_create_says_why() {
     use ssx_ridernet_proto::error::{ErrorAnswer, LiveEventsError};
@@ -674,6 +716,9 @@ fn a_refused_create_says_why() {
     }
 }
 
+/// 0x8242A300's fee: a record's `EFEE` of 0 takes nothing (`0x8242A5AC ble`); 3.02 takes none for a head-to-head
+/// event (+0x435 and `ESET` 0x20000, TU2 0x823FEAC4…0x823FEAE8: the heat's buy-in is its fee) but takes a plain
+/// event's (TU2 0x823FEAEC…0x823FEB18); the disc's executable reads no H2H flag.
 #[test]
 fn the_create_fee_is_the_record_s_and_none_for_a_3_02_heat() {
     use ssx_physics::executable::Executable;
@@ -698,6 +743,9 @@ fn the_create_fee_is_the_record_s_and_none_for_a_3_02_heat() {
     }
 }
 
+/// The own events' limit is the service's word, the client config's `max_own_running` (`ClientConfig::own_running`):
+/// without a config, without the key and with a value outside 1 to 9 three own events give code 2 and nothing is
+/// sent (the console's 3); with 4 the fourth is sent, and four own events give code 2.
 #[test]
 fn a_create_s_own_limit_is_the_client_config_s() {
     use super::super::create::Definition;
@@ -724,6 +772,7 @@ fn a_create_s_own_limit_is_the_client_config_s() {
         own.name = "me".into();
         m.cache.entries.push(own);
     }
+    // another player's event does not count
     m.cache.entries.push(entry(&record(44, 84, ScoreId::Views, 0, 0, 9000)));
     let three = [None, Some(config(None)), Some(config(Some(0))), Some(config(Some(10))), Some(config(Some(u32::MAX)))];
     for c in &three {
@@ -733,6 +782,7 @@ fn a_create_s_own_limit_is_the_client_config_s() {
         assert_eq!(m.messages, [Message::CreateResult(2)], "{c:?}");
         assert_eq!((w.online.sent().len(), m.create_state), (sent, 0), "nothing sent: {c:?}");
     }
+    // 4: the fourth goes out and is made
     let mut answer = record(45, 83, ScoreId::Views, 0, 0, 9000);
     answer.name = "me".into();
     w.online.answer::<CreateEvent>(&CreateEventResponse { event: answer, joined: true }, 0).expect("scripted");
@@ -746,6 +796,7 @@ fn a_create_s_own_limit_is_the_client_config_s() {
     assert!(m.messages.contains(&Message::CreateResult(0)), "{:?}", m.messages);
     let own = m.cache.entries.iter().filter(|e| e.name == "me").count();
     assert_eq!(own, 4, "the created event in the cache");
+    // four own events at 4: code 2
     m.messages.clear();
     let sent = w.online.sent().len();
     w.with(|p| m.create(p, &def(85), four));
@@ -767,6 +818,7 @@ fn a_wall_answer_keeps_its_id_and_deletes_the_replaced_post() {
     m.state_changed(6, 3);
     w.online.answer::<PostResult>(&competing(Some(900), Some(0), true), 0).expect("scripted");
     w.online.answer::<PostToWall>(&PostAnswer { post: PostId::new(78).expect("id") }, 0).expect("scripted");
+    // the delete's answer comes after two polls: the wall's own poll (SignIn::frame's, 0x82452F18's pending) reads it
     w.online.answer::<DeleteWallPosts>(&Empty {}, 2).expect("scripted");
     w.with(|p| m.finished(p, &run(0, 900), 3, RideEnd::default(), XpBounds::default()));
     w.frames(&mut m, 3);
@@ -777,6 +829,7 @@ fn a_wall_answer_keeps_its_id_and_deletes_the_replaced_post() {
     assert_eq!(deleted, [77], "the post 78 replaced, by the wall's delete");
     assert_eq!(m.cache.get(EventId::new(12).expect("id")).map(|e| e.post), Some(78));
     assert!(w.wall.in_flight(), "the delete held by the wall, not dropped");
+    // (the run's other requests nobody answers stay in flight beside it)
     let flying = w.online.in_flight();
     for _ in 0..3 {
         w.wall.poll(&mut w.online);
@@ -798,11 +851,13 @@ fn a_replaced_post_s_delete_goes_with_the_wall_s_cancel_and_an_error_answer_dele
     m.record = Some(cached);
     m.state_changed(6, 3);
     w.online.answer::<PostResult>(&competing(Some(900), Some(0), true), 0).expect("scripted");
+    // the post refused: 0x8245A0A0 deletes before it tests the error (0x8245A0C8, then 0x8245A0CC), the id stays
     w.online.fail(path::<PostToWall>(), OnlineError::Offline, 0);
     w.with(|p| m.finished(p, &run(0, 900), 3, RideEnd::default(), XpBounds::default()));
     w.frames(&mut m, 3);
     assert!(w.online.sent().iter().any(|s| s.path == path::<DeleteWallPosts>()));
     assert_eq!(m.cache.get(EventId::new(12).expect("id")).map(|e| e.post), Some(77));
+    // no answer scripted: pending until the wall's cancel (a sign-out, SignIn::frame) forgets it
     w.wall.poll(&mut w.online);
     assert!(w.wall.in_flight(), "the delete pending");
     let flying = w.online.in_flight();
@@ -832,6 +887,9 @@ fn the_cache_takes_no_event_beyond_its_limit() {
     assert!(!w.online.sent().iter().any(|s| s.path == path::<QueryEvent>()), "not asked");
 }
 
+/// 0x8241CBF0 on each `Expired` message: outside a ride's end in game mode 3, an event with players and a pot writes
+/// UI 0x1AC (the pot as currency, the drop's localised title, the players); an event that ended during the ride and
+/// is the record's sets UI 0x169.
 #[test]
 fn an_expired_event_writes_the_end_message_or_the_finished_flag() {
     let mut w = World::new();
@@ -874,12 +932,16 @@ fn an_expired_event_writes_the_end_message_or_the_finished_flag() {
     assert!(!w.values.written(ui::ENDED_MESSAGE), "the end during the ride writes no message");
 }
 
+/// The record's generated drop (+0x200, which the cache's fill gives an entry): the handle of `key`.
 fn own_drop(w: &World, m: &mut LiveEvents, key: u32) {
     if let Some(r) = m.record.as_mut() {
         r.drop = super::super::drops::UiDrops::lookup(&w.drops, key);
     }
 }
 
+/// 0x8242EB80 after the post: the XP (0x8242DE60: 0x8241CDC8 of the record's players 4 and bracket 1 → 320; the
+/// Explore drop's type 2 keeps it), the record's code as game-state value 0x55 (0x824AC960: 0 beats the leader 800, 2
+/// when the best 600 beats the run), the ride may not spawn (+0x3F8) and the record handed on logged.
 #[test]
 fn the_ride_s_end_returns_the_xp_and_writes_the_record_s_code() {
     for (points, code) in [(900, 0), (500, 2)] {
@@ -896,11 +958,15 @@ fn the_ride_s_end_returns_the_xp_and_writes_the_record_s_code() {
         assert!(!m.ready);
         let line = m.notes.iter().find(|n| n.starts_with("GAME.SESS.REND")).expect("the record handed on");
         assert!(line.contains(&format!("scor={points}")) && line.contains("cmon=4500"), "{line}");
+        // ended (+0x3F9): a later finish does nothing
         m.ended = true;
         assert_eq!(w.with(|p| m.finished(p, &run(0, points), 3, RideEnd::default(), XpBounds::default())), None);
     }
 }
 
+/// A drop of event type 4 writes no code (0x824AC960) and, before a loop restart, scales the XP by the progress
+/// (0x8242DE60: 320 · 50 / 100); a record whose drop the class does not have has no type: no code, the XP unscaled (no
+/// bracket, -1: the share is `min`, 50 · 4 / 50 below the floor 50).
 #[test]
 fn a_survive_drop_or_an_unknown_one_writes_no_record_code() {
     let half = RideEnd { progress: 0.5, racer_loops: 0 };
@@ -924,6 +990,8 @@ fn a_survive_drop_or_an_unknown_one_writes_no_record_code() {
     assert!(m.notes.iter().any(|n| n.contains("has no collection")));
 }
 
+/// 0x8242EE98: a race or trick event shows the result, ends the post at once (UI 0x1B2 / 0x1B3, 0x18C 0) and returns
+/// before the XP; a survive event that does not beat the best ends it too, then the XP, the ride may not spawn.
 #[test]
 fn an_ended_ride_gets_xp_only_in_a_survive_event() {
     let mut w = World::new();
@@ -953,6 +1021,8 @@ fn an_ended_ride_gets_xp_only_in_a_survive_event() {
     assert!(!w.online.sent().iter().any(|s| s.path == path::<PostResult>()), "4000 does not beat 9000");
 }
 
+/// The join's answer adds `GlobalEvent%u` of the shown drop's peak (0x8242A184…0x8242A224); with no drop shown at +8
+/// (the reset's handle) none.
 #[test]
 fn a_join_adds_the_shown_drop_s_global_event_stat() {
     let mut w = World::new();
@@ -976,6 +1046,9 @@ fn a_join_adds_the_shown_drop_s_global_event_stat() {
     assert!(!w.profile.stats.records.contains_key(&ssx_formats::attrib::fnv1(b"GlobalEvent0")));
 }
 
+/// The results' repost (`FERepostResultsMessage` {3, drop} → 0x82383AB8 → 0x824291F0 with the message's drop key,
+/// round rnrepost1): by the drop's event type the post again without a ghost (3, 4) or the ghost's upload again; in
+/// another game state than 6 the post ends with code 2; a drop the class does not hold sends nothing.
 #[test]
 fn a_repost_posts_or_uploads_again_by_the_drops_event_type() {
     let mut w = World::new();
@@ -983,23 +1056,28 @@ fn a_repost_posts_or_uploads_again_by_the_drops_event_type() {
     charged_start(&mut w, &mut m, 0, competing(Some(600), Some(1), true));
     m.state_changed(6, 3);
     w.with(|p| m.finished(p, &run(0, 900), 0, RideEnd::default(), XpBounds::default()));
+    // the first upload failed: the post ended with the Locker job's status (0x82428690)
     w.with(|p| m.ghost_uploaded(p, 2, None));
     assert!(!w.online.sent().iter().any(|s| s.path == path::<PostResult>()));
+    // a survive drop (event type 4): the post at once, the run's score, no ghost
     w.drops.events.iter_mut().filter(|e| e.key == 71).for_each(|e| e.event_type = 4);
     w.online.answer::<PostResult>(&competing(Some(900), Some(0), true), 0).expect("scripted");
     w.with(|p| m.repost(p, 71));
     let at = w.online.sent().iter().position(|s| s.path == path::<PostResult>()).expect("posted again");
     let req = w.online.sent_request::<PostResult>(at).expect("a post").expect("read");
     assert_eq!((req.score, req.ghost), (900, -1));
+    // a drop with ghosts: the upload asked again, the ghost task waiting for the recording
     m.messages.clear();
     w.with(|p| m.repost(p, 70));
     assert!(m.messages.iter().any(|x| matches!(x, Message::UploadGhost { score: 900, .. })));
     assert!(m.awaits_ghost_recording());
+    // a drop the class does not hold: a note, nothing asked
     m.messages.clear();
     let sent = w.online.sent().len();
     w.with(|p| m.repost(p, 0xBAD));
     assert!(m.messages.is_empty() && w.online.sent().len() == sent);
     assert!(m.notes.iter().any(|n| n.contains("no repost")));
+    // not in game state 6: code 2
     let mut m2 = LiveEvents::default();
     charged_start(&mut w, &mut m2, 0, competing(Some(600), Some(1), true));
     w.values.set_int(ui::POST_RESULT, 0);
@@ -1007,11 +1085,16 @@ fn a_repost_posts_or_uploads_again_by_the_drops_event_type() {
     assert_eq!(w.values.int(ui::POST_RESULT), 2, "0x82428690(2)");
 }
 
+/// rnheatsst1: the requests sent with no completion (every caller hands the stub a zeroed functor, 0x82417798 /
+/// 0x82417920 / 0x82417B78 / 0x8242F050 / 0x824259D0; the reply's completion 0x82BEEFA0 → 0x82418678 calls nothing)
+/// are taken once they end, answered, refused or failed, their answers unread: none stays in flight on the `Online`,
+/// where every notification would wait behind it (`ssx_ridernet_game::Lanes`).
 #[test]
 fn the_requests_with_no_completion_are_taken_unread_when_they_end() {
     use ssx_ridernet_proto::liveevents::{
         EndCompeting, SubscribeBrackets, SubscribeEventInfo, UnsubscribeBrackets, UnsubscribeEventInfo,
     };
+    // the cache: the followed event's info, the ride's brackets, and both given up when the mode is left
     let mut w = World::new();
     let mut m = LiveEvents::default();
     let (followed, ride) = (EventId::new(41).expect("id"), EventId::new(42).expect("id"));
@@ -1035,6 +1118,8 @@ fn the_requests_with_no_completion_are_taken_unread_when_they_end() {
     assert_eq!(w.online.in_flight(), 0, "nothing left in flight");
     assert_eq!(w.online.unused_scripts(), 0, "every scripted end came to a request");
 
+    // the manager: the ride's start subscribes the event's brackets (its `startCompeting` left unanswered: the start's
+    // answer would follow the brackets again, 0x8242D6D0 → 0x82417920), its cleanup unsubscribes them and ends competing
     let mut w = World::new();
     let mut m = LiveEvents::default();
     m.select(entry(&record(12, 70, ScoreId::Views, 0, 0, 5000)));
@@ -1054,6 +1139,10 @@ fn the_requests_with_no_completion_are_taken_unread_when_they_end() {
     assert_eq!(w.online.unused_scripts(), 0, "every scripted end came to a request");
 }
 
+/// rnwithdrawtell1: the service's removal notice (`Notification::LiveEventRemoved`, the port's) ends the held entry in
+/// the frame it comes, by the cache's expiry (`Expired`, `DataChanged`; no end message: the event was withdrawn, it did
+/// not end); a public answer sent before the removal does not bring it back. An event on a drop that is not a custom
+/// one is never checked.
 #[test]
 fn a_removal_notice_ends_the_held_event_and_an_old_answer_does_not_bring_it_back() {
     use ssx_ridernet_proto::notifications::{EventRef, Notification};
@@ -1075,6 +1164,7 @@ fn a_removal_notice_ends_the_held_event_and_an_old_answer_does_not_bring_it_back
     assert!(m.messages.iter().any(|x| matches!(x, Message::Expired { event: e, .. } if *e == event)));
     assert!(m.messages.contains(&Message::DataChanged));
     assert_eq!(w.values.str(ui::ENDED_MESSAGE), "", "no end message for a withdrawn event");
+    // the expiry wants the drop again; the next public query's answer still names the event: passed over
     w.online.answer::<QueryPublicEvents>(&PublicEvents { events: vec![held] }, 0).expect("scripted");
     w.frames(&mut m, 30 * 30 + 2);
     assert_eq!(w.online.sent().iter().filter(|s| s.path == path::<QueryPublicEvents>()).count(), 2);
@@ -1082,6 +1172,9 @@ fn a_removal_notice_ends_the_held_event_and_an_old_answer_does_not_bring_it_back
     assert!(!w.online.sent().iter().any(|s| s.path == path::<QueryEvent>()), "not a custom drop: never checked");
 }
 
+/// rnwithdrawtell1: the held custom events (on a drop whose `CustomEventStatus` is 1) are asked again at once, and
+/// again when the poll is answered on a new connection (a notice pushed while none was open never came): one the
+/// service still has stays as it is, one it answers `INVALID_EVENT_ID` for is removed in the frame of the answer.
 #[test]
 fn the_held_custom_events_are_checked_again_on_a_new_connection() {
     use crate::game::liveevents::drops::{STATUS_CUSTOM, record as drop_record};
@@ -1099,6 +1192,7 @@ fn the_held_custom_events_are_checked_again_on_a_new_connection() {
     for d in [&kept, &gone, &other] {
         m.cache.entries.push(entry(d));
     }
+    // the first tick: both custom events asked (by rising id), and both still there
     w.online.answer::<QueryEvent>(&kept, 0).expect("scripted");
     w.online.answer::<QueryEvent>(&gone, 0).expect("scripted");
     w.frames(&mut m, 2);
@@ -1107,6 +1201,7 @@ fn the_held_custom_events_are_checked_again_on_a_new_connection() {
     assert_eq!(m.cache.entries.len(), 3, "a record leaves the entry");
     w.frames(&mut m, 30);
     assert_eq!(asked(&w), 2, "nothing more until a new connection or the period");
+    // the poll answered on a new connection: asked again; the service no longer has 42
     let mut poller = Poller::default();
     let now = std::time::Instant::now();
     w.online.answer::<Poll>(&PollAnswer { items: Vec::new(), next_poll_ms: 1_000, connection: 6 }, 0).expect("poll");
@@ -1123,6 +1218,9 @@ fn the_held_custom_events_are_checked_again_on_a_new_connection() {
     assert!(m.messages.contains(&Message::EventRemoved { event: id(42) }));
 }
 
+/// rnwithdrawtell1: 3.02's `queryEvent` answer (TU2 0x823EFED8) sends the request again on an error while it was sent
+/// fewer than 3 times again; only the answer after the third applies `INVALID_EVENT_ID`. The disc's applies the first
+/// (`an_invalid_event_id_expires_the_asked_entry`).
 #[test]
 fn a_3_02_query_event_is_asked_three_times_more_before_an_invalid_id_applies() {
     let mut w = World::new();
@@ -1145,6 +1243,9 @@ fn a_3_02_query_event_is_asked_three_times_more_before_an_invalid_id_applies() {
     assert!(m.cache.get(event).is_none(), "ENDT 0: expired by the same tick");
 }
 
+/// rnwithdrawtell1: the removal of the record's event during its ride waits for the gameplay (+0x3FC and +0x3FF),
+/// then the rider is told once; the service's last call of the removed event after the notice ends no run (no
+/// `LiveEventLastCall`), the joined count still counted.
 #[test]
 fn a_removed_rides_notice_waits_for_the_gameplay_and_its_last_call_ends_no_run() {
     use ssx_ridernet_proto::notifications::{EventRef, Notification};
@@ -1165,9 +1266,66 @@ fn a_removed_rides_notice_waits_for_the_gameplay_and_its_last_call_ends_no_run()
     m.notice = true;
     assert!(m.removed_notice(), "told once the gameplay is on");
     assert!(!m.removed_notice(), "once");
+    // a removal of an event the record is not leaves nothing to tell
     let other = EventId::new(77).expect("id");
     assert!(w.notes.dispatch(Notification::LiveEventRemoved(EventRef { event: other })));
     w.with(|p| m.online_update(p));
     assert_eq!(m.removed_ride, None);
     assert!(!m.removed_notice());
+}
+
+fn switched(w: &mut World, m: &mut LiveEvents) {
+    assert!(std::mem::take(&mut m.switch.restart), "the level starts over");
+    w.with(|p| m.race_start(p));
+    w.with(|p| m.gameplay_state(p, 2));
+}
+
+#[test]
+fn a_rider_changes_to_a_watcher_and_back_and_a_watcher_who_rides_pays_the_entry() {
+    use ssx_ridernet_proto::liveevents::EndCompeting;
+    use ssx_ridernet_proto::spectate::{StopWatching, WatchEvent, Watching};
+    let count = |w: &World, path: &str| w.online.sent().iter().filter(|s| s.path == path).count();
+    let state = || Watching { top: Vec::new(), players: 3, riding: 2, ends_at: 5000, rider: None };
+    let mut w = World::new();
+    let mut m = LiveEvents::default();
+    m.select(entry(&record(12, 70, ScoreId::Views, 0, 500, 5000)));
+    (m.in_event_level, m.watch.on) = (true, true);
+    // the service refuses: the fee comes back, the player still watches
+    w.online.fail(path::<JoinEvent>(), refusal(LiveEventsError::EventFull), 0);
+    w.with(|p| m.switch(p, false, 500));
+    assert_eq!(w.profile.credits(), 4000, "the entry fee");
+    w.with(|p| m.switch(p, false, 500));
+    assert_eq!((w.profile.credits(), count(&w, path::<JoinEvent>())), (4000, 1), "asked once");
+    w.frames(&mut m, 1);
+    assert_eq!((w.profile.credits(), m.watch.on, m.switch.restart), (4500, true, false));
+    assert!(!m.messages.contains(&Message::Save), "nothing was paid");
+    assert_eq!(m.switch.said.take(), Some("TXT_AVA_SPECTATE_NO_ENTRY"));
+    assert!(!m.messages.iter().any(|x| matches!(x, Message::JoinResult(_) | Message::Busy(_))), "no menu waits for it");
+    // it takes the player: the next start is a rider's, at no ride cost
+    w.online.answer::<JoinEvent>(&Empty {}, 1).expect("scripted");
+    w.with(|p| m.switch(p, false, 500));
+    assert!(!m.messages.contains(&Message::Save), "not before the service took the player");
+    w.frames(&mut m, 2);
+    assert_eq!(w.profile.credits(), 4000);
+    assert!(m.messages.contains(&Message::Save), "the paid entry is saved");
+    switched(&mut w, &mut m);
+    assert!(!m.watch.on && !m.charge && count(&w, path::<StopWatching>()) == 1);
+    w.online.answer::<StartCompeting>(&competing(None, None, true), 0).expect("scripted");
+    w.with(|p| m.start_ride(p));
+    w.frames(&mut m, 1);
+    // a rider the service refuses to let watch rides on; one it lets watch starts over as a watcher
+    w.online.fail(path::<WatchEvent>(), refusal(LiveEventsError::InvalidEventId), 0);
+    w.with(|p| m.switch(p, true, 0));
+    w.frames(&mut m, 1);
+    assert_eq!((m.switch.said.take(), m.switch.restart), (Some("TXT_AVA_SPECTATE_REFUSED"), false));
+    w.online.answer::<WatchEvent>(&state(), 1).expect("scripted");
+    w.with(|p| m.switch(p, true, 0));
+    w.frames(&mut m, 2);
+    switched(&mut w, &mut m);
+    assert!(m.watch.on && count(&w, path::<EndCompeting>()) == 1, "its run is over for the service");
+    // back again: its entry is paid, and the ride is the restart's
+    w.with(|p| m.switch(p, false, 500));
+    assert_eq!((w.profile.credits(), count(&w, path::<JoinEvent>())), (4000, 2));
+    switched(&mut w, &mut m);
+    assert!(!m.watch.on && m.charge);
 }

@@ -780,8 +780,21 @@ impl GilrsBuilder {
             return Err(Error::InvalidAxisToBtn);
         }
 
+        // Project Avalanche patch T26: SDL's environment variables, read once; one log line says what they held.
+        let ignore_rules = ignore::Rules::from_env();
+        info!("{}", ignore_rules.describe());
+
+        // Project Avalanche patch T31: the pads these rules exclude are not opened through SDL either (the Windows
+        // backend's second source), which would change their report under the program that reads them, Steam.
+        #[cfg(all(target_os = "windows", feature = "wgi"))]
+        let started = gilrs_core::Gilrs::excluding(&|vendor, product| {
+            ignore_rules.check(vendor, product, 0).is_some()
+        });
+        #[cfg(not(all(target_os = "windows", feature = "wgi")))]
+        let started = gilrs_core::Gilrs::new();
+
         let mut is_dummy = false;
-        let inner = match gilrs_core::Gilrs::new() {
+        let inner = match started {
             Ok(g) => g,
             Err(PlatformError::NotImplemented(g)) => {
                 is_dummy = true;
@@ -793,10 +806,6 @@ impl GilrsBuilder {
         };
 
         let (tx, rx) = server::init(self.force_feedback);
-
-        // Project Avalanche patch T26: SDL's environment variables, read once; one log line says what they held.
-        let ignore_rules = ignore::Rules::from_env();
-        info!("{}", ignore_rules.describe());
 
         let mut gilrs = Gilrs {
             inner,

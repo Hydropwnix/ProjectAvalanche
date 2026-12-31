@@ -198,5 +198,12 @@
   "TXT_AVA_SHARE_EVENT": "Condividi",
   "TXT_AVA_SHARE_COPIED": "Link copiato. Incollalo dove vuoi:",
   "TXT_AVA_SHARE_NOT_COPIED": "Impossibile copiare il link. Eccolo:",
-  "TXT_AVA_SHARE_FAILED": "RiderNet non ha dato un link per questo evento. Riprova tra un attimo."
+  "TXT_AVA_SHARE_FAILED": "RiderNet non ha dato un link per questo evento. Riprova tra un attimo.",
+  "TXT_AVA_SPECTATE_WATCH": "Guarda evento",
+  "TXT_AVA_SPECTATE_TITLE": "SPETTATORE",
+  "TXT_AVA_SPECTATE_GIVE_UP": "Abbandonare la discesa in corso e guardare?",
+  "TXT_AVA_SPECTATE_FEE": "Partecipare a questo evento costa %1s crediti. Partecipare?",
+  "TXT_AVA_SPECTATE_TOO_POOR": "Partecipare a questo evento costa %1s crediti, più di quanti ne hai.",
+  "TXT_AVA_SPECTATE_REFUSED": "Ora non è possibile guardare l'evento. Stai ancora partecipando.",
+  "TXT_AVA_SPECTATE_NO_ENTRY": "Ora non è possibile partecipare all'evento. Stai ancora guardando."
 }

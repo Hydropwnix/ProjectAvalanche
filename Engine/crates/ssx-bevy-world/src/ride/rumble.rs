@@ -132,8 +132,9 @@ impl PadRumbleOut {
 
 // PORT(choice): the sends go through Bevy's rumble requests to gilrs, whose force-feedback thread sets each pad every
 // 50 ms (its tick) to the sum of the pad's running effects (Linux: an evdev `FF_RUMBLE` effect of 100 ms; Windows:
-// `Windows.Gaming.Input` `SetVibration`): a send reaches the motors 0…50 ms later and the 30 Hz values are sampled at
-// 20 Hz. The console's input manager called `XamInputSetState` with each step's words.
+// `Windows.Gaming.Input` `SetVibration`, for Sony's and Nintendo's pads SDL's rumble of 100 ms, up to 8 ms later): a
+// send reaches the motors 0…50 ms later and the 30 Hz values are sampled at 20 Hz. The console's input manager called
+// `XamInputSetState` with each step's words.
 fn requests(sends: &[Send], out: &mut MessageWriter<GamepadRumbleRequest>) {
     for &Send(gamepad, [left, right]) in sends {
         out.write(GamepadRumbleRequest::Stop { gamepad });

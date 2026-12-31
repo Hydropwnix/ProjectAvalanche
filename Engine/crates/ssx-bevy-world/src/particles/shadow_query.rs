@@ -1,3 +1,8 @@
+//! `playerShadowTestResult` as the game reads it (`Docs/research/keylight.md` §11b, `particles.md` §3.3): the
+//! shadow test of the rider's trajectory point read back frames late (0x82FBB620); here an invisible quad's fragment
+//! shader (`shadow_query.wesl`) into a buffer, copied after the frame's views into a mappable buffer and mapped
+//! ([`copy_result`]), read by the extract of the frame two advancing frames later ([`take_reading`]).
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -12,18 +17,23 @@ use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer, ShaderBufferData};
 use bevy::render::{Extract, ExtractSchedule, GpuResourceAppExt, MainWorld, RenderApp};
 use wgpu::SubmissionIndex;
 
+// the quad's material (the renderer's since pull request #185)
 use crate::ride::Ride;
 use ssx_bevy_render::materials::shadow_query::ShadowQueryMaterial;
 use ssx_bevy_render::post::GamePostCamera;
 
+/// The quad's distance in front of the camera (beyond the 0.5 m near plane) and its half size (m).
 const QUAD_DISTANCE: f32 = 0.6;
 const QUAD_HALF: f32 = 0.01;
+/// The result: one `vec4<f32>` (`shadow_query.wesl`'s `result[0]`).
 const RESULT_BYTES: u64 = 16;
 
+/// The latest read-back `playerShadowTestResult` (1 = lit) and how many have been read.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct PlayerShadowQuery {
     pub value: f32,
     pub readbacks: u64,
+    /// For `SSX_SHADE_TRACE`: the cascade the test took (3 none, −1 no point) and its tap's margin `thr − depth`.
     pub cascade: f32,
     pub margin: f32,
 }
@@ -34,21 +44,26 @@ impl Default for PlayerShadowQuery {
     }
 }
 
+/// Registers the material, the query entity and the read-back.
 pub fn plugin(app: &mut App) {
     ssx_bevy_render::materials::shadow_query::register(app);
     app.init_resource::<PlayerShadowQuery>()
+        .init_resource::<WatchedPoint>()
         .init_resource::<AdvancedFrames>()
         .add_systems(Update, (spawn_query, set_point, count_frame));
     ssx_bevy_core::level_scope::scoped::<QueryMaterial>(app);
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     render
+        // `SSX_SHADOW_QUERY_LOG=on`: every 30th read-back logged
         .insert_resource(QueryLog(ssx_bevy_render::post::env_is("SSX_SHADOW_QUERY_LOG", "on")))
         .init_resource::<QueryTarget>()
         .init_gpu_resource::<Slots>()
+        // into the main world as Bevy's `Readback` delivered (`gpu_readback::sync_readbacks`, the extract)
         .add_systems(ExtractSchedule, (extract_target, take_reading.ambiguous_with_all().after(extract_target)))
         .add_systems(RenderGraph, copy_result.in_set(RenderGraphSystems::Finish).after(RenderGraphSystems::Submit));
 }
 
+/// The level's query: the point's buffer and the buffer its shader writes (the quad holds the material).
 #[derive(Resource)]
 struct QueryMaterial {
     point: Handle<ShaderBuffer>,
@@ -58,6 +73,7 @@ struct QueryMaterial {
 #[derive(Resource)]
 struct QueryLog(bool);
 
+/// Once the game camera exists: the quad (its child) and its result buffer.
 fn spawn_query(
     mut commands: Commands,
     existing: Option<Res<QueryMaterial>>,
@@ -88,9 +104,22 @@ fn spawn_query(
     commands.insert_resource(QueryMaterial { point, result });
 }
 
-fn set_point(ride: Option<Res<Ride>>, handle: Option<Res<QueryMaterial>>, mut buffers: ResMut<Assets<ShaderBuffer>>) {
+/// Where the rider a spectator watches is, whose spray the query then shades; none while the player rides.
+#[derive(Resource, Default)]
+pub(super) struct WatchedPoint(pub Option<Vec3>);
+
+/// The query point: the rider's trajectory point at the render time (0x82FC9218); none without a ride.
+fn set_point(
+    ride: Option<Res<Ride>>,
+    watched: Res<WatchedPoint>,
+    handle: Option<Res<QueryMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
     let Some(handle) = handle else { return };
-    let point = ride.map_or(Vec4::ZERO, |r| r.render.traj.extend(1.0));
+    // PORT(choice): the watched rider's board while the player only watches: the spectator's own rider waits at the
+    // start, and its light on the watched rider's snow made a spray in the shade white. The console has no spectator.
+    let point = ride.map_or(Vec4::ZERO, |r| watched.0.unwrap_or(r.render.traj).extend(1.0));
+    // Docs/architecture/performance.md §34
     // PORT(choice): the point is a buffer of its own that the material binds, written in place when it moves (the same
     // 16 bytes, so Bevy's `GpuShaderBuffer` writes the GPU buffer it has and the material stays as it is). As a uniform
     // of the material, every frame of a moving rider changed the material: Bevy made its bind group again (0.08 ms a
@@ -111,12 +140,15 @@ fn set_point(ride: Option<Res<Ride>>, handle: Option<Res<QueryMaterial>>, mut bu
     }
 }
 
+/// The 16 bytes of the result as its `vec4<f32>` (little-endian, as the GPU wrote it); `None` for any other length.
 fn read_vec4(bytes: &[u8]) -> Option<Vec4> {
     let words: &[u8; 16] = bytes.try_into().ok()?;
     let (words, _) = words.as_chunks::<4>();
     Some(Vec4::from_array(std::array::from_fn(|i| f32::from_le_bytes(words[i]))))
 }
 
+/// The frames whose virtual clock moved, counted in the main world: a query's frame number for its read
+/// ([`take_reading`]). A paused or held frame keeps the number of the frame before it, whose state it draws.
 #[derive(Resource, Default)]
 pub struct AdvancedFrames(u64);
 
@@ -126,8 +158,10 @@ fn count_frame(time: Res<Time<Virtual>>, mut frames: ResMut<AdvancedFrames>) {
     }
 }
 
+/// How many advancing frames after the frame that drew a query the extract reads it ([`take_reading`]).
 const READ_LATENCY: u64 = 2;
 
+/// What the frame copies its query for: the level's result buffer (none between levels) and the frame's number.
 #[derive(Resource, Default)]
 struct QueryTarget {
     id: Option<AssetId<ShaderBuffer>>,
@@ -143,6 +177,7 @@ fn extract_target(
     target.frame = frames.0;
 }
 
+/// A slot's map: waiting from its copy until its callback ran, then what it read (or why it read nothing).
 #[derive(Default, Debug)]
 enum Map {
     #[default]
@@ -151,6 +186,7 @@ enum Map {
     Answered(Result<Vec4, String>),
 }
 
+/// What the slot's map answered, the slot then idle; `None` while it waits.
 fn take_answer(map: &Mutex<Map>) -> Option<Result<Vec4, String>> {
     let mut map = map.lock().unwrap_or_else(PoisonError::into_inner);
     match std::mem::take(&mut *map) {
@@ -163,6 +199,7 @@ fn take_answer(map: &Mutex<Map>) -> Option<Result<Vec4, String>> {
     }
 }
 
+/// One mappable buffer; its callback writes the map's answer on the thread that polls the device.
 struct Slot {
     buffer: Buffer,
     map: Arc<Mutex<Map>>,
@@ -180,6 +217,8 @@ impl Slot {
     }
 }
 
+/// A query copied for its read: the frame that drew it, the level's result buffer, the slot it was copied into and
+/// the submission that copies it.
 struct Copied<S> {
     frame: u64,
     id: AssetId<ShaderBuffer>,
@@ -187,6 +226,8 @@ struct Copied<S> {
     submission: S,
 }
 
+/// The copies still to be read, oldest first, one per frame number: a frame whose clock stands draws the state of
+/// the frame before it, so its copy replaces that frame's.
 fn queue_copy<S>(copies: &mut VecDeque<Copied<S>>, copy: Copied<S>) {
     if copies.back().is_some_and(|last| last.frame == copy.frame) {
         copies.pop_back();
@@ -194,11 +235,16 @@ fn queue_copy<S>(copies: &mut VecDeque<Copied<S>>, copy: Copied<S>) {
     copies.push_back(copy);
 }
 
+/// The copy the frame numbered `now` reads, taken out: the newest drawn [`READ_LATENCY`] or more advancing frames
+/// before it. The copies older than it are dropped; a frame whose clock stands finds none after the first.
 fn due<S>(copies: &mut VecDeque<Copied<S>>, now: u64) -> Option<Copied<S>> {
     let n = copies.iter().take_while(|c| c.frame + READ_LATENCY <= now).count();
     copies.drain(..n).last()
 }
 
+/// The read-back's buffers (dropped with the device, `init_gpu_resource`) and the copies still to be read. A copy
+/// takes a free slot (not held by a copy, not waiting for its map), or a new one (as many as the frames the GPU is
+/// behind plus the read's latency).
 #[derive(Resource, Default)]
 struct Slots {
     slots: Vec<Slot>,
@@ -212,6 +258,11 @@ impl Slots {
     }
 }
 
+/// The frame's read into the main world's [`PlayerShadowQuery`] (the extract, where Bevy's `Readback` delivered): the
+/// query drawn [`READ_LATENCY`] advancing frames before this one, waited for on the device when its map has not
+/// answered yet; a value of another level's buffer is dropped. A failed map or wait is said once; the value read
+/// before it stays.
+// Docs/research/keylight.md §11b
 // PORT(choice): the frame reads the query drawn two frames of the advancing virtual clock before it, and waits for
 // its copy's submission when the GPU has not finished it (`PollType::Wait`: 3 of 440 reads in five rides, 458 to
 // 997 µs). Two, as the next frame's extract runs as soon as the frame before is submitted, before the GPU has drawn
@@ -234,6 +285,7 @@ fn take_reading(
     let Some(slot) = slots.slots.get(copy.slot) else { return };
     let got = match take_answer(&slot.map) {
         Some(got) => got,
+        // its map's callback runs inside the wait
         None => match device.poll(PollType::Wait { submission_index: Some(copy.submission), timeout: None }) {
             Ok(_) => take_answer(&slot.map).unwrap_or_else(|| Err("the map had not answered after its wait".into())),
             Err(e) => Err(e.to_string()),
@@ -254,11 +306,15 @@ fn take_reading(
     }
     let Some(mut q) = main.get_resource_mut::<PlayerShadowQuery>() else { return };
     (q.value, q.readbacks, q.cascade, q.margin) = (v.x, q.readbacks + 1, v.z, v.w);
+    // every 30th read (1, 31, 61 …)
     if log.0 && q.readbacks % 30 == 1 {
         info!("player shadow query: {:.3} (point valid {}, read-back {})", v.x, v.y, q.readbacks);
     }
 }
 
+/// After the frame's submit: the query's result copied into a free slot in a submission of its own (after the views'
+/// commands; its index is what [`take_reading`] waits for), then mapped. The map's callback writes what it read, or
+/// why it read nothing (every map of a lost device fails); nothing panics on the polling thread.
 fn copy_result(
     mut slots: ResMut<Slots>,
     target: Res<QueryTarget>,
@@ -320,7 +376,9 @@ mod tests {
         assert_eq!(due(&mut copies, 2).map(|c| c.frame), None);
         assert_eq!(due(&mut copies, 3).map(|c| (c.frame, c.slot)), Some((1, 0)));
         assert_eq!(frames(&copies), [(2, 1), (3, 2)]);
+        // frames that stand read nothing new: the query they would read has been read
         assert_eq!(due(&mut copies, 3).map(|c| c.frame), None);
+        // a frame after a gap reads the newest due, the older ones dropped
         queue_copy(&mut copies, copy(4, 0));
         assert_eq!(due(&mut copies, 6).map(|c| (c.frame, c.slot)), Some((4, 0)));
         assert!(copies.is_empty());
@@ -329,6 +387,7 @@ mod tests {
     #[test]
     fn a_frame_whose_clock_stands_replaces_the_copy_of_the_frame_before_it() {
         let mut copies = VecDeque::new();
+        // frame 5 drawn, then three held frames (still 5), then 6
         for slot in 0..4 {
             queue_copy(&mut copies, copy(5, slot));
         }

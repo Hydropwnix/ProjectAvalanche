@@ -73,6 +73,15 @@ fn current_view<'a>(mut cameras: impl Iterator<Item = (&'a Transform, &'a Projec
     }
 }
 
+impl Chase {
+    fn follow_filtered(&mut self, i: Inputs, ticks: f32) -> Inputs {
+        let v = i.velocity;
+        let filtered = v + (self.followed_velocity - v) * (-0.1 * ticks).exp();
+        self.followed_velocity = if filtered.is_finite() { filtered } else { v };
+        Inputs { velocity: self.followed_velocity, ..i }
+    }
+}
+
 fn catch_up(
     camera: &mut ChaseCamera,
     ride: &Ride,
@@ -97,14 +106,15 @@ fn catch_up(
         match camera.0.as_mut() {
             Some(c) if c.spectating == Some(rider) && fresh == Some(1) => {
                 c.take_camera_type(&ride.session.camera);
+                let i = c.follow_filtered(i, ride.step().1);
                 let s = c.update(StepContext::of(ride), &i, ride.step().1, clip);
                 (c.prev, c.curr, c.steps) = (c.curr, s, ride.steps);
             }
             _ => {
-                info!("chase camera: the spectator's camera on rider {rider} at step {}", ride.steps);
+                info!("chase camera: the spectator's camera on {rider:?} at step {}", ride.steps);
                 let kept = camera.0.as_ref().map(Chase::actor_state);
                 let mut c = Chase::new(ride, &i, view(), clip, kept.as_ref());
-                c.spectating = Some(rider);
+                (c.spectating, c.followed_velocity) = (Some(rider), i.velocity);
                 camera.0 = Some(c);
             }
         }

@@ -5,6 +5,7 @@ use ssx_ui::game::hud::billboards::{Ghost, RACER_IDS};
 
 use super::*;
 
+/// A racer of `character` with identity kind `racer_kind` and `name`, whose replay runs 0…1 s.
 fn racer(character: u32, racer_kind: u32, name: RacerName) -> Bot {
     let pose = |p: [f32; 3]| ssx_assets::ghosts::GhostPose {
         trajectory_rotation: [0.0, 0.0, 0.0, 1.0],
@@ -19,6 +20,7 @@ fn racer(character: u32, racer_kind: u32, name: RacerName) -> Bot {
         landing_impact: 0.0,
         snow_coverage: 0.0,
         snow_coverage_code: 0,
+        depth_below_snow: 0.0,
         velocity_code: 0,
         ground_normal: [0.0; 3],
     };
@@ -40,6 +42,10 @@ fn ghost(id: u64) -> Ghost {
     Ghost { id, name: format!("ghost {id:x}"), colour: 0xFF05_B8F3, position: [0.0; 3] }
 }
 
+/// Premise (round darkview1): each racer of the session is one rider of the frame. The HUD's ghost list names the same
+/// racers (`RACER_IDS` + index) and a network session's riders (`0x40000001` + number) under its own ids, so the frame
+/// reads it only when the session has no racers (each race rival was listed twice); a removed racer is not listed; each
+/// racer is shown as the game draws it.
 #[test]
 fn each_racer_is_one_rider_shown_as_the_game_draws_it() {
     let mut race = BotRace {
@@ -55,14 +61,19 @@ fn each_racer_is_one_rider_shown_as_the_game_draws_it() {
     let listed: Vec<(u64, &str, bool)> = riders.iter().map(|r| (r.key, r.name.as_str(), r.shown)).collect();
     assert_eq!(listed, [(BOT_KEYS, "Rival 1", true), (BOT_KEYS + 1, "Rival 2", false)]);
     assert!(riders.iter().all(|r| r.local.is_none()));
+    // the HUD's list holds the same racers and a live racer: nothing more is listed
     let hud = [ghost(RACER_IDS), ghost(RACER_IDS + 1), ghost(0x4000_0003)];
     assert!(hud_ghost_riders(true, Some(&hud)).is_empty());
+    // without racers it is the viewer's holograms the renderer draws: each once, shown
     let holograms = [ghost(0xABCD), ghost(0xABCD), ghost(0x1234)];
     let listed: Vec<(u64, bool)> = hud_ghost_riders(false, Some(&holograms)).iter().map(|r| (r.key, r.shown)).collect();
     assert_eq!(listed, [(GHOST_KEYS | 0xABCD, true), (GHOST_KEYS | 0x1234, true)]);
     assert!(hud_ghost_riders(false, None).is_empty());
 }
 
+/// Premise: a racer is named as the race leaderboard names it (0x824CB548), so the standings' rows find their riders:
+/// identity kind 1 by its character's title whatever its request's name (an Explore medal ghost's label is its medal,
+/// its leaderboard row its character), the own ghost and a friend's (kind 2) by their request's name.
 #[test]
 fn a_racer_is_named_as_the_race_leaderboard_names_it() {
     let titles: BTreeMap<u32, String> = [(11, "TXT_RIDER_MAC_NAME".to_string())].into();

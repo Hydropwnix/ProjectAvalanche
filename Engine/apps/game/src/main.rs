@@ -288,6 +288,10 @@ struct Cli {
     #[arg(long, value_name = "NAME", requires = "connect")]
     name: Option<String>,
 
+    /// Join --connect's server as a spectator: watch the others until Ride is picked in the pause menu.
+    #[arg(long, requires = "connect")]
+    spectate: bool,
+
     /// An `avalanche://connect/host:port` link (the launcher passes one the system handed it): the server browser opens
     /// with the server and asks before anything is sent to it; or an `avalanche://event/<code>` link: the game goes to
     /// that Global Event's screen.
@@ -525,6 +529,7 @@ fn game_args(cli: Cli) -> Result<game_mode::GameArgs> {
             server,
             password_file: cli.password_file,
             name: cli.name,
+            watch: cli.spectate,
         }),
         // the network session and the client mods' script host, above the shell (pull request #185)
         net: ssx_bevy_net::hooks(),

@@ -1,3 +1,8 @@
+//! Hostile replays and catch-up curves in a race beside a grinding player (rnhostile10, findings 1 and 2; no game
+//! files: a flat world, a wipeout flow of one node). The loaders refuse such replays
+//! (`ssx_formats::ghost::check_ghost_values`); the race itself must not panic on what reaches it, nor any reader of
+//! the session its racer at such a place or on such a clock.
+
 use std::sync::Arc;
 
 use glam::Vec3;
@@ -8,6 +13,7 @@ use super::super::*;
 use crate::rider::RiderState;
 use crate::testutil::{plane, world};
 
+/// A pose at `p`, facing +z.
 fn pose(p: [f32; 3]) -> GhostPose {
     GhostPose {
         trajectory_rotation: [0.0, 0.0, 0.0, 1.0],
@@ -22,11 +28,14 @@ fn pose(p: [f32; 3]) -> GhostPose {
         landing_impact: 0.0,
         snow_coverage: 0.0,
         snow_coverage_code: 0,
+        depth_below_snow: 0.0,
         velocity_code: 0,
         ground_normal: [0.0; 3],
     }
 }
 
+/// 30 samples 1/3 s apart, 3 m beside `at` and 0.1 m further along z each (rnhostile10's race), `edit` applied to the
+/// `GMPY` times and poses.
 pub(super) fn replay(at: Vec3, edit: impl FnOnce(&mut [f32], &mut [GhostPose])) -> GhostReplay {
     let times: Vec<f32> = (0..30u8).map(|k| f32::from(k) / 3.0).collect();
     let points: Vec<[f32; 3]> = (0..30u8).map(|k| (at + Vec3::new(3.0, 0.0, 0.1 * f32::from(k))).to_array()).collect();
@@ -42,6 +51,7 @@ pub(super) fn replay(at: Vec3, edit: impl FnOnce(&mut [f32], &mut [GhostPose])) 
     }
 }
 
+/// `sf_ghost_wipeout` reduced to its idle node: no entry, branch or tag.
 pub(super) fn flow() -> Arc<WipeoutFlow> {
     let idle = WipeoutNode {
         name: "idle".into(),
@@ -55,6 +65,7 @@ pub(super) fn flow() -> Arc<WipeoutFlow> {
     Arc::new(WipeoutFlow { nodes: vec![idle], start: 0 })
 }
 
+/// The player standing on a flat world, grinding.
 fn grinding_player() -> RiderState {
     let w = world(plane(500.0, 0.0));
     let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
@@ -62,6 +73,8 @@ fn grinding_player() -> RiderState {
     s
 }
 
+/// A race of `replay`'s racer (a friend's ghost) beside `s`, run for `updates` feeds of 1/30 s as the session runs it,
+/// `before` called ahead of each step; racer 0's (position, avoiding the grinding player, clock) per feed.
 fn run(
     s: &mut RiderState,
     replay: GhostReplay,
@@ -86,6 +99,8 @@ fn run(
     out
 }
 
+/// A `GMPY` block whose trajectory is NaN, beside the grinding player: the racer avoids the player, its position turns
+/// NaN as the ring reads the block, and the time scale's select steps the whole difference (the clamp panicked).
 #[test]
 fn a_nan_trajectory_beside_a_grinding_player_does_not_panic() {
     let mut s = grinding_player();
@@ -96,6 +111,8 @@ fn a_nan_trajectory_beside_a_grinding_player_does_not_panic() {
     assert!(out[nan - 1].1, "the racer avoided the grinding player before");
 }
 
+/// A `GMPY` time of +∞ (every `POSI` time finite), beside the grinding player: the ring's span is ∞, its refined
+/// reciprocal NaN, the position NaN; no panic.
 #[test]
 fn an_infinite_gmpy_time_beside_a_grinding_player_does_not_panic() {
     let mut s = grinding_player();
@@ -106,6 +123,8 @@ fn an_infinite_gmpy_time_beside_a_grinding_player_does_not_panic() {
     assert!(out[nan - 1].1, "the racer avoided the grinding player before");
 }
 
+/// rnhostile10's curve (xs −30, −20, 20, 30; ys −MAX, −MAX, MAX, MAX: a NaN factor at a lead of 0 far from the end)
+/// is no curve, so the racer it was handed at update 20 keeps a factor of 1 and a finite clock.
 #[test]
 fn a_curve_that_could_overflow_never_reaches_the_clock() {
     let mut b = vec![0u8; 0x54];
@@ -128,15 +147,21 @@ fn a_curve_that_could_overflow_never_reaches_the_clock() {
     assert_eq!(curve, None);
 }
 
+/// A replay's samples are held to the session's sample bound: the ghost check's coordinate bound is the pose rules'
+/// (the two crates do not depend on each other; this crate sees both).
 #[test]
 fn a_replays_coordinate_bound_is_the_sessions() {
     assert_eq!(ssx_content::package::MAX_GHOST_COORDINATE, ssx_gameplay::pose_rules::MAX_COORDINATE_M);
 }
 
+/// A curve of one value: ys `y` at xs −50 and 100 (the disc's curves' span; rnghostfix1's probe: ys at ±f32::MAX/3, the
+/// largest a curve may hold, `vault_records::MAX_CATCHUP_Y`).
 fn level_curve(y: f32) -> CatchUpCurve {
     CatchUpCurve::new(vec![(-50.0, y), (100.0, y)]).expect("a curve within the bounds")
 }
 
+/// What a session's racer meets, case by case: its replay's `GMPY` trajectory from sample 6 on (`place`), its curve
+/// from update 20 on (`curve`), its clock set at update 20 (`clock`).
 struct Hostile {
     name: &'static str,
     place: Option<[f32; 3]>,
@@ -144,6 +169,8 @@ struct Hostile {
     clock: Option<f32>,
 }
 
+/// The hostile places and clocks a racer can reach (the replays the loaders refuse, and what a curve at its bounds
+/// still makes of a clean replay: rnghostfix1's probe, a clock of ±1.1e38 and places of NaN, ±∞ and ±1.1e36 m).
 fn hostile_cases() -> Vec<Hostile> {
     let place = |name, p| Hostile { name, place: Some(p), curve: None, clock: None };
     let clock = |name, c| Hostile { name, place: None, curve: None, clock: Some(c) };
@@ -161,6 +188,7 @@ fn hostile_cases() -> Vec<Hostile> {
     ]
 }
 
+/// The track's finish volume (`end`, of the trigger group, which the player and the racers move into) round `at`.
 pub(super) fn end_volume(at: Vec3) -> crate::triggers::TriggerVolume {
     use crate::triggers::{IG_TRIGGER, TriggerScope, TriggerVolume, VolumeShape, interaction_mask};
     TriggerVolume {
@@ -178,6 +206,12 @@ pub(super) fn end_volume(at: Vec3) -> crate::triggers::TriggerVolume {
     }
 }
 
+/// Session executions of a race of one racer (a friend's ghost, the curve's racer) beside a rider on a flat world, as
+/// the game runs them: a `RaceBots` event on a course 5 km deep (the curve is not held near its end), the race started
+/// after the first execution, the player's crossing at update 100 (the track's `end` volume put round it). Every
+/// reader of the racer in the session runs on what the race left: the trigger system's "Touch" in `end`
+/// (`BotRace::racers`), the score manager's progress, splits, split gap, finish and results, the racers manager, the
+/// latches. Returns the session and racer 0's places and clocks.
 fn session_race(h: &Hostile, updates: usize) -> (crate::session::Session, Vec<(Vec3, f32)>) {
     use crate::event::{Course, EventManager, EventSetup, EventType};
     use crate::rider::{Input, TrickInput};
@@ -198,6 +232,7 @@ fn session_race(h: &Hostile, updates: usize) -> (crate::session::Session, Vec<(V
     let mut out = Vec::new();
     for k in 0..updates {
         if k == 1 {
+            // the step's `MsgTriggerRaceStart`, as the simulation hands it on (`Session::simulate_with`)
             x.last_race_start = true;
             if let Some(b) = x.bots.as_mut() {
                 b.on_race_start();
@@ -218,6 +253,11 @@ fn session_race(h: &Hostile, updates: usize) -> (crate::session::Session, Vec<(V
     (x, out)
 }
 
+/// A racer at NaN, ±∞ or ±1.1e36 m, or on a clock of ±1.1e38 s, crashes no reader of the session, and each reads it as
+/// the console's float math does: the racer's progress is the course's clamp of its height (0 for a NaN height, which
+/// no compare passes; 0 or 1 for a height far above or below), its split gap never takes a NaN height (`r.y < low`
+/// fails), the player's crossing still finishes the run and builds its result. Every case reaches its racer (a place
+/// not finite or huge, or the clock).
 #[test]
 fn a_racer_at_hostile_places_crashes_no_reader_of_the_session() {
     for h in hostile_cases() {

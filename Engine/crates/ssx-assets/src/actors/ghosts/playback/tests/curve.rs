@@ -96,6 +96,11 @@ fn the_ring_pose_takes_the_curves_vector_over_the_velocity_word() {
     let speed = GhostPose::blend_with_speed(&a, &b, 0.5).1;
     assert_eq!((on.velocity_code, on.velocity), (0, [-speed; 3]));
     assert_ne!(GhostPose::blend(&a, &b, 0.5).velocity_code, 0, "the blend alone writes the packed lerp, bit 31");
+    let recorded = recorded_pose(&a, 1.0, &b, 2.0, 0.5);
+    let blend = GhostPose::blend(&a, &b, 0.5);
+    assert_eq!(recorded.trajectory_position, on.trajectory_position, "a watcher's: the curve's point");
+    assert_eq!((recorded.velocity, recorded.velocity_code), (blend.velocity, blend.velocity_code));
+    assert!(recorded.boosting() && !recorded.grinding() && !on.boosting());
     let before = ring_pose(&a, 1.0, &b, 2.0, -0.5);
     assert_eq!(before.flags, a.flags);
     assert_eq!(before.snow_coverage.to_bits(), GhostPose::blend(&a, &b, 0.0).snow_coverage.to_bits());

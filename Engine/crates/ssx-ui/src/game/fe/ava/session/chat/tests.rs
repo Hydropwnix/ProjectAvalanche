@@ -485,7 +485,11 @@ fn a_click_of_the_stick_is_quick_join_and_holding_it_the_chat() {
     assert_eq!(play(&held(40), frame), [StickPress::Held], "once, and no click at its end");
     assert_eq!(play(&[(false, true, false), up], frame), [StickPress::Clicked]);
     assert_eq!(play(&[press, (true, false, true), hold, up], frame), [], "the stick steered");
-    assert_eq!(play(&[(true, true, true), (true, false, true)], 0.5), [StickPress::Held], "a hold may tilt it");
+    let (tilted_press, tilted_hold) = ((true, true, true), (true, false, true));
+    assert_eq!(play(&[tilted_press, tilted_hold], 0.5), [], "a spin's click held is no chat");
+    assert_eq!(play(&[press, tilted_hold, hold, hold], 0.2), [], "tilted on the way: no chat until it is let go");
+    let again = [vec![tilted_press, tilted_hold, up], vec![press], vec![hold; 30]].concat();
+    assert_eq!(play(&again, frame), [StickPress::Held], "let go after a spin, then held upright: the chat");
     assert_eq!(play(&[up; 5], frame), []);
 }
 

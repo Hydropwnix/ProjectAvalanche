@@ -128,13 +128,34 @@ pub struct Controllers {
     pub log: Option<Vec<String>>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroundAo(std::collections::VecDeque<(f32, f32)>);
+
+impl GroundAo {
+    const SAMPLES: usize = 45;
+
+    pub fn sample(&mut self, contact: Option<&crate::surface::Weights>) {
+        use crate::surface::{AMBIENT_OCCLUSION, SNOW_COVERAGE};
+        let on_snow = contact.filter(|w| w[SNOW_COVERAGE] > 0.0);
+        self.0.push_back(on_snow.map_or((0.5, 1.0), |w| (w[AMBIENT_OCCLUSION], 2.0)));
+        while self.0.len() > Self::SAMPLES {
+            self.0.pop_front();
+        }
+    }
+
+    pub fn mean(&self) -> f32 {
+        let (sw, swv) = self.0.iter().fold((0.0, 0.0), |(w, wv), &(v, x)| (w + x, wv + v * x));
+        if sw > 0.0 { (swv / sw).clamp(0.0, 1.0) } else { 0.0 }
+    }
+}
+
 pub const PLAYER: &str = "Player1";
 
 #[derive(Clone, Debug, PartialEq)]
 enum InstState {
     RenderAttribute { kept: Option<[f32; 4]>, elapsed: f32 },
     Ao { elapsed: f32, start: f32 },
-    AoGroundContact { samples: std::collections::VecDeque<(f32, f32)>, elapsed: f32, start: f32 },
+    AoGroundContact { samples: GroundAo, elapsed: f32, start: f32 },
     PostFx { handle: u32 },
     PostFxStarted,
 }

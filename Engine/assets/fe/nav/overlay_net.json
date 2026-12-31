@@ -329,6 +329,16 @@
       }
     },
     {
+      "state": "HUDLoaded",
+      "transition": {
+        "event": "ava_pause_close",
+        "targets": ["HUD"],
+        "actions": [
+          ["popAllPopups", []]
+        ]
+      }
+    },
+    {
       "state": "main",
       "transition": {
         "event": "ava_chat_entry_open",
@@ -345,6 +355,26 @@
         "targets": [],
         "actions": [
           ["unloadView", ["avachatentry"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_standings_open",
+        "targets": [],
+        "actions": [
+          ["loadView", ["avastandings"]]
+        ]
+      }
+    },
+    {
+      "state": "main",
+      "transition": {
+        "event": "ava_standings_close",
+        "targets": [],
+        "actions": [
+          ["unloadView", ["avastandings"]]
         ]
       }
     },

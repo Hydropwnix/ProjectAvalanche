@@ -19,6 +19,8 @@ webbrowser.workspace = true
 [dev-dependencies]
 ssx-core = { workspace = true, features = ["dev-ridernet"] }
 ssx-ridernet-auth = { workspace = true, features = ["testkit"] }
+ssx-ui = { workspace = true, features = ["testkit"] }
+ssx-ridernet-proto = { workspace = true, features = ["testkit"] }
 
 [lints]
 workspace = true

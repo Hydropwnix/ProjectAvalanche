@@ -1,3 +1,6 @@
+//! The level's particle world built: the rider's and the bots' sprays, the track's slots, the sun, the trails, the
+//! textures; the rider's and the helicopter's effects once they exist.
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -27,11 +30,13 @@ pub(super) fn build(
     let all = scope == Scope::All;
     let mut world = ParticleState {
         spray: None,
+        watched_spray: Default::default(),
         bot_sprays: Vec::new(),
         live_sprays: Default::default(),
         streamed_sprays: Vec::new(),
         sun: None,
         rider: None,
+        // Particles off: neither the rider's nor the helicopter's own effects are loaded
         rider_tried: !all,
         heli: None,
         heli_tried: !all,
@@ -61,6 +66,7 @@ pub(super) fn build(
         switches: super::Switches::from_env(),
     };
     let (mut defs, mut names) = (DefCache::default(), Vec::new());
+    // `SSX_SNOW_SPRAY=off` / `SSX_TRACK_FX=off` (debug switches)
     if !all {
         info!(
             "particles: Particles off: tombstones, geotag bursts, avalanche trails, course markers, death-pit clouds"
@@ -74,6 +80,8 @@ pub(super) fn build(
             Err(e) => warn!("particles: snow spray unavailable: {e:#}"),
         }
     }
+    // every `BotSnowboarderRef` has a `lod_snowspray` component (`particles.md` §6.5); ghosts none — one per racer
+    // request (`BotRace::requests`, as `ride::bots` draws them: the own ghost's request without its ghost too)
     let requests =
         ride.as_ref().and_then(|r| r.session.bots.as_ref()).filter(|_| all).map_or(0, |b| b.requests().len());
     for _ in 0..requests {
@@ -89,6 +97,9 @@ pub(super) fn build(
         let n = world.bot_sprays[0].effects.len();
         info!("particles: {} bots' lod_snowspray ({n} effects each)", world.bot_sprays.len());
     }
+    // a Global Event ride's racers' pool: an entry's entity is a `BotSnowboarderRef` (its component the bots') or a
+    // `GhostSnowboarderRef` (none) by its style (`Racers_SpawnEntities` 0x82503940); one spray per entry, which only an
+    // entry with a bot's entity feeds
     let entries = ride
         .and_then(|r| r.session.bots.as_ref())
         .and_then(|b| b.spawner.as_ref())
@@ -106,6 +117,8 @@ pub(super) fn build(
     if !world.streamed_sprays.is_empty() {
         info!("particles: the racers' pool's {} entities' lod_snowspray", world.streamed_sprays.len());
     }
+    // a network session's live racers: the bots' lod spray, one built now (its textures load with the level's)
+    // Docs/research/particles.md §6.5
     // PORT(choice): a live racer has the bots' `lod_snowspray` (every `BotSnowboarderRef`'s component) because it is
     // drawn as a bot (racer kind 1 or 2); a port feature: the original has no live racers.
     if all && ride.is_some_and(|r| r.live.is_some()) && !ssx_bevy_render::post::env_is("SSX_SNOW_SPRAY", "off") {
@@ -124,6 +137,7 @@ pub(super) fn build(
     }
     if let Some(l) = &lighting {
         let drop = (l.drop_count > 0).then_some(l.drop_key);
+        // maps (M8b): a map's new track has no track vault: none of the track's effects, tombstones or lights
         let track = l.disc_track();
         if track.is_none() {
             info!("particles: a map's new track: no track effects, tombstones or track lights");
@@ -144,6 +158,7 @@ pub(super) fn build(
             }
             Some(Err(e)) => warn!("particles: track effects unavailable: {e:#}"),
         }
+        // entities (content16): a map's placed disc objects' particle nodes
         if let Some(m) = ride.and_then(|r| r.map.as_ref()).filter(|m| !m.placed.is_empty())
             && !ssx_bevy_render::post::env_is("SSX_TRACK_FX", "off")
         {
@@ -152,6 +167,7 @@ pub(super) fn build(
                 Err(e) => warn!("particles: the map's placed objects' effects unavailable: {e:#}"),
             }
         }
+        // a survive event's tombstone entities (0x8244A9A0)
         let entities = ride.as_ref().and_then(|r| r.session.tombstones.as_ref()).map(|t| t.entities.len());
         if let (Some(track), Some(entities)) = (track, entities) {
             match tombstone::TombstoneSlots::load(root, track, entities, &mut defs, &mut names, &mut world.arena) {
@@ -167,6 +183,8 @@ pub(super) fn build(
             Some(Ok(light)) => world.light = Some(light),
             Some(Err(e)) => warn!("particles: track lights unavailable: {e:#}"),
         }
+        // `SSX_SUN=off` (a debug switch)
+        // the sun's glare is the game's sun: a package's sky may switch it off (`content.md` §15.1)
         let sun = all && l.sun_drawn() && !ssx_bevy_render::post::env_is("SSX_SUN", "off");
         if let Some(node) = l.preset.sun_node.as_ref().filter(|_| sun) {
             match defs.node(root, node) {
@@ -183,6 +201,7 @@ pub(super) fn build(
             }
         }
     }
+    // the avalanche entities' trails: one slot per entity and node of its model
     if let Some(scene) = &avalanche {
         for (s, set) in scene.sets.iter().enumerate() {
             for (k, c) in set.chunks.iter().enumerate() {
@@ -237,6 +256,7 @@ fn build_spray(
     spray_of(&loaded.set, root, arena, defs, names, lod)
 }
 
+/// A `ge_snowspray` set's component: an instance per distinct node of its table.
 pub(super) fn spray_of(
     set: &particles::SnowSpraySet,
     root: &std::path::Path,
@@ -272,6 +292,9 @@ pub(super) fn spray_of(
     Ok(Spray { effects, table, driver: SnowSprayDriver::new(lod), inputs: Default::default() })
 }
 
+/// A render action's `sTexture` (`fx_snowparticulate.dds` names the texture id `ssx:texture/fx/textures/
+/// fx_snowparticulate`; a package's system names an id), every mip level, raw RGBA8; a package's texture as the level's
+/// decision took it (`content.md` §15.5).
 fn load_texture(
     root: &std::path::Path,
     name: &str,
@@ -296,6 +319,7 @@ fn load_texture(
     Ok(ParticleTexture { name: name.to_owned(), size: UVec2::new(w, h), levels: chain })
 }
 
+/// The rider's other effects, loaded once the rig is posed: the boarder's nodes in the ride's loadout.
 pub(super) fn load_rider_effects(
     w: &mut ParticleState,
     root: &std::path::Path,
@@ -307,6 +331,9 @@ pub(super) fn load_rider_effects(
     load_rider_effects_of(w, root, track, &rig.summary, &ride.loadout, graph);
 }
 
+/// The rider's own effects from what they read: the character's summary (its first word is the character's name), the
+/// ride's loadout and the rig's graph ([`load_rider_effects`] from the spawned rider, [`super::LoadedParticles`] from the
+/// loaded one).
 pub(super) fn load_rider_effects_of(
     w: &mut ParticleState,
     root: &std::path::Path,
@@ -316,6 +343,7 @@ pub(super) fn load_rider_effects_of(
     graph: &ssx_formats::crsf::SceneGraph,
 ) {
     w.rider_tried = true;
+    // `SSX_RIDER_FX=off` (a debug switch)
     if ssx_bevy_render::post::env_is("SSX_RIDER_FX", "off") {
         return;
     }
@@ -342,6 +370,7 @@ pub(super) fn load_rider_effects_of(
     load_new_textures(w, root, before);
 }
 
+/// The drop helicopter's effects, loaded once it is spawned: its particle nodes (LOD 0) on its rig's joints.
 pub(super) fn load_heli_effects(
     w: &mut ParticleState,
     root: &std::path::Path,
@@ -350,6 +379,8 @@ pub(super) fn load_heli_effects(
     load_heli_effects_of(w, root, &heli.particle_nodes, heli.rig());
 }
 
+/// The helicopter's effects from its particle nodes and its rig's graph ([`load_heli_effects`] from the spawned
+/// helicopter, [`super::LoadedParticles`] from the loaded one).
 pub(super) fn load_heli_effects_of(
     w: &mut ParticleState,
     root: &std::path::Path,
@@ -377,6 +408,8 @@ pub(super) fn load_heli_effects_of(
     load_new_textures(w, root, before);
 }
 
+/// The hot reload (`render::reload`): the textures whose ids `touched` names, loaded again; the others kept (a new
+/// texture list, so the render world uploads it again). Returns how many were reloaded.
 pub fn reload_textures(
     world: &mut ParticleWorld,
     root: &std::path::Path,
@@ -408,6 +441,7 @@ pub fn reload_textures(
     n
 }
 
+/// Loads the texture names added since `before` into the frame's textures.
 pub(super) fn load_new_textures(w: &mut ParticleState, root: &std::path::Path, before: usize) {
     if w.texture_names.len() <= before {
         return;
