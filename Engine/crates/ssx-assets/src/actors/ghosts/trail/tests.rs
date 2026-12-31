@@ -22,6 +22,8 @@ fn pose(velocity_per_second: [f32; 3]) -> GhostPose {
     }
 }
 
+/// A replay of one sample a second at the given positions and velocities (m/s), played to its end by an active racer:
+/// every block in its ring.
 fn trail_replay(samples: &[([f32; 3], [f32; 3])]) -> (GhostReplay, GhostPlayback) {
     let times: Vec<f32> = (0..samples.len()).map(|i| i as f32).collect();
     let r = GhostReplay {
@@ -44,6 +46,8 @@ fn trail_replay(samples: &[([f32; 3], [f32; 3])]) -> (GhostReplay, GhostPlayback
     (r, p)
 }
 
+/// The rider's point is the ring pose's trajectory point (`FUN_82C795A8`), bit for bit, before the oldest block, between
+/// the blocks and past the newest.
 #[test]
 fn the_rider_point_is_the_ring_poses() {
     let v = [10.0, 0.0, 0.0];
@@ -55,6 +59,10 @@ fn the_rider_point_is_the_ring_poses() {
     }
 }
 
+/// On an arc sampled once a second with its velocities, the cubic stays within 0.15 m of the arc where the straight
+/// line cuts the corner by metres, and passes through every sample. The rider runs on the console's Bézier of the same
+/// velocities (controls at 0.3333 of the tick span's, walked at constant arc length): at constant speed close to the
+/// arc as well.
 #[test]
 fn the_trail_follows_the_recorded_velocities_through_every_sample() {
     let arc = |t: f32| ([30.0 * t.sin(), 0.0, 30.0 * t.cos()], [30.0 * t.cos(), 0.0, -30.0 * t.sin()]);
@@ -71,6 +79,8 @@ fn the_trail_follows_the_recorded_velocities_through_every_sample() {
     assert_eq!(b.trail_position(2.0), Some(r.posi.samples[2]));
 }
 
+/// Without velocities the neighbours' slope bends the curve; a sample far past what the speed allows is a jump, told
+/// for the spans that touch it, and the curve does not overshoot towards it.
 #[test]
 fn a_replay_without_velocities_still_curves_and_a_jump_is_told() {
     let still = [0.0; 3];
@@ -86,6 +96,8 @@ fn a_replay_without_velocities_still_curves_and_a_jump_is_told() {
     assert!(b.trail_position(0.9).unwrap()[0] <= 10.0, "no overshoot towards the far side of the jump");
 }
 
+/// A ring below two blocks gives no place and no jump; past the newest block the rider goes on along its velocity
+/// (`p_b + v_b·Δ·(u − 1)`: 10 m + 10 m/s · 0.5 s).
 #[test]
 fn a_ring_below_two_blocks_gives_no_trail() {
     let v = [10.0, 0.0, 0.0];

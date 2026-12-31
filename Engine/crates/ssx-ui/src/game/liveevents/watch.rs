@@ -24,13 +24,18 @@ enum Stage {
 
 #[derive(Debug, Default)]
 pub struct Watch {
+    /// The player watches the record's event (from the join's answer until the level is left).
     pub on: bool,
+    /// The service ended the watching (the event is over or withdrawn, or it refused the level's start).
     pub ended: bool,
+    /// The event's best riders, the best first (three at most; none of an event that hides its board).
     pub top: Vec<BracketPlayer>,
     pub players: u32,
     pub riding: u32,
+    /// The watched rider's BigWorld record and where the watcher looks from (the ride's, each frame).
     pub rider: Option<u32>,
     pub reference: Option<[f32; 3]>,
+    /// The watched rider's account (the ride's, each frame), the one last asked for, and the answer to it.
     pub account: Option<EntityId>,
     asked: Option<EntityId>,
     place: Option<RiderPlace>,
@@ -43,6 +48,7 @@ impl Watch {
         Watch { on, ..Watch::default() }
     }
 
+    /// The place and the best result of the account's rider in the event; none without a completed run (or not told).
     pub fn result_of(&self, account: EntityId) -> Option<(u32, u32)> {
         self.place.filter(|p| p.account == account).map(|p| (p.place, p.score))
     }
@@ -86,10 +92,14 @@ impl LiveEvents {
         let since = self.clock_ms.saturating_sub(self.watch.sent_ms);
         let another = self.watch.account.is_some() && self.watch.account != self.watch.asked;
         let due = since >= u64::from(RENEW_SECS) * 1000 || another && since >= ANOTHER_RIDER_MS;
-        if self.watch.on && !self.watch.ended && self.watch.request.is_none() && due && self.in_event_level {
-            if let Some(event) = self.event() {
-                self.watch_send(p, event, Stage::Renew);
-            }
+        if self.watch.on
+            && !self.watch.ended
+            && self.watch.request.is_none()
+            && due
+            && self.in_event_level
+            && let Some(event) = self.event()
+        {
+            self.watch_send(p, event, Stage::Renew);
         }
     }
 
@@ -110,6 +120,8 @@ impl LiveEvents {
                     Err(e) => {
                         self.notes.push(format!("liveevents: watch refused: {e}"));
                         self.create_state = 2;
+                        // (the join's refusals as the equipment screen words them: a service without the request
+                        // or an event that is not running is "invalid event")
                         match super::run::status(&e) {
                             0x001E_0800 => 3,
                             _ => 2,
@@ -142,6 +154,7 @@ impl LiveEvents {
         }
     }
 
+    /// The level's cleanup for a watcher: the watching is given up (the service ends its BigWorld session with it).
     pub(super) fn watch_cleanup(&mut self, p: &mut Parts<'_>) {
         if let Some(event) = self.event() {
             self.cache.no_completion.send::<StopWatching>(p.online, event, &mut self.notes);

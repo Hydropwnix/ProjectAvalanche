@@ -1,3 +1,8 @@
+//! The browser's rows: the view of the tab's servers (filters, sort, search: `ssx_net_join::browse::view`) and its
+//! window, paged by the inventory's protocol (`equipment`'s `A_EquipmentInventorySetup` / `RequestData`: a step moves
+//! the focus until the focus row the view named, then the window; a step up from a moved window moves the window), the
+//! table's columns as the view's cells show them, the header line (tabs, counts, sort, search).
+
 use ssx_net_join::browse::{Entry, SortKey, State, ViewParams, view};
 
 use super::sources::MasterState;
@@ -7,25 +12,33 @@ use crate::avm1::value::Value;
 use crate::game::fe::{ActionParam, FeEnv, FrontEnd};
 use crate::game::loc::Localization;
 
+/// The window on the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
+    /// The view's row at the window's top, the focus row in the window.
     pub first: usize,
     pub focus: usize,
+    /// The view's `maxData` (the rows it shows) and `unselectableData` (the focus row from which a step down moves the
+    /// window).
     pub rows: usize,
     pub band: usize,
 }
 
 impl Default for Window {
+    /// Until the view tells its rows (`A_AvaBrowserSetup`): the layout's 9.
     fn default() -> Self {
         Window { first: 0, focus: 0, rows: 9, band: 8 }
     }
 }
 
 impl Window {
+    /// The view's row in focus.
     pub fn selected(&self) -> usize {
         self.first + self.focus
     }
 
+    /// The inventory's step (`A_EquipmentInventoryRequestData`, `equipment::actions`), kept inside a view of `len`
+    /// rows: whether it moved.
     pub fn step(&mut self, d: i64, len: usize) -> bool {
         let before = *self;
         if d < 1 {
@@ -43,6 +56,7 @@ impl Window {
         *self != before
     }
 
+    /// A page: the window by its rows, the focus row kept.
     pub fn page(&mut self, d: i64, len: usize) -> bool {
         let before = *self;
         let by = self.rows.max(1);
@@ -51,6 +65,7 @@ impl Window {
         *self != before
     }
 
+    /// Inside the view: the focus on a row that exists, the window not past the end.
     pub fn clamp(&mut self, len: usize) {
         if len == 0 {
             self.first = 0;
@@ -62,10 +77,13 @@ impl Window {
     }
 }
 
+/// The selected entry.
 pub fn selected(b: &Browser) -> Option<&Entry> {
     b.view.get(b.window.selected()).and_then(|&i| b.entries.get(i))
 }
 
+/// The drop's "mountain · drop" (the peak's and the `ge_drop`'s titles; an added event's own, `CareerDb::title_of`),
+/// else its name.
 pub fn drop_title(fe: &FrontEnd, loc: &mut Localization, drop: &str) -> String {
     let Some(e) = fe.career.event_named(drop) else { return drop.to_string() };
     let title = fe.career.title_of(e).map(|t| loc.text(t)).unwrap_or_default();
@@ -79,6 +97,7 @@ pub fn drop_title(fe: &FrontEnd, loc: &mut Localization, drop: &str) -> String {
     }
 }
 
+/// The view made again (the selected server kept in focus when it is still shown), then published.
 pub fn rebuild(fe: &mut FrontEnd, env: &mut FeEnv) {
     let keep = selected(&fe.ava.browser).map(|e| e.address.clone());
     let titles: std::collections::HashMap<String, String> = fe
@@ -86,6 +105,7 @@ pub fn rebuild(fe: &mut FrontEnd, env: &mut FeEnv) {
         .browser
         .entries
         .iter()
+        // (maps, net8: a map's title is its own)
         .filter_map(|e| e.summary().filter(|s| s.map.is_none()).map(|s| s.drop))
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
@@ -102,6 +122,7 @@ pub fn rebuild(fe: &mut FrontEnd, env: &mut FeEnv) {
         b.window.first = 0;
         b.window.focus = 0;
     } else if let Some(at) = keep.and_then(|a| b.view.iter().position(|&i| b.entries[i].address == a)) {
+        // the same server in focus: the window moved to it, the focus row kept where it can be
         let w = &mut b.window;
         w.first = at.saturating_sub(w.focus).min(b.view.len().saturating_sub(w.rows));
         w.focus = at - w.first;
@@ -119,6 +140,7 @@ pub fn rebuild(fe: &mut FrontEnd, env: &mut FeEnv) {
     ]);
 }
 
+/// The paging protocol's actions.
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionParam) {
     let len = fe.ava.browser.view.len();
     let w = &mut fe.ava.browser.window;
@@ -150,6 +172,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
 
 const LOCK_ICON: &str = "assets\\drop_selector_icons\\drop_locked.dds";
 
+/// The mode's name for the column (`TXT_AVA_BROWSER_MODE_*`; a map's `death` too).
 pub fn mode_name(loc: &mut Localization, mode: &str) -> String {
     match mode {
         "freeride" => loc.text("TXT_AVA_BROWSER_MODE_FREERIDE"),
@@ -161,10 +184,14 @@ pub fn mode_name(loc: &mut Localization, mode: &str) -> String {
     }
 }
 
+// resources (net6)
+/// Whole megabytes, rounded up (a byte to fetch is never shown as 0 MB).
 pub fn megabytes(bytes: u64) -> String {
     bytes.div_ceil(1 << 20).to_string()
 }
 
+/// The download column: nothing for a server without resources; what joining fetches as far as the cache knows (the
+/// browser's worker looked, [`Entry::need`]): exactly, nothing (all of it kept), or at most the summary's bytes.
 pub fn download_cell(loc: &mut Localization, e: &Entry, r: &ssx_net_proto::resources::ResourceSummary) -> String {
     use ssx_net_join::resources::Need;
     if r.count == 0 {
@@ -178,6 +205,10 @@ pub fn download_cell(loc: &mut Localization, e: &Entry, r: &ssx_net_proto::resou
     }
 }
 
+// maps (net8)
+/// A map's mode as the browser names it: its gamemode's title (the server's text: shown escaped where it is set), else
+/// the built-in mode its event type is ridden as (`ssx_net_proto::instance::built_in_mode`; the event type's number
+/// when no built-in mode rides it).
 pub fn map_mode_name(loc: &mut Localization, map: &ssx_net_proto::instance::MapSummary) -> String {
     match (&map.gamemode, ssx_net_proto::instance::built_in_mode(map.event_type)) {
         (Some(g), _) => g.title.clone(),
@@ -186,6 +217,7 @@ pub fn map_mode_name(loc: &mut Localization, map: &ssx_net_proto::instance::MapS
     }
 }
 
+/// One row's cell data.
 fn row(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, e: &Entry, at: usize) -> Value {
     let o = Value::Object(cx.new_object());
     let set = |cx: &mut Ctx, k: &str, v: Value| {
@@ -201,6 +233,8 @@ fn row(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, e: &Entry, at: usize
         (State::Incompatible { .. }, _) => {
             (String::new(), loc.text("TXT_AVA_BROWSER_INCOMPATIBLE"), String::new(), false)
         }
+        // maps (net8): a map's title and its mode by name (a death round is no survive round to the eye, a gamemode no
+        // built-in mode); joinable — the client's session checks the map it would ride and says why it cannot
         (_, Some(s)) if s.map.is_some() => {
             let mode = s.map.as_ref().map(|m| map_mode_name(loc, m)).unwrap_or_default();
             let title = s.level_title(&|d| d.to_string());
@@ -213,14 +247,18 @@ fn row(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, e: &Entry, at: usize
         (State::Failed(_), None) => (String::new(), loc.text("TXT_AVA_BROWSER_NO_ANSWER"), String::new(), true),
         (_, None) => (String::new(), loc.text("TXT_AVA_BROWSER_ASKING"), String::new(), true),
     };
+    // resources (net6): what joining fetches is the details' resources line (`details::refresh`); the row greyed when
+    // it is over the player's limit for certain, and for another title update (tunet1)
     let enabled = enabled && super::join_refusal(fe, loc, e).is_none();
     let lock = e.summary().is_some_and(|s| s.password);
+    // the server's text as the front end shows outside text (`ava::shown`: the fonts' characters, no markup)
     let shown = |t: &str| crate::game::fe::ava::shown(t, fe.ava.glyphs.as_ref());
     set(cx, "strName", Value::str(&shown(&e.name())));
     set(cx, "strMode", Value::str(&shown(&mode)));
     set(cx, "strLock", Value::str(if lock { LOCK_ICON } else { "" }));
     set(cx, "strDrop", Value::str(&shown(&drop)));
     set(cx, "strPlayers", Value::str(&players));
+    // the UDP query's round trip in whole milliseconds (phase 5), empty without an answer
     let ping = e.ping.map_or_else(String::new, |d| d.as_millis().min(9999).to_string());
     set(cx, "strPing", Value::str(&ping));
     set(cx, "bEnabled", Value::Bool(enabled));
@@ -230,6 +268,7 @@ fn row(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, e: &Entry, at: usize
     o
 }
 
+/// `dp_ava_browser_rows` (the window's rows) and `_index` (the focus row).
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> Value {
     let b = &fe.ava.browser;
     if dp == DP_ROWS_INDEX {
@@ -247,8 +286,12 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> V
     Value::Object(cx.new_array(rows))
 }
 
+/// The gap between the tab line's names (spaces).
 const TAB_GAP: &str = "    ";
 
+/// The tab line's tabs as [`header`] writes them (their names, [`TAB_GAP`] between) and each one's character range in
+/// the line's plain text (the field's text, `Player::text`). The bumpers that switch them are the glyphs either side of
+/// the line (`views/ava_browser.json`'s `mcTabPrev` / `mcTabNext`: `components.ButtonCallout`'s `CALLOUT_L1` / `_R1`).
 pub fn tab_parts(loc: &mut Localization) -> Vec<(super::Tab, std::ops::Range<u32>)> {
     let gap = TAB_GAP.chars().count() as u32;
     let mut at = 0u32;
@@ -261,9 +304,12 @@ pub fn tab_parts(loc: &mut Localization) -> Vec<(super::Tab, std::ops::Range<u32
     out
 }
 
+/// `dp_ava_browser`: the tabs (the open one bright), the column titles, the count, the sort, the search, the empty
+/// tab's text, the ping column's help, and which prompts work now.
 pub fn header(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     let b = &fe.ava.browser;
     let o = Value::Object(cx.new_object());
+    // the tabs, the open one bright (the bumpers' glyphs either side switch them)
     let mut tabs = String::new();
     for (k, (tab, key)) in TABS.into_iter().enumerate() {
         let colour = if tab == b.tab { "#FFFFFF" } else { "#5F8C99" };
@@ -289,6 +335,7 @@ pub fn header(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     if b.fake.is_some() {
         status.push_str(&loc.text("TXT_AVA_BROWSER_FAKE"));
     }
+    // fixed (net9): the one master's state
     let master = super::sources::master_state(b);
     match &master {
         Some(MasterState::Waiting) => status.push_str(&loc.text("TXT_AVA_BROWSER_MASTER_WAITING")),
@@ -327,6 +374,8 @@ pub fn header(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
     ] {
         let _ = cx.set_member(&o, k, Value::str(&v));
     }
+    // the prompts whose actions work now (`views/ava_browser.json`'s callouts): Connect and Favourite on a row, Page
+    // with more rows than the list shows
     let _ = cx.set_member(&o, "bRow", Value::Bool(!b.view.is_empty()));
     let _ = cx.set_member(&o, "bPages", Value::Bool(b.view.len() > b.window.rows));
     o
@@ -336,6 +385,8 @@ pub fn header(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization) -> Value {
 mod tests {
     use super::*;
 
+    /// The tab line holds the tabs' names alone (the bumpers are glyphs beside it), [`TAB_GAP`] apart, each part's
+    /// range on its name.
     #[test]
     fn the_tab_line_is_the_tabs_names_alone() {
         let mut loc = Localization::empty(crate::game::loc::Language::English);
@@ -351,6 +402,7 @@ mod tests {
         assert_eq!(parts.last().map(|(_, r)| r.end as usize), Some(chars.len()), "nothing after the last");
     }
 
+    /// The inventory's protocol on a view of 30 rows, 11 shown, the band at the 11th.
     #[test]
     fn the_window_steps_as_the_inventory_and_stays_inside_the_view() {
         let mut w = Window { first: 0, focus: 0, rows: 11, band: 10 };

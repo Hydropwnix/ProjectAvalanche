@@ -71,6 +71,9 @@ mod relaunch;
 #[cfg(feature = "net")]
 pub mod ridernet_chat;
 mod save;
+// a spectator's controls: the online modes' alone (a server's session, a Global Event), so with `net`, as
+// `ssx-ui`'s session screens they draw
+#[cfg(feature = "net")]
 pub mod spectator;
 mod stage;
 mod window;
@@ -219,6 +222,7 @@ pub struct NetConnect {
     /// The name the server shows (the name rule; `None`: the settings' name, which the first start's name prompt asks
     /// for when there is none).
     pub name: Option<String>,
+    /// Joined to watch the others (`--spectate`).
     pub watch: bool,
 }
 
@@ -1302,9 +1306,12 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         .add_systems(Last, exit::settle_writers)
         // the photo camera (modcam1): after the UI's poll of its controls and the chase camera's view
         .add_systems(Update, game_level::photo_frame.after(shell_step).after(ssx_bevy_world::camera::chase::follow))
+        // a spectator's camera (the online modes')
         .init_resource::<ssx_bevy_world::camera::spectator::Spectator>()
-        .add_systems(Update, spectator::controls.before(ssx_bevy_world::camera::spectator::drive))
         .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end });
+    // whether a spectator's keys reach its camera this frame
+    #[cfg(feature = "net")]
+    app.add_systems(Update, spectator::controls.before(ssx_bevy_world::camera::spectator::drive));
     // RiderNet's chat (round rnchat1): its keys after the frame's text input, and the ride's hold while the player writes
     #[cfg(feature = "net")]
     app.add_systems(Update, ridernet_chat::keys.after(shell_input).before(shell_step))

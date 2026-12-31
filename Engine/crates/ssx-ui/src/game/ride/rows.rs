@@ -1,26 +1,40 @@
+//! The drop's ghost rows as a ride shows them (`Docs/research/career.md` §4.2): the HUD's explore rows and the rival
+//! ghosts, keyed by their place on the drop's ghost leaderboard (`ssx_physics::event::EventDef::ghost_board`, the
+//! one 0x8250CB68 selection the session's results also rank against).
+
 use std::path::Path;
 
 use anyhow::Context;
 use ssx_physics::Vec3;
 use ssx_physics::event::EventDef;
 
+/// The ghosts' names by their row's place on the board (0x82480840, table 0x820243C4).
 const MEDAL_NAMES: [&str; 3] =
     ["TXT_EXPLORE_GHOST_MEDAL_GOLD", "TXT_EXPLORE_GHOST_MEDAL_SILVER", "TXT_EXPLORE_GHOST_MEDAL_BRONZE"];
 
+/// The rivals of a drop as the HUD feed needs them (the set-up of [`super::RideDriver::load`]).
 #[derive(Clone, Debug, Default)]
 pub struct DropRivals {
+    /// The board's rows, best first: their name key (the row's character, `TXT_RIDER_*_NAME`; a padding row
+    /// `mac`'s: 0x8250CB68) and value.
     pub rivals: Vec<(String, u32)>,
+    /// The replays that loaded, each with its row's place on the board (a padding row has none; a row whose replay
+    /// did not load keeps its place empty, [`Self::problems`]).
     pub replays: Vec<(usize, ssx_assets::ghosts::GhostReplay)>,
+    /// Every rider's name key by `character` key.
     pub rider_titles: std::collections::BTreeMap<u32, String>,
+    /// The replays that did not load.
     pub problems: Vec<String>,
 }
 
+/// The drop's rivals: the event's ghost board with the riders' names and the replays from `big_root`.
 pub fn drop_rivals(big_root: &Path, def: Option<&EventDef>) -> DropRivals {
     let career = ssx_assets::career::CareerDb::load(big_root).ok();
     let rider_titles = career.iter().flat_map(|c| c.riders.iter().map(|r| (r.key, r.title.clone()))).collect();
     board_rivals(def, rider_titles, |id| ssx_assets::ghosts::GhostReplay::load(big_root, id))
 }
 
+/// [`drop_rivals`] with the replays from `load` (by ghost id).
 pub fn board_rivals(
     def: Option<&EventDef>,
     rider_titles: std::collections::BTreeMap<u32, String>,
@@ -39,6 +53,10 @@ pub fn board_rivals(
     out
 }
 
+/// Each replay of `rivals` with its racer's idle (`ssx_physics::session::bots::StartIdle`): its row's explore request's
+/// (`ssx_physics::session::bots::explore_requests`), taken from `idles` — the session's racers' — or, where those lack
+/// one, from idles loaded for the rows on `level`. A replay whose idle does not load is left out (listed), as the
+/// session leaves out its racer ([`RivalGhosts::with_idles`] takes the rest in order).
 pub fn rival_idles(
     big_root: &Path,
     level: ssx_physics::session::bots::RacerLevel,
@@ -79,30 +97,53 @@ pub fn rival_idles(
     out
 }
 
+/// The rival ghosts during a ride (the per-step part of [`super::RideDriver::step`]): their billboards and the race
+/// leaderboard's entrants, with each ghost's finish once its "Touch" meets a volume named `end`. The session's racers
+/// stand for them where it has them (`ssx_physics::session::bots::BotRace`, the feed's racers); these are the
+/// entrants of a ride without them (the headless driver, `SSX_GHOSTS=off`, bot data that did not load).
 #[derive(Clone, Debug, Default)]
 pub struct RivalGhosts {
+    /// Each loaded replay with its row's place on the board ([`DropRivals::replays`]): its medal name.
     pub replays: Vec<(usize, ssx_assets::ghosts::GhostReplay)>,
+    /// Each replay's row's name key (the row's character's `TXT_RIDER_*_NAME`, [`DropRivals::rivals`]).
     names: Vec<String>,
     finish: Vec<Option<u32>>,
+    /// Each replay's playback (`ssx_assets::ghosts::GhostPlayback`): its slot, record and racer.
     plays: Vec<ssx_assets::ghosts::GhostPlayback>,
+    /// Each replay's racer entity before its first pose block (`ssx_physics::session::bots::StartIdle`, as the session's
+    /// racers: [`Self::with_idles`]); `None`: made without one (the unit tests'), it stands nowhere until then.
     idles: Vec<Option<ssx_physics::session::bots::StartIdle>>,
+    /// The racers' graphs left their idle: an execution started the race (`MsgTriggerRaceStart`, after the scene's
+    /// graph update, so that one still stepped them).
     started: bool,
+    /// Where each replay's racer was kept when its playback ended (`None` while it plays; `Some(None)`: it stood
+    /// nowhere, no block and no idle).
     pins: Vec<Option<Option<[f32; 3]>>>,
+    /// The race clock at the previous step (s): its going back is a restart.
     last: f32,
+    /// The ghost feed's clock at the previous step (the wrapper's +0x50, `ssx_physics::session::recorder::GhostRecorder::now`).
     feed: f32,
+    // gamemodes (M8c)
+    /// A map's gamemode's targets as the race leaderboard's finished entrants (their medal name, their value).
     targets: Vec<(String, u32)>,
 }
 
+/// What a step of the rival ghosts reads of the session after its execution.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RivalStep {
+    /// The ghost feed's clock (the wrapper's +0x50 the frame head read from UI 0xFC,
+    /// `ssx_physics::session::recorder::GhostRecorder::now`).
     pub feed: f32,
+    /// The race clock (+0x118, s; its going back is a restart) and its milliseconds (the finish).
     pub seconds: f32,
     pub ms: u32,
+    /// The execution's ticks (its dt) and whether it started the race (`ssx_physics::session::Execution`).
     pub dt_ticks: f32,
     pub race_start: bool,
 }
 
 impl RivalGhosts {
+    /// The loaded replays with the board's rows they keep their places on (`rivals`, [`DropRivals::rivals`]).
     pub fn new(replays: Vec<(usize, ssx_assets::ghosts::GhostReplay)>, rivals: &[(String, u32)]) -> Self {
         let names =
             replays.iter().map(|(slot, _)| rivals.get(*slot).map_or_else(String::new, |r| r.0.clone())).collect();
@@ -112,17 +153,21 @@ impl RivalGhosts {
         RivalGhosts { finish, plays, idles, started, pins, replays, names, last: 0.0, feed: 0.0, targets: Vec::new() }
     }
 
+    /// With each replay's racer idle (in [`Self::replays`]' order; `ssx_physics::session::bots::StartIdles::racer_idle`
+    /// of its row's explore request).
     pub fn with_idles(mut self, idles: Vec<ssx_physics::session::bots::StartIdle>) -> Self {
         self.idles = idles.into_iter().map(Some).collect();
         self.idles.resize(self.replays.len(), None);
         self
     }
 
+    /// Where replay `id`'s racer idles before its first block (`None`: it has no idle, or no such replay).
     pub fn idle_position(&self, id: u64) -> Option<[f32; 3]> {
         let k = self.replays.iter().position(|(_, r)| u64::from(r.id) == id)?;
         self.idles.get(k)?.as_ref().map(|i| i.position().to_array())
     }
 
+    /// Replay `id`'s place on the board, the replay and its playback as the last [`Self::step`] left it.
     pub fn playback(
         &self,
         id: u64,
@@ -132,11 +177,29 @@ impl RivalGhosts {
         Some((*slot, replay, self.plays.get(k)?))
     }
 
+    // gamemodes (M8c)
+    /// With a map's gamemode's board ([`target_rows`]): its rows join the race leaderboard's entrants.
     pub fn with_targets(mut self, targets: Vec<(String, u32)>) -> Self {
         self.targets = targets;
         self
     }
 
+    /// The ghosts at the race clock: their billboards named `Gold`, `Silver`, `Bronze` (the requests' names, 0x82480840,
+    /// table 0x820243C4; 0x824B7320 → 0x824B7050) with the Explore tint; their entrants as the race leaderboard's query
+    /// 0x824CB548 names an explore racer — kind 1 (`Racers_Activate` 0x82501874…0x825018A0:
+    /// `GameMode_BuildExploreGhostRequests` 0x82480840 makes racers of type 2 with request +0x80 = 1): the row
+    /// character's name and its gamertag icon ([`crate::game::feed::character_picture`]) — with their height and their
+    /// finish at the `end` volume (0x824CC3F0…). Each slot runs on the ghost feed's dt (`feed`: the wrapper's +0x50 the
+    /// session's frame head read from UI 0xFC, its change the dt `GhostManager_Update` 0x824B61B0 takes) at speed 1
+    /// (`[0x82007418]`: these racers hold no pool entity, so no catch-up and no time scale; `GhostPlayback::advance`, the
+    /// `fmadds` at 0x824B5F94), and stands where the rewind playback's block puts the racer entity (the pose's
+    /// trajectory, as the session's racers, `ssx_physics::session::bots::Bot::position`) — before the first, where its
+    /// idle at its start slot puts it, stepped on the execution's ticks until the race start (`Docs/research/nis.md`
+    /// §6). A racer of kind 1 is kept where it was last drawn when its playback ends (0x8253A620;
+    /// `Docs/research/bots.md` §16). Its entrant is present (0x824CC8B8 → the entity's +0x454, the copy of record flag
+    /// 0x20 each racers update, 0x824FDE78) once its feed handed a window more than one sample (`GhostPlayback::fed`):
+    /// the flag as the previous step's update left it; at the race start's update (0x824B5D98 flushed the records) it
+    /// is not. A racer that stands nowhere (no block, no idle) has no height and no billboard.
     pub fn step(
         &mut self,
         clock: RivalStep,
@@ -146,12 +209,16 @@ impl RivalGhosts {
         let RivalStep { feed, seconds, ms, dt_ticks, race_start } = clock;
         let mut ghosts = Vec::new();
         let mut racers = Vec::new();
+        // the race clock started over: every slot plays from its start again, its records flushed (a restart's slots
+        // and the race start's `GhostManager_StartPlayback` 0x824B5D98), every racer idles from its start
         if seconds < self.last {
             (self.last, self.pins, self.feed) = (0.0, vec![None; self.replays.len()], feed);
             self.plays = self.replays.iter().map(|(_, g)| ssx_assets::ghosts::GhostPlayback::running(g)).collect();
             self.idles.iter_mut().flatten().for_each(ssx_physics::session::bots::StartIdle::reset);
             self.started = false;
         }
+        // the racers' graphs in the execution's scene: each idle steps on its ticks until an execution started the race
+        // (their warp flags are the drawn racers' render states', which these rows do not keep)
         if !self.started {
             for idle in self.idles.iter_mut().flatten() {
                 let _position_and_warp = idle.update(dt_ticks);
@@ -166,6 +233,7 @@ impl RivalGhosts {
             let (pin, play) = (&mut self.pins[k], &mut self.plays[k]);
             let entity = |play: &ssx_assets::ghosts::GhostPlayback| play.pose(g).map(|p| p.trajectory_position);
             let (present, drawn) = (play.fed(), entity(play));
+            // before its first block the entity stands where its idle put it
             let idle = self.idles[k].as_ref().map(|i| i.position().to_array());
             if play.advance(g, 1.0, dt) == ssx_assets::ghosts::Feed::Ended && pin.is_none() {
                 *pin = Some(drawn.or(idle));
@@ -184,6 +252,7 @@ impl RivalGhosts {
             {
                 self.finish[k] = Some(ms);
             }
+            // the entrant: a kind-1 racer's name and picture (`Docs/research/bots.md` §12)
             let racer = loc.text(self.names.get(k).map_or("", String::as_str));
             racers.push(crate::game::leaderboard::RaceEntrant {
                 picture: crate::game::feed::character_picture(&racer),
@@ -202,6 +271,7 @@ impl RivalGhosts {
             }
         }
         self.last = seconds;
+        // gamemodes (M8c): a map's targets, finished at their values from the start
         for (key, value) in &self.targets {
             racers.push(crate::game::leaderboard::RaceEntrant {
                 name: loc.text(key),
@@ -215,6 +285,9 @@ impl RivalGhosts {
     }
 }
 
+// gamemodes (M8c)
+/// A map's gamemode's board ([`ssx_content::gamemode::Rules::board_values`], best first) as the HUD's rows: each named
+/// after its medal, as the game names its medal ghosts (0x82480840, table 0x820243C4).
 // PORT(choice): a map's targets stand where a drop's medal ghosts stand (the Explore leaderboard's rows for the
 // trick-ghost and survive-to-death types, 0x824833E8; the race leaderboard's entrants for the race types, 0x824CC8B8,
 // as finished at their value from the start, no replay to follow: no height, so no split callout against them,
@@ -265,6 +338,7 @@ mod tests {
         ssx_assets::ghosts::GhostReplay { id, header, posi, gmpy, scor }
     }
 
+    /// A pose block with its trajectory at `p`.
     fn block(p: [f32; 3]) -> ssx_assets::ghosts::GhostPose {
         ssx_assets::ghosts::GhostPose {
             trajectory_rotation: [0.0, 0.0, 0.0, 1.0],
@@ -291,6 +365,8 @@ mod tests {
             .into()
     }
 
+    /// `exp_alps_vorassay_drop_3`'s rows in file order (120 965, 92 631, 77 532 ms): when the best row's replay does
+    /// not load, the other two keep their places (Silver, Bronze) and the HUD keeps all three rows.
     #[test]
     fn the_replays_keep_their_rows_when_one_does_not_load() {
         let def = event(EventType::RaceGhosts, vec![row(11, 1, 120_965), row(22, 2, 92_631), row(33, 3, 77_532)]);
@@ -305,6 +381,7 @@ mod tests {
         assert_eq!(names, ["TXT_EXPLORE_GHOST_MEDAL_SILVER", "TXT_EXPLORE_GHOST_MEDAL_BRONZE"]);
     }
 
+    /// One row: two padding rows of `mac` at (k + 2) × 60 000 ms, without replays.
     #[test]
     fn padding_rows_are_macs_without_a_replay() {
         let def = event(EventType::RaceGhosts, vec![row(11, 1, 200_000)]);
@@ -313,6 +390,8 @@ mod tests {
         assert_eq!(r.replays.iter().map(|(k, g)| (*k, g.id)).collect::<Vec<_>>(), [(1, 11)]);
     }
 
+    /// The race leaderboard's entrants of the rival ghosts are kind-1 racers (0x824CB548): their row character's name
+    /// and `assets\gamertagIcons\<name>.dds`; their billboards keep the requests' medal names (0x82480840).
     #[test]
     fn the_ghosts_entrants_are_their_rows_characters() {
         let def = event(EventType::RaceGhosts, vec![row(11, 1, 120_965), row(22, 2, 92_631), row(33, 3, 77_532)]);
@@ -336,6 +415,11 @@ mod tests {
         assert_eq!(labels, MEDAL_NAMES, "fed to two blocks: each racer stands at its block, under its medal's name");
     }
 
+    /// An explore racer's slot runs on the ghost feed's clock (the wrapper's +0x50 from UI 0xFC): its entrant is present
+    /// once a window held more than one sample (record flag 0x20 → entity +0x454, 0x824FDE78) as the previous update
+    /// left it — not at the race start's update, whose feed changed nothing; it stands where its pose block's trajectory
+    /// puts the entity, not at its `POSI` read; at the end of its playback the kind-1 racer is kept where it was last
+    /// drawn, still present and labelled.
     #[test]
     fn a_ghost_runs_on_the_feed_clock_and_is_kept_at_its_end() {
         let header = ssx_formats::ghost::UserHeader { gamertag: String::new(), gear_flags: 0, score: 0, build: 0 };
@@ -360,6 +444,7 @@ mod tests {
             (r[0].active, b.first().map(|g| g.position))
         };
         let dt = 1.0 / ssx_physics::SIM_HZ;
+        // (made without an idle: before its first block the racer stands nowhere, its `POSI` read is not where it is)
         let before = None;
         assert_eq!(step(0.0, 0.0), (false, before), "before the race start: no block");
         assert_eq!(step(0.0, dt), (false, before), "the race start's update: the feed's clock was 0, one sample");
@@ -393,6 +478,8 @@ mod tests {
         r
     }
 
+    /// One source: the session's medal (`EventSetup::rank`, the board's walk, not the ghosts' own finishes 77 532 /
+    /// 95 012 / 100 755 ms), the results screen's (the profile's walk over the result's rows) and `RUN_END`'s agree.
     #[test]
     fn the_session_the_results_and_run_end_give_one_medal() {
         let def = event(EventType::RaceGhosts, vec![row(11, 1, 120_965), row(22, 2, 92_631), row(33, 3, 77_532)]);

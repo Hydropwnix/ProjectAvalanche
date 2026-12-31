@@ -198,5 +198,12 @@
   "TXT_AVA_SHARE_EVENT": "Partager",
   "TXT_AVA_SHARE_COPIED": "Lien copié. Colle-le où tu veux :",
   "TXT_AVA_SHARE_NOT_COPIED": "Le lien n'a pas pu être copié. Le voici :",
-  "TXT_AVA_SHARE_FAILED": "RiderNet n'a pas donné de lien pour cette épreuve. Réessaie dans un instant."
+  "TXT_AVA_SHARE_FAILED": "RiderNet n'a pas donné de lien pour cette épreuve. Réessaie dans un instant.",
+  "TXT_AVA_SPECTATE_WATCH": "Regarder l'épreuve",
+  "TXT_AVA_SPECTATE_TITLE": "SPECTATEUR",
+  "TXT_AVA_SPECTATE_GIVE_UP": "Abandonner ta descente et passer en spectateur ?",
+  "TXT_AVA_SPECTATE_FEE": "Participer à cette épreuve coûte %1s crédits. Participer ?",
+  "TXT_AVA_SPECTATE_TOO_POOR": "Participer à cette épreuve coûte %1s crédits, plus que tu n'en as.",
+  "TXT_AVA_SPECTATE_REFUSED": "L'épreuve ne peut pas être regardée pour le moment. Tu participes toujours.",
+  "TXT_AVA_SPECTATE_NO_ENTRY": "Impossible de rejoindre l'épreuve pour le moment. Tu es toujours spectateur."
 }

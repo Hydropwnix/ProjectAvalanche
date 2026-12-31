@@ -75,7 +75,7 @@ pub(super) fn step(v: &mut BotVisual, k: usize, point: Option<JointRecord>, s: &
     }
     let record = match held {
         Some((i, b)) => {
-            let alpha = v.racer_alpha(b, s.race, s.inputs, i == 0 && s.ghost);
+            let alpha = v.racer_alpha(b, s.inputs, i == 0 && s.ghost);
             TrailRecord {
                 visible: ribbon_visible(true, alpha),
                 time: v.trail.track.time(),

@@ -1,6 +1,10 @@
+//! The front end's own data objects and the results' campaign part.
+
 use super::*;
 
 impl FrontEnd {
+    /// The campaign part of `dp_race_results_campaign_data` (0x825C9520): in mode 1 (0x82997D58) `isCampaign`, the
+    /// success (+0x747C) and the drop's texts 0x8DEC513D / 0x76C7D93D; else `None`.
     pub fn results_campaign(&self, loc: &mut Localization) -> Option<(bool, String, String)> {
         if self.fe_mode != 1 {
             return None;
@@ -11,6 +15,7 @@ impl FrontEnd {
         Some((self.last_success.unwrap_or(false), title, body))
     }
 
+    /// A data object the providers build themselves (custom publishers); `None` for objects of UI values.
     pub fn build(&mut self, cx: &mut Ctx, values: &mut UiValues, loc: &mut Localization, dp: &str) -> Option<Value> {
         match dp {
             "dp_boot_logo_screen_data" => Some(boot::build(self, cx)),
@@ -21,6 +26,7 @@ impl FrontEnd {
             "dp_post_race_menu_status" | "dp_post_race_quit" => postrace::build(self, cx, values, loc, dp),
             d if d.starts_with("dp_settings_") => settings::build(self, cx, values, loc, dp),
             "dp_unlocks_data" => Some(unlocks::build(self, cx)),
+            // screens revived by a package (modscreens1)
             "dp_debug_menu" | "dp_debug_menu_index" if self.quick_track.active => quicktrack::build(self, cx, dp),
             "dp_debug_menu" | "dp_debug_menu_index" if self.awards.active => awards::build(self, cx, dp),
             "dp_error_list_data" | "dp_error_list_index" => errorscreen::build(self, cx, values, dp),
@@ -44,6 +50,7 @@ impl FrontEnd {
             | globe::custom_list::DP_DATA
             | globe::custom_list::DP_INDEX => globe::build(self, cx, values, loc, dp),
             d if d.starts_with("dp_custom_event_") => globe::custom_event::build(self, cx, loc, d),
+            // published by the provider only when it took a notification (0x825D51A0)
             notify::DP => self.notifications.current.is_some().then(|| notify::build(self, cx)),
             tutorial_pause::DP_POPUP | tutorial_pause::DP_MENU | tutorial_pause::DP_INDEX
                 if self.tutorial_pause.active =>
@@ -66,6 +73,7 @@ impl FrontEnd {
             ava::hub::DP_MENU | ava::hub::DP_INDEX if self.ava.hub.active => ava::hub::build(self, cx, dp),
             ava::credits::DP => Some(ava::credits::build(self, cx, loc)),
             ava::hud_layout::DP => ava::hud_layout::build(self, cx),
+            // maps (M8b)
             d if d.starts_with("dp_ava_maps") && self.ava.maps.active => ava::maps::build(self, cx, loc, d),
             d if d.starts_with("dp_ava_events") && self.ava.events.active => ava::events::build(self, cx, loc, d),
             ridernet::event_join::DP => ridernet::event_join::build(self, cx),
@@ -95,6 +103,7 @@ impl FrontEnd {
             | music::DP_SCREEN => music::build(self, cx, loc, dp),
             "dp_welcome_screen_data" => user::build_welcome(self, cx),
             onlinepass::DP_ENABLED => Some(onlinepass::build(cx, values)),
+            // `activityfeedfriend` over RiderNet's friends, once a session connected
             ridernet::friends::DP_ITEMS
             | ridernet::friends::DP_DETAILS
             | ridernet::friends::DP_HEADING
@@ -106,11 +115,15 @@ impl FrontEnd {
             {
                 ridernet::friends::build(self, cx, loc, dp)
             }
+            // `wallmenu` (0x825A85A0) while it is up
             wallmenu::DP_TYPE | wallmenu::DP_BILLBOARDS | wallmenu::DP_ROWS | wallmenu::global_event::GE_PUBLISH
                 if self.wall_menu.active =>
             {
                 wallmenu::build(self, cx, values, loc, dp)
             }
+            // `activityfeedfriend` (0x82619538, vtable 0x820B42DC: "SSX Rivals") offline: the online status
+            // (0x82617160), the locked status and `dp_profile_save_complete` false (0x82617238 / 0x826172B8), no items
+            // (0x82617338)
             "dp_friends_online_status" => Some(Value::Bool(values.int(0x22F) != 0)),
             "dp_friends_locked_status" | "dp_profile_save_complete" => Some(Value::Bool(false)),
             "dp_friends_items" => Some(Value::Object(cx.new_array(Vec::new()))),

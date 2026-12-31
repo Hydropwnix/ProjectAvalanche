@@ -39,7 +39,11 @@ features = ["serde"]
 [features]
 default = ["wgi"]
 serde-serialize = ["serde"]
-wgi = ["windows"]
+# Project Avalanche patch T31: `gilrs-core-sdl`.
+wgi = [
+    "windows",
+    "gilrs-core-sdl",
+]
 xinput = [
     "rusty-xinput",
     "winapi",
@@ -52,6 +56,11 @@ path = "src/lib.rs"
 [[example]]
 name = "ev_core"
 path = "examples/ev_core.rs"
+
+# Project Avalanche patch T31: the backend with SDL's virtual gamepads (Windows only, empty elsewhere).
+[[test]]
+name = "sdl_virtual"
+path = "tests/sdl_virtual.rs"
 
 [dependencies.log]
 version = "0.4.1"
@@ -147,4 +156,10 @@ features = [
     "System_Power",
     "Gaming_Input_ForceFeedback",
 ]
+optional = true
+
+# Project Avalanche patch T31: SDL 3 for the gamepads Windows.Gaming.Input cannot read (`sdl/`, beside this file).
+[target.'cfg(target_os = "windows")'.dependencies.gilrs-core-sdl]
+version = "0.1.0"
+path = "sdl"
 optional = true

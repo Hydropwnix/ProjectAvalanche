@@ -4,7 +4,8 @@ Each directory here is a crate exactly as published on crates.io (the `.crate` c
 `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`) plus the patches listed below, and nothing else. The
 workspace uses them through `[patch.crates-io]` in `Engine/Cargo.toml`; they are not workspace members (`exclude`), so
 our formatting, lints and tests do not run on them. Every patched place carries a comment that starts with
-`Project Avalanche patch` and names its patch (T1…T30 below; T28 adds an upstream file unchanged and has no comment).
+`Project Avalanche patch` and names its patch (T1…T31 below; T28 adds an upstream file unchanged and has no comment;
+T31 adds a crate of ours, `gilrs-core-0.6.8/sdl/`, and changes the `Cargo.lock` of both gilrs crates).
 
 **Licenses.** lightyear and bevy_replicon are MIT OR Apache-2.0. lightyear's published crates carry no license file;
 each lightyear directory holds `LICENSE-MIT` and `LICENSE-APACHE` from the lightyear repository at the commit the
@@ -19,7 +20,9 @@ gilrs 0.11.2 is MIT OR Apache-2.0; its published crate omits the root license fi
 `SDL_GameControllerDB/LICENSE` is retained unchanged (zlib, Sam Lantinga). gilrs-core 0.6.8 (MIT OR Apache-2.0) was
 published from the same commit and its crate omits the same files, so its directory carries the same two license
 files. T23's `src/mapping/automatic.rs` is a translation of SDL 3.4.20 code (zlib): it is marked as altered and keeps
-SDL's licence notice in full, as the zlib licence's conditions 2 and 3 ask.
+SDL's licence notice in full, as the zlib licence's conditions 2 and 3 ask. T31's `sdl/` is our own code, under
+gilrs-core's licences; it compiles SDL (zlib) in from the published `sdl3-src`, unchanged, and nothing of SDL lies here.
+The notices list SDL and what it carries (HIDAPI, Sun's libm functions, yuv2rgb; `tools/notices/notices.py`).
 
 **Decisions.** The user, 2026-10-23 (`Docs/architecture/multiplayer.md` §16, D18 and D19): patch lightyear in the
 workspace, keep `std` maths, fix the crash bugs in our copy, report nothing upstream. Measurements:
@@ -47,8 +50,8 @@ again (or drops it if the release has an equivalent fix); the line numbers below
 | `lightyear_sync` 0.31.0 | T27, T29 |
 | `bevy_replicon` 0.45.2 | T12, T14 |
 | `rav1d` 1.1.0 | T17, T18, T28, T30 |
-| `gilrs` 0.11.2 | T19, T20, T22, T23, T24, T25 (tests), T26 |
-| `gilrs-core` 0.6.8 | T21, T25, T26 (the Wine check) |
+| `gilrs` 0.11.2 | T19, T20, T22, T23, T24, T25 (tests), T26, T31 (the excluded pads) |
+| `gilrs-core` 0.6.8 | T21, T25, T26 (the Wine check), T31 |
 
 ## T1 — fragment reassembly is bounded (`lightyear_transport`)
 
@@ -674,6 +677,65 @@ its re-export and that import are now gated by `asm_arm64_dotprod` on aarch64, a
 before. Checked: `avalanche-publish` built for aarch64 (rust 1.100.0, `--locked`) on that server, before and after the
 gate; `ssx-movie`'s clippy on x86_64.
 
+## T31 — the Windows backend reads Sony's and Nintendo's gamepads through SDL 3 (`gilrs-core`; the exclusion in `gilrs`)
+
+**Why.** Windows.Gaming.Input (WGI) gives a gamepad that is no XInput pad as a raw controller: the axes and buttons its
+report descriptor names. Sony's pads over Bluetooth and Nintendo's Switch pads change their report when a program
+(Steam, an SDL game) reads a feature report or takes them, to one the descriptor does not describe: gilrs then sees a
+connected pad on which nothing moves. By USB a Switch Pro sends nothing before a handshake. And gilrs-core drives the
+motors of a WGI `Gamepad` only, so none of these pads rumbled. SDL's HIDAPI drivers read every report of theirs and
+drive the motors. The facts and their sources: `Docs/research/controller-input.md`, 2026-12-30.
+
+**What.** SDL 3.4.20 is a second source beside WGI inside the Windows backend; everything above gilrs-core sees one
+more gamepad. Other systems compile none of it.
+- `sdl/` (new, a crate of ours, `gilrs-core-sdl`; not published, Windows targets only, with the feature `wgi`): builds
+  SDL from `sdl3-src` 3.4.20 with CMake as a static library and re-exports the bindings (`sdl3-sys` 0.7.3, `no-link`).
+  Its `build.rs` sets every option itself: joystick, HIDAPI and the virtual driver on (and XInput's, which SDL's Raw
+  Input driver does not compile without), audio, video, haptic, sensors and all other parts off, no libusb; always the
+  release build. On MSVC it sets `CMAKE_MSVC_RUNTIME_LIBRARY` to the C runtime Rust links (static with `crt-static`):
+  CMake would add `/MD` after the `cmake` crate's `/MT`. It lies inside gilrs-core so that the export and the CI's
+  cache of this folder take it along.
+- `src/sdl_pads.rs` (new): which gamepads (19 vendor / product pairs: DualShock 4, DualSense, Edge, Access Controller;
+  Switch Pro, Joy-Cons and their pair and grip, the Switch Online NES, SNES, N64 and Mega Drive pads, HORI's and PDP's
+  wireless pads that speak Nintendo's protocol), and SDL's buttons, axes, battery and rumble as gilrs-core's.
+- `src/sdl_arbiter.rs` (new): one pad is never read twice. A controller of WGI's with a listed vendor and product is
+  held back; WGI offers it when SDL has looked for devices 2 s after it came and has not taken it, or when SDL is not
+  running. When SDL opens a pad WGI had offered, that one disconnects first. SDL's and WGI's ids of a pad cannot be
+  compared, so of two equal pads WGI offers none while SDL has one.
+- `src/platform/windows_wgi/sdl.rs` (new): one thread (`gilrs-sdl`) makes every SDL call: start, a look every 8 ms
+  (WGI's period), events into the backend's queue, the motors, the close. SDL's variable for the only devices to open
+  is set to the list, before the environment's; its XInput and Raw Input drivers are off. A second `Gilrs` in the
+  process leaves SDL to the first. Dropping `Gilrs` stops the motors, closes the pads and SDL, and waits for the
+  thread.
+- `gamepad.rs`, `ff.rs`: an event names its source, a `Gamepad` is WGI's or SDL's. An SDL gamepad has the codes of a
+  WGI `Gamepad` and no GUID (gilrs' default mapping reads it), keeps its number when it comes back (its serial number,
+  else its path), and has force feedback: `set_ff_state`'s words go to `SDL_RumbleGamepad`, the strong motor as the low
+  frequency, with the duration gilrs gives (100 ms, renewed every 50).
+- `lib.rs`: `Gilrs::excluding` (Windows with `wgi`; additive): the gamepads SDL shall not open. `gilrs`'s builder reads
+  T26's variables before it starts the backend and hands its rules over: opening a pad Steam reads would change its
+  report under Steam. T26's filter itself is unchanged and above both sources.
+- The two crates' own `Cargo.lock` files (for their tests; the workspace uses its own): gilrs-core's gains the new
+  packages, gilrs' has `cc`, `find-msvc-tools` and `shlex` at the workspace's versions, since `cmake` 0.1.58 wants a
+  newer `cc` than the published lock's 1.2.43.
+- The log names each gamepad's source: "… read with SDL 3.4.20 (HIDAPI, type ps5, wireless, rumble)" or "… read with
+  Windows.Gaming.Input (Gamepad)" / "(RawGameController)"; and why SDL reads none, when it does not. Serial numbers and
+  paths are not logged.
+
+Port choices, marked `PORT(choice):` at their places: the list; the 2 s; SDL's enhanced reports on. The last one is
+what Bluetooth rumble needs, and it changes the pad for programs that do not use SDL until it is switched off and on,
+as Steam does; a Switch pad gets its simple report back when SDL closes it. `SDL_JOYSTICK_ENHANCED_REPORTS=0` or `auto`
+in the environment goes before it.
+
+**Tests.** On every system (`src/sdl_pads_tests.rs`, `src/sdl_arbiter_tests.rs`, 18): the list and what stays out of it,
+the exclusion, the list as SDL reads it, Windows' device paths (hostile ones too), a pad's ids, buttons, axes and
+ranges, the battery, the newest rumble request, no serial number in the log, a pad's number when it comes back; the
+arbiter: SDL first, a pad SDL cannot open, a pad that comes during a look, a pair of Joy-Cons, two equal pads, SDL
+taking a pad back, no SDL. On Windows (`tests/sdl_virtual.rs`, 5, with SDL's virtual gamepads through
+`gilrs_core::Gilrs`): a DualSense's connect, name, ids, buttons, axes, rumble and its end, disconnect; a Switch Pro read
+and rumbling; excluded and other pads left alone; the motors at the end and SDL started again; a second `Gilrs`. They
+were run under Wine without any input device. **Not run:** SDL's HIDAPI drivers with a real pad, WGI and SDL seeing the
+same pad, the MSVC build.
+
 ## Tests of the patched crates
 
 gilrs (2026-11-10, `Game-Data/Converted/handoff/nacon-v032/vendor-tests.log`):
@@ -698,6 +760,12 @@ and analog; hat 1 as the shoulders; Sony's face buttons, xpad's d-pad buttons an
 (749 of 749 Linux rows). Before the refresh the same read gave 718 of 718. T21 has no unit test of its own (its facts
 come from ioctls and udev); the `/dev/uinput` pads in `Docs/research/controller-input.md` exercise it on devices the
 kernel made.
+
+gilrs and gilrs-core (2026-12-30, round `sdlpads1`, T31; the same two commands): gilrs-core **25 passed** (T31's 18
+new), gilrs **39 passed**, warning-free. For Windows, from `Engine/` with MinGW-w64 and CMake: `cargo test
+--manifest-path vendor/gilrs-core-0.6.8/Cargo.toml --target x86_64-pc-windows-gnu --lib --test sdl_virtual --no-run`,
+both programs run under Wine in a namespace without `/dev/input`, `/dev/uinput`, hidraw and network: **24** and **5
+passed**. Never built with MSVC.
 
 gilrs and gilrs-core (2026-11-20, round `pad1`, T25 and T26; `Game-Data/Converted/handoff/pad1/vendor_tests.txt`, the
 same two commands): gilrs-core **7 passed** (T25's six on the WGI reading run on every platform: the GUIDs of Sony's

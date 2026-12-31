@@ -1,3 +1,6 @@
+//! A ride's start: the ride state built for its setup — the event, the gear,
+//! the intro, the racers, the session's parts — and the level start.
+
 use bevy::prelude::*;
 use ssx_physics::DT_TICKS;
 use ssx_physics::event::{Course, EventDef, EventManager, EventSetup, EventType, level_event};
@@ -12,7 +15,15 @@ use super::{Clock, Ride, RideSetup};
 use crate::camera::graph::CameraPresets;
 
 impl Ride {
+    /// The ride state for `setup` with the camera's presets `camera_presets`; `None` without ground below the spawn
+    /// point.
     pub(super) fn new(mut setup: RideSetup, camera_presets: CameraPresets) -> Option<Self> {
+        // the drop's event on its course from the level start (`VEC_LevelStartPosition`), its survival part and gear:
+        // the launched one (the game shell's), else the asset viewer's choice
+        // maps (M8b): a map's ride has no event of the disc (its world keeps a layout's drop's events); a package's
+        // added event on the map (modevents1) is its world's one (`MapLevel::apply_event`), launched by its key
+        // the TU's Freeride keeps the drop's event (TU2's `GameMode_StartDrop` 0x8244c048 switches on the drop's own
+        // type): its rules change only where TU2 reads the flag (`EventSetup::free_ride`)
         let def = match setup.event_key {
             None if setup.map.is_some() => None,
             key => {
@@ -24,6 +35,9 @@ impl Ride {
             }
         };
         setup.world.survival.apply_event(def.as_ref());
+        // the game shell's committed setup is the actor's gear (0x82AB2C48; every launch has a rider, `frontend.md`
+        // §10.3), else the event's loadout; the viewer's test gear goes first (`viewer_controls::ViewerRide`; the game
+        // has none)
         use ssx_bevy_core::world_bridge::TestGear;
         let test_gear = setup.viewer.gear.clone();
         let game_setup = setup.setup.clone().filter(|s| s.character != 0 && test_gear == TestGear::Off);
@@ -41,6 +55,7 @@ impl Ride {
         } else if test_gear == TestGear::DefaultOnly {
             info!("survival: default gear (SSX_RIDE_LOADOUT=none)");
         } else {
+            // the event's gear (`survival::event_loadout`); `SSX_RIDE_GEAR` adds items at the templates' stats
             let gear = match &test_gear {
                 TestGear::Items(list) => {
                     for name in list {
@@ -61,6 +76,7 @@ impl Ride {
                 warn!("survival: the loadout failed ({e:#}); default gear");
             }
         }
+        // the drawn gear: the setup's entries and its HeadLamp's stats 20 / 21 (0x8293F298), else the equipped slots
         // PORT(choice): without a game setup each equipped item is drawn as its first variant
         // (`equipment_description.id` 0) and the head lamp unscaled (factor 1); the look is the player's choice, which
         // only a front end's setup carries; the game always has that setup.
@@ -86,10 +102,14 @@ impl Ride {
             "survival: cold {}, low oxygen {}, rock damage {}, permanent death {}, required gear {:?}",
             d.cold, d.low_oxygen, d.rock_damage, d.death_permanent, d.required
         );
+        // the event's intro NIS; `intro_short`: the short path's, for a restart and the survive loop (`BLN_NisShort`)
         let (intro, intro_short) = match (&def, setup.drop_start && !ssx_bevy_render::post::env_is("SSX_INTRO", "off"))
         {
+            // (a map's event starts as the map does: at its spawn or in its helicopter, not in a disc drop's NIS)
             (Some(d), true) if setup.map.is_none() => {
                 use ssx_physics::nis::IntroPath;
+                // the intro's path (`NisObjective_Start` 0x824E7DF8, `IntroPath::decide`;
+                // `nis.md` §10); `SSX_INTRO_PATH` overrides
                 let wingsuit = setup.world.survival.item_enabled(ssx_physics::character::SLOT_WINGSUIT);
                 let decide = |visits: u32| {
                     ssx_physics::nis::profile_path(&setup.big_root, d, visits, wingsuit).unwrap_or(IntroPath::Short)
@@ -117,6 +137,7 @@ impl Ride {
                 };
                 (first, short)
             }
+            // helicopter (content16): a map's helicopter intro, its event's scripts' `DO_PlayNis` as a disc event's
             (_, true) => match setup.map.as_ref().and_then(|m| Some((m.heli.clone()?, m))) {
                 Some((heli, m)) => {
                     let (id, objectives) = (m.id.to_string(), m.setup.objectives.clone());
@@ -154,8 +175,10 @@ impl Ride {
         state.tricks.classic = setup.classic;
         let course = setup.world.end_locator.map(|e| Course { start_y: setup.spawn.0.y, end_y: e.y });
         let event = match &setup.map {
+            // maps (M8b): the map level's event setup (its course from spawn slot 0 to the finish: `load_map_level`)
             Some(m) => EventManager::new(m.setup.clone()),
             None => {
+                // (the start's height kept without an end locator: the score manager's +0x334, `EventSetup::start_y`)
                 let start_y = setup.spawn.0.y;
                 EventManager::new(EventSetup {
                     free_ride: setup.free_ride,
@@ -166,15 +189,18 @@ impl Ride {
         };
         let workers: std::sync::Arc<dyn ssx_physics::workers::Workers> =
             std::sync::Arc::new(super::workers::PoolWorkers);
+        // the stats service as the running executable registers it (3.02: `GameUpdateTimeStamp`)
         let stats = ssx_physics::stats::StatsStore::registered(setup.world.tuning.executable);
         let mut session = Session { event, workers: Some(workers), stats, ..Session::default() };
         if let Some(m) = setup.map.as_mut() {
             m.gates.reset(&mut session);
         }
+        // the equipped rider's name for the stats' per-rider keys
         match ssx_physics::event::rider_display_names(&setup.big_root) {
             Ok(names) => session.stats.rider = names.get(&setup.character).cloned(),
             Err(e) => warn!("the riders' names: {e:#}"),
         }
+        // the drop helicopter's controller (`DropHeli`; a map's helicopter from its vaults: a new track's `ge_attribdb`)
         let heli_vaults = match setup.map.as_ref().and_then(|m| m.heli.as_ref()) {
             Some(h) => h.vault_track.clone(),
             None => Some(setup.track.clone()),
@@ -190,17 +216,23 @@ impl Ride {
             info!("controllers: DropHeli runs {}", e.script);
             session.named_entities.push(e);
         }
+        // a live session: the event's bots off, its explore ghosts with `ghosts = on`, the other riders as live racers
+        // (`super::live`, `multiplayer.md` §6.4)
         if let Some(rules) = setup.live {
             let level = racer_level(&setup);
             session.bots = Some(live_rivals(&setup.big_root, level, def.as_ref(), rules, session.event.setup.course));
             let m = &mut session.manager;
+            // (every node the level builds gets the rule: this one and each restart's, `RewindManager::restart`)
             match rules.rewinds {
                 super::live::LiveRewinds::Event => {}
                 super::live::LiveRewinds::Off => m.set_live_rule(LiveRewindRule::Off),
+                // the count the first execution's init gives (`RewindManager::init_count`)
                 super::live::LiveRewinds::Limit(n) => m.set_live_rule(LiveRewindRule::Limit(i32::from(n))),
             }
             info!("live: rewinds {:?} ({:?}, rule {:?})", rules.rewinds, m.count, m.live_rule);
         } else {
+            // a package's single-player switches, fixed on the world at the level's load (`shell::level`): unlimited
+            // rewinds, the history's rings (reserved there, before the sim content id) and the held speed
             let sw = &setup.world.switches;
             if let Err(e) = session.apply_rewind_switches(sw, setup.rewind_rings.take()) {
                 error!(
@@ -222,6 +254,7 @@ impl Ride {
                 );
             }
         }
+        // a Global Event's ride runs no `GameMode_StartDrop` ([`start_drop_runs`])
         if !start_drop_runs(setup.game_mode) {
             info!(
                 "ride: game mode {:?} runs no GameMode_StartDrop: none of the drop's event's racers, no explore \
@@ -229,6 +262,8 @@ impl Ride {
                 setup.game_mode
             );
         }
+        // the event's rival racers (`BotRace::for_event`, `bots.md`; `SSX_BOT_SEED`); the TU's Freeride requests no
+        // explore ghosts (TU2 `GameMode_StartDrop` 0x8244C048 reads the flag at 0x8244C1A0)
         if let Some(d) = def.as_ref().filter(|d| {
             builds_event_racers(setup.game_mode, setup.live.is_some(), d.event_type)
                 && !ssx_bevy_render::post::env_is("SSX_GHOSTS", "off")
@@ -262,6 +297,8 @@ impl Ride {
                 Err(e) => warn!("bots unavailable: {e:#}"),
             }
         }
+        // the player's own ghost: UI value 0x85, which `GameMode_BuildExploreGhostRequests` 0x82480840 hands to the
+        // request list first ([`hands_explore_request`])
         let explore_racers =
             hands_explore_request(setup.game_mode, setup.free_ride, def.as_ref().and_then(|d| d.event_type));
         if let Some((slot, replay)) = setup.own_ghost.take()
@@ -290,6 +327,8 @@ impl Ride {
                 }
             }
         }
+        // a friend's ghost: the drop screen's picked friend row is UI value 0x85 in the own row's place (0x82480D70;
+        // the shell asks for one of the two), handed on first as the own ghost is
         if let Some(friend) = setup.friend_ghost.take()
             && let Some(race) = session.bots.as_mut()
             && explore_racers
@@ -314,16 +353,25 @@ impl Ride {
                 }
             }
         }
+        // game mode 3: the leader's ghost the ride's start answer may queue (0x82422970 → 0x824B5740) is a racer
+        // (`GhostManager_CreateGhostSlot` → 0x82503A00 at 0x824B72C4): its place in the race, with a race of none else
         if setup.game_mode == Some(3) && setup.live.is_none() && !ssx_bevy_render::post::env_is("SSX_GHOSTS", "off") {
             leader_ghost_place(&setup, &mut session);
         }
+        // game mode 3: the ghost controller's `GhostSpawner` (+0x1C8), whose entries the race's racers and BigWorld's
+        // streamed players share
         if setup.game_mode == Some(3) && setup.live.is_none() {
             spawner_place(&setup, &mut session);
         }
+        // `Racers_UpdateFade`'s game mode (`FUN_825775C0`: the flow manager's +0x10734, Explore 0)
         if let Some(b) = session.bots.as_mut() {
             b.explore_mode = explore_game_mode(setup.game_mode, def.as_ref());
         }
+        // the event's tombstones (`ssx_physics::session::tombstones`, `events.md` §13); TU2's StartDrop builds them
+        // (0x8244c1c4 → 0x82448ef8) without reading the Freeride flag
         let own = setup.own_tombstone.as_ref();
+        // a connected ride's (`ssx_ui::game::geocache`): the entities of every level load (+0xBDD0, 0x8244A9A0), the
+        // online manager's pool, then `StartDrop`'s records
         let online = setup.online_geotags.as_ref().and_then(|o| o.tombstones.clone());
         if let Some(t) = start_tombstones(def.as_ref(), start_drop_runs(setup.game_mode), own, online) {
             for r in &t.pool {
@@ -331,6 +379,7 @@ impl Ride {
             }
             session.tombstones = Some(t);
         }
+        // a survive-to-death event loops (`ssx_physics::session::survive`; `SSX_OUTRO=off`: no loop)
         if let Some(d) = def.as_ref().filter(|d| {
             d.event_type == Some(ssx_physics::event::EventType::SurviveToDeath)
                 && ssx_physics::outro::outro_of_scripts(&d.scripts) == Some(ssx_physics::outro::OutroScript::HeliJump)
@@ -338,6 +387,7 @@ impl Ride {
             let (at, heading) = setup.spawn;
             let q = ssx_physics::spawn::level_start_orientation(&setup.world, at, heading);
             info!("survive-to-death loop: the heli jump's outro after the finish ({})", d.name);
+            // later intros take the short path (`BLN_NisShort`, 0x824CBFF4)
             let later = intro_short.clone().or_else(|| intro.clone());
             session.survive = Some(ssx_physics::session::survive::SurviveLoop::new(later, None, at, q));
         }
@@ -361,6 +411,10 @@ impl Ride {
                 Err(e) => warn!("survive-to-death loop unavailable: {e:#}"),
             }
         }
+        // the TU's Freeride loops after its finish (`EventManager::loops_after_finish`): TU2's
+        // `outro_standard_celebration.lua` waits for `FreerideFinish` (set at the finish line) and plays
+        // `nis_binding_outro_survive_til_die` at `nis_outro_locator` with the heli pickup's fades, then restarts its
+        // objective; a drop with another outro script has no Freeride objective
         if let Some(d) = def.as_ref().filter(|d| {
             setup.free_ride
                 && ssx_physics::outro::outro_of_scripts(&d.scripts) == Some(ssx_physics::outro::OutroScript::Standard)
@@ -377,6 +431,7 @@ impl Ride {
                 Err(e) => warn!("free ride: the heli pickup is unavailable: {e:#}"),
             }
         }
+        // helicopter (content16): a map's survive-to-death run loops through the heli pickup at its outro locator
         if let Some(m) = setup.map.as_ref().filter(|_| !ssx_bevy_render::post::env_is("SSX_OUTRO", "off"))
             && let Some(loop_) = super::map_intro::survive_loop(
                 &setup.world,
@@ -391,6 +446,8 @@ impl Ride {
             session.survive = Some(loop_);
         }
         state.score.set_boost_meter(setup.boost_meter, &setup.world.tuning.scoring);
+        // the level's render state as its constructors build it (0x829CD2D8 / 0x829F43E0; the first write is the first
+        // step's): no older snapshot ([`super::Pose::snapshot`])
         let hide = super::clock::hide_goggles(&state, &session.nis_events);
         let pose = super::Pose { snapshot: false, ..pose_of(&state, super::CasterContact::default(), 0, hide) };
         let clock = match setup.screenshot_steps {
@@ -400,8 +457,10 @@ impl Ride {
             }
             None => Clock::Fixed,
         };
+        // the helicopter's flight after the intro (`ssx_physics::helicopter`; a map's over its height grid)
         let map_heli = setup.map.as_ref().and_then(|m| m.heli.as_ref());
         let heli_flight = match (&intro, setup.drop_key) {
+            // helicopter (content16)
             (Some(_), None) if map_heli.is_some() => {
                 let grid = map_heli.and_then(|h| h.grid.as_ref().ok().cloned());
                 match ssx_physics::helicopter::HeliFlightData::with_grid(&setup.big_root, grid) {
@@ -440,6 +499,9 @@ impl Ride {
             .as_ref()
             .and_then(|l| l.intro.as_ref())
             .map(|i| ssx_physics::helicopter::Helicopter::with_flight(i, heli_flight.clone()));
+        // the drop's disc geotags (`geotags.md`; `SSX_GEOTAG_SEED`,
+        // `SSX_GEOTAGS=off`); the shell leaves out the collected. Connected, the online manager's lists
+        // (`ridernet-geotags.md` §6: its own placed tags, the previews, the drop's list with the disc's rows in it)
         let geotags_on = !ssx_bevy_render::post::env_is("SSX_GEOTAGS", "off") && setup.map.is_none();
         let online_collected: std::collections::BTreeSet<u64> =
             setup.online_collected_geotags.iter().copied().collect();
@@ -477,6 +539,7 @@ impl Ride {
                 Err(e) => warn!("geotags unavailable: {e:#}"),
             }
         }
+        // a tutorial drop (`ssx_physics::session::tutorial`)
         if def.is_some()
             && let Some(key) = setup.drop_key
         {
@@ -486,6 +549,7 @@ impl Ride {
             if session.tutorial.is_some() {
                 info!("tutorial drop: {scripts:?}");
             }
+            // the end NIS's `DO_PlayNis` reads it when the objectives build it (`Session::load_objectives`)
             let event = def.as_ref().map_or("", |d| d.name.as_str());
             session.sequence_nis = Some(ssx_physics::session::read_ahead::SequenceNis::new(
                 &setup.big_root,
@@ -494,10 +558,14 @@ impl Ride {
                 ssx_assets::nis::TUTORIAL_END_BINDING,
             ));
         }
+        // `WAIT_ObjectiveMessage` reads `HUD_Ready` (UI 0x124, `tutorial.md`
+        // §4c): the shell's UI value; else taken as set
         if setup.game {
             session.set_ui_flag(ssx_physics::objectives::UI_HUD_READY, false);
         }
+        // the heli-jump finish (`ssx_physics::session::heli_jump`)
         let mut intro = intro;
+        // maps (M8b): no heli jump on a map (a layout keeps its drop's volumes, not its events' outros)
         let heli_jump = match &setup.map {
             Some(_) => Err(anyhow::anyhow!("a map's ride")),
             None => ssx_physics::session::heli_jump::HeliJumpData::load(&setup.big_root, &setup.world.triggers),
@@ -519,6 +587,7 @@ impl Ride {
             );
             heli_jump.flow_game_mode = setup.game_mode;
             session.heli_jump = Some(heli_jump);
+            // `SSX_RIDE_FROM_GHOST` (a test start, [`ride_from_ghost`])
             if let Some(s) =
                 ride_from_ghost(&setup.world, def.as_ref(), &setup.big_root, &data, &mut session, heli.as_mut(), None)
             {
@@ -526,6 +595,7 @@ impl Ride {
                 intro = None;
             }
         }
+        // `SSX_COURSE=auto|ID`: the course line (`ssx_physics::harness`)
         let course = match std::env::var("SSX_COURSE").ok().filter(|_| setup.autoplay || env_flag("SSX_RIDE_AUTOPLAY"))
         {
             Some(v) => {
@@ -581,6 +651,7 @@ impl Ride {
             vista: None,
             event_def: def,
             character: setup.character,
+            // resources (net6)
             wire_key: setup.wire_key,
             outro: None,
             game_mode: setup.game_mode,
@@ -649,6 +720,7 @@ impl Ride {
             back_held: false,
             back_was: false,
             back_press: false,
+            // `SSX_RIDE_AUTOPLAY=1`: the scripted player on a `--ride` too
             autoplay: setup.autoplay || env_flag("SSX_RIDE_AUTOPLAY"),
             classic: setup.classic,
             scheme: setup.classic,
@@ -678,6 +750,11 @@ impl Ride {
     }
 }
 
+/// `SSX_RIDE_FROM_GHOST=K,S[,EVENT]` (a test start, `game-shell.md` §5): the rider at the recording of the event's
+/// `ghostdb.csv` row K (file order; EVENT's, an event of the same drop: a survive event's recordings end elsewhere) S
+/// seconds before its contact with the helicopter's rail (`nis.md`), the race started, the helicopter at its start —
+/// at a level's start and at a restart in place ([`Ride::respawn`]); `before` in place of S (a survive loop's race start,
+/// [`loop_ghost_start`]). None without the switch or the recording.
 pub(super) fn ride_from_ghost(
     world: &PhysicsWorld,
     def: Option<&ssx_physics::event::EventDef>,
@@ -698,6 +775,7 @@ pub(super) fn ride_from_ghost(
     .and_then(|d| d.rivals.get(k))
         && let Ok(loaded) = ssx_assets::ghosts::GhostReplay::load(big_root, row.ghost_id as u32)
     {
+        // the samples a playback takes (`GhostReplay::taken`)
         let replay = loaded.taken(ssx_physics::session::LOOP_STEP_S);
         let (times, positions) = (&replay.posi.times, &replay.posi.samples);
         let rail = data.rail_at_start();
@@ -709,6 +787,8 @@ pub(super) fn ride_from_ghost(
         let from = contact - before;
         let i0 = times.iter().position(|&t| t >= from).unwrap_or(times.len().checked_sub(1)?);
         let p0 = Vec3::from_array(*positions.get(i0)?);
+        // a playback started and updated once at `from`: the blend of the blocks around it (the first at the start);
+        // the blend's velocity, not the drawn pose's (its velocity word is the trajectory curve's w lane, `ring_pose`)
         let mut play = ssx_assets::ghosts::GhostPlayback::running(&loaded);
         play.update_at(&loaded, from);
         let v0 =
@@ -722,6 +802,7 @@ pub(super) fn ride_from_ghost(
                 h.traj = (data.heli_start.1, data.heli_start.0);
                 h.move_to = Some(data.heli_start);
             }
+            // the objectives as the ride before the start left them
             session.update_objectives(&mut s, world, false, 0.0);
             if let Some(o) = session.objectives.as_mut() {
                 (o.heli.move_to, o.heli.generation) = (Some(data.heli_start), o.heli.generation + 1);
@@ -738,6 +819,9 @@ pub(super) fn ride_from_ghost(
     None
 }
 
+/// `SSX_RIDE_FROM_GHOST_LOOPS=S1[,S2…]` (a test start with `SSX_RIDE_FROM_GHOST`, `game-shell.md` §5): the race start
+/// of the survive loop `loops` (1: the second run) puts the rider on the recording Sn seconds before its contact (the
+/// last entry for the later loops; `-` rides that loop from the top). Read at a loop's race start only.
 pub(super) fn loop_ghost_start(loops: u32) -> Option<f32> {
     let v = std::env::var("SSX_RIDE_FROM_GHOST_LOOPS").ok()?;
     let list: Vec<&str> = v.split(',').map(str::trim).collect();
@@ -745,6 +829,10 @@ pub(super) fn loop_ghost_start(loops: u32) -> Option<f32> {
     list.get(k).or(list.last())?.parse().ok()
 }
 
+/// The intro's NIS bundles read on the level's loading thread ([`ssx_physics::nis::IntroAssets::loaded`]): the rider's
+/// graph binds the intro at the ride's first step (a restart's short path at the restart's), the intro's audio and a
+/// `Ghost1` racer read the same bundles.
+// `Docs/architecture/performance.md` §28.4, §33
 // PORT(choice): the level's intro and the short path a restart takes read their NIS bundles while the level loads, off
 // the game thread: the ride's first step read them (`AssetDb::load` in `IntroGraph::load`) on the game thread when the
 // loading screen went (part of a 73 ms step at alps0101's start, development laptop, `trace_chrome`), the first step
@@ -773,6 +861,8 @@ fn read_ahead(
     std::sync::Arc::new(assets)
 }
 
+/// A Global Event ride's race keeps a place for its leader's racer (`BotRace::reserve_leader_ghost`): a race of none,
+/// with the hologram's idle, as the ride requests none of the drop's event's racers ([`start_drop_runs`]).
 fn leader_ghost_place(setup: &super::RideSetup, session: &mut ssx_physics::session::Session) {
     use ssx_physics::session::bots::{BotData, BotRace};
     if session.bots.is_none() {
@@ -798,6 +888,8 @@ fn leader_ghost_place(setup: &super::RideSetup, session: &mut ssx_physics::sessi
     }
 }
 
+/// A Global Event ride's `GhostSpawner` (`ssx_physics::session::bots::spawner`) on its race of none
+/// ([`leader_ghost_place`]'s, else one of its own), the characters' game objects its pool search reads.
 fn spawner_place(setup: &super::RideSetup, session: &mut ssx_physics::session::Session) {
     use ssx_physics::session::bots::BotRace;
     let objects = match ssx_assets::ghosts::character_game_objects(&setup.big_root) {
@@ -813,20 +905,34 @@ fn spawner_place(setup: &super::RideSetup, session: &mut ssx_physics::session::S
     info!("spawner: the Global Event ride's racers' pool (4 entries) for its racers and streamed players");
 }
 
+/// Whether the ride's start runs `GameMode_StartDrop`'s part (`ssx_physics::session::bots::start_drop_runs`): in the
+/// launch's game mode 0, 1 or 2, not in a Global Event's (3); a ride without a front end (the viewer's, which rides no
+/// Global Event) runs it.
 fn start_drop_runs(game_mode: Option<i64>) -> bool {
     game_mode.is_none_or(ssx_physics::session::bots::start_drop_runs)
 }
 
+/// Whether the start builds the drop's event's rival racers (`BotRace::for_event`, which requests the type's,
+/// `start_drop_racers`): an event of a type, outside a live session (whose racers are `live_rivals`), in a ride that
+/// runs `GameMode_StartDrop` ([`start_drop_runs`]).
 fn builds_event_racers(game_mode: Option<i64>, live: bool, event_type: Option<EventType>) -> bool {
     !live && event_type.is_some() && start_drop_runs(game_mode)
 }
 
+/// Whether the start hands the drop screen's request (UI value 0x85: the own ghost's slot or a picked friend's row) to
+/// the race: `GameMode_BuildExploreGhostRequests` 0x82480840 hands it to the request list first, and it runs for the
+/// event types 6 / 2 alone (`GameMode_StartDrop` 0x82483248, 0x82483368…0x8248339C), not in TU2's Freeride
+/// (0x8244C19C), and not in a ride that runs no `GameMode_StartDrop` ([`start_drop_runs`]).
 fn hands_explore_request(game_mode: Option<i64>, free_ride: bool, event_type: Option<EventType>) -> bool {
     use ssx_physics::session::bots::{StartDropRacers, start_drop_racers};
     start_drop_runs(game_mode)
         && event_type.is_some_and(|t| start_drop_racers(t, free_ride) == StartDropRacers::ExploreGhosts)
 }
 
+/// The ride's tombstones at its start (`ssx_physics::session::tombstones`, `events.md` §13): a connected ride's
+/// (`online`) the online manager's pool and its level load's entities, then `GameMode_StartDrop`'s records of `def`
+/// (0x824800F8, with the player's `own`); another ride's those records alone. A ride that runs no `GameMode_StartDrop`
+/// (`start_drop` false, [`start_drop_runs`]) adds none of them: a connected one keeps the pool and the entities.
 fn start_tombstones(
     def: Option<&EventDef>,
     start_drop: bool,
@@ -841,6 +947,7 @@ fn start_tombstones(
     }
 }
 
+/// The game mode is Explore (0): the launch's (the front end's flow manager), else the event's name's.
 fn explore_game_mode(game_mode: Option<i64>, def: Option<&ssx_physics::event::EventDef>) -> bool {
     match game_mode {
         Some(m) => m == 0,
@@ -850,6 +957,8 @@ fn explore_game_mode(game_mode: Option<i64>, def: Option<&ssx_physics::event::Ev
     }
 }
 
+/// A live session's racers: no bots; the event's explore ghosts when the server keeps them (`ghosts = on`, the event
+/// types 6 / 2, `explore_requests`); the live racers join later.
 fn live_rivals(
     big_root: &std::path::Path,
     level: ssx_physics::session::bots::RacerLevel,
@@ -885,6 +994,8 @@ fn live_rivals(
     }
 }
 
+/// Where the ride's racers stand before the race (`ssx_physics::session::bots::RacerLevel`): the setup's vault track,
+/// its drop's start list in the world.
 fn racer_level(setup: &super::RideSetup) -> ssx_physics::session::bots::RacerLevel<'_> {
     ssx_physics::session::bots::RacerLevel {
         track: setup.vault_track.as_deref(),
@@ -893,11 +1004,14 @@ fn racer_level(setup: &super::RideSetup) -> ssx_physics::session::bots::RacerLev
     }
 }
 
+/// `UI_DropReqEquipment` value of a gear name (`survival.md` §2).
 fn required_value(name: &str) -> Option<u32> {
     let names = ["wingsuit", "iceaxe", "oxygen", "thermal", "armour", "headlamp", "goggles"];
     names.iter().position(|n| n.eq_ignore_ascii_case(name)).map(|i| i as u32)
 }
 
+/// The rider at the level start (`ssx_physics::levelstart`) at the start locator, waiting in the ready loop for GO;
+/// with the event's heli intro in its ready loop (`ssx_physics::nis::level_start`).
 pub(super) fn level_start(
     world: &PhysicsWorld,
     (at, heading): (Vec3, Vec3),
@@ -905,11 +1019,15 @@ pub(super) fn level_start(
 ) -> Option<RiderState> {
     let q = ssx_physics::spawn::level_start_orientation(world, at, heading);
     match intro {
+        // a level start in the sky: the ground state from the terrain below
         Some(i) => ssx_physics::nis::level_start_or_below(world, at, q, i.clone()),
         None => RiderState::level_start(world, at, q),
     }
 }
 
+/// The rider walks with the women's strides on foot (`rider.onFoot`, `ssx_physics::foot`): the disc's riders Alex,
+/// Elise, Kaori and Zoe by their bundles' names (`alex.cba` …); every other rider, a package's by the disc rider it
+/// stands in for, takes the men's.
 // PORT(choice): the disc's 15 rider bundles (alex, dragonfly, eddie, elise, griff, kaori, mac, moby, psymon, red, tane,
 // travis, tyler, wizard, zoe) and the executable carry no gender field (its one "FEMALE" string is the online
 // account's), and SSX 2012 has no rider on foot whose strides would differ. The four are the contributor's list (pull
@@ -918,6 +1036,8 @@ fn takes_womens_strides(character: &str) -> bool {
     matches!(character, "alex" | "elise" | "kaori" | "zoe")
 }
 
+/// The equipped pulse goggles' post-FX preset (`PostFxFromGear` 0x82932248: the item's `equipment_description`
+/// `post_fx_key`; `post-fog-sky.md` §13): its key, layer and post-FX state, `None` without the item or its preset.
 fn goggles_preset(
     big_root: &std::path::Path,
     character: &str,
@@ -947,6 +1067,12 @@ fn goggles_preset(
     Some(ssx_physics::survival::GogglesPreset { key, layer: preset.layer.clone(), state: PostFxState::of(&preset) })
 }
 
+/// Where the terrain streaming measures from at the level's load: the drop's +0x110, which
+/// `Drop_ReadLocatorTransforms` (0x82923D50, store 0x82923E70) fills with slot 0's position of the drop's start
+/// locator (object 0x13434084, `Drop_ProcessLoadedSceneInstances` 0x829241C8) and `Drop_DefaultLocatorTransforms`
+/// (0x82923C10) with the origin when the drop has no start; the level's load (0x823FE980, rerun by every restart) and
+/// the survive loop (0x823FC928, message 0x78669743) make the streamer its own provider at that position. Slot 0 for
+/// every player of a session, whatever slot it starts in.
 fn stream_start(world: &PhysicsWorld, drop_key: Option<u32>, spawn: Vec3) -> Vec3 {
     match drop_key {
         Some(key) => {
@@ -965,10 +1091,14 @@ mod tests {
 
     use super::{builds_event_racers, hands_explore_request, start_drop_runs, start_tombstones};
 
+    /// Every `UI_EventType`, 0 TrickScore … 8 FreeRide.
     fn event_types() -> impl Iterator<Item = EventType> {
         (0..=8).map(|v| EventType::from_raw(v).expect("a UI_EventType"))
     }
 
+    /// A Global Event's ride (game mode 3) runs no `GameMode_StartDrop` (its object's slot +0x2C is `startCompeting`
+    /// 0x8242F050): the drop's event of type 1, 7, 6 or 2 gets none of its racers and no explore request; the modes 0,
+    /// 1 and 2 (and a ride without a front end) keep the type's, as before.
     #[test]
     fn a_global_event_ride_builds_none_of_the_drop_s_racers() {
         use EventType::*;
@@ -992,6 +1122,7 @@ mod tests {
         assert!(start_drop_runs(None) && !start_drop_runs(Some(3)));
     }
 
+    /// A survive event whose two rows end on the first lap.
     fn survive() -> EventDef {
         let row = |score, at: [f32; 3]| Rival {
             starting_idx: 0,
@@ -1024,6 +1155,9 @@ mod tests {
         }
     }
 
+    /// `GameMode_StartDrop`'s records (0x824800F8, the only caller of `TombstoneMgr_Add` 0x82440478) are the drop's
+    /// rows and the player's own: a Global Event's ride adds none of them, a connected one keeping the online manager's
+    /// pool and its entities; the other modes add them as before.
     #[test]
     fn a_global_event_ride_adds_none_of_the_drop_s_records() {
         let def = survive();

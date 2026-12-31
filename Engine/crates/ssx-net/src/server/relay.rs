@@ -1,3 +1,11 @@
+//! The pose relay (`multiplayer.md` §5.3, §5.5): every sample a rider sends is decoded strictly, checked against the
+//! rate, the server's tick and the plausibility rules that need no disc (`ssx_gameplay::pose_rules`), sequenced by its
+//! tick and its warp epoch, and sent to every other rider of its instance (a room besides the lobby) at the receiver's
+//! rate tier for the distance between the two (`ssx_gameplay::tiers`), with the tier's priority. With an instance, a
+//! sample is relayed once its rider's look has come, to the riders whose level is up (`Loaded`, `Ready`): a client
+//! draws a rider only with its look, and reads samples only in its level.
+// Docs/architecture/network.md §6, net-protocol.md §12, §13
+
 use core::time::Duration;
 use std::collections::HashMap;
 
@@ -15,6 +23,8 @@ use super::{Lobby, ServerStats};
 use crate::limits::{MAX_POSES_PER_SECOND, POSE_BURST, POSE_TICK_WINDOW};
 use crate::protocol::{PoseChannel, Wire};
 
+/// A connected rider: its number, its newest relayed sample (`RiderTrack`), its rate budget; the script orders its
+/// client is to answer (world modworld1).
 #[derive(Component, Clone, Debug)]
 #[require(super::world::Answering)]
 pub struct RiderLink {
@@ -37,14 +47,18 @@ impl RiderLink {
         self.track.newest_tick()
     }
 
+    /// The trajectory point of the rider's newest relayed sample.
     pub fn position(&self) -> Option<[f32; 3]> {
         self.track.position()
     }
 
+    /// The rider left its level (protocol 4's `LevelLeft`): its next level's samples begin a new run (their warp epoch
+    /// and position start over), so the newest sample of the last level is forgotten.
     pub(super) fn restart_track(&mut self) {
         self.track = RiderTrack::default();
     }
 
+    /// Refills the budget for the time since the last refill; takes one sample from it if there is one.
     fn spend(&mut self, now: Duration) -> bool {
         if let Some(then) = self.refilled {
             let gained = now.saturating_sub(then).as_secs_f64() * f64::from(MAX_POSES_PER_SECOND);
@@ -60,11 +74,14 @@ impl RiderLink {
     }
 }
 
+/// Per sender and receiver (rider numbers), the sender's progress a sample is next due at ([`Decimator`]); a rider's entries go with
+/// its link.
 #[derive(Resource, Default)]
 pub(super) struct RelayState {
     decimators: HashMap<(u16, u16), Decimator>,
 }
 
+/// The relay's interval per tier (`ssx_gameplay::tiers::TierRates`; the default unless a measurement sets another).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct RelayRates(pub TierRates);
 
@@ -82,8 +99,10 @@ type Riders<'a> = (
     (Option<&'a Rooms>, Option<&'a super::time::LinkTime>),
 );
 
+/// A connected rider the server is not ending.
 type Active = (With<ClientOf>, With<Connected>, Without<Kicked>, Without<Leaving>);
 
+/// The samples of a link that is being ended are dropped (lightyear would otherwise warn of unread messages).
 pub(super) fn drop_leaving(mut leaving: Query<&mut MessageReceiver<Wire<NetPose>>, With<Leaving>>) {
     for mut receiver in &mut leaving {
         receiver.receive().for_each(drop);
@@ -101,8 +120,10 @@ fn rule(v: Violation) -> KickReason {
     }
 }
 
+/// A link's rider number, newest point and instance rooms.
 type LinkPlace = (Entity, u16, Option<[f32; 3]>, Vec<lightyear::prelude::RoomId>);
 
+/// The tier slot of [`ServerStats::poses_by_tier`].
 fn tier_index(t: Tier) -> usize {
     match t {
         Tier::Near => 0,
@@ -111,10 +132,13 @@ fn tier_index(t: Tier) -> usize {
     }
 }
 
+/// Whether a rider's samples go out (`sends`) and come in (`takes`) by its progress and part in its instance
+/// (`ssx_gameplay::instance::Instance::relay_roles`); without instances (the tests' rooms) every rider's do.
 fn relay_roles(instances: Option<&Instances>, rider: u16) -> (bool, bool) {
     instances.map_or((true, true), |i| i.relay_roles(rider))
 }
 
+/// The places of a round's riders in its standings (by rider number), for the near tier of neighbours.
 fn places(instances: Option<&Instances>) -> HashMap<u16, (u16, usize)> {
     let mut out = HashMap::new();
     for s in instances.iter().flat_map(|i| &i.list) {
@@ -125,6 +149,7 @@ fn places(instances: Option<&Instances>) -> HashMap<u16, (u16, usize)> {
     out
 }
 
+/// The relay's view of the world besides the links.
 #[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct RelayWorld<'w> {
     timeline: Res<'w, LocalTimeline>,
@@ -133,6 +158,7 @@ pub(super) struct RelayWorld<'w> {
     lobby: Res<'w, Lobby>,
     instances: Option<Res<'w, Instances>>,
     rates: Option<Res<'w, RelayRates>>,
+    /// The validation's inbox (protocol 6): every sample the relay takes, relayed or not.
     validation: Option<ResMut<'w, super::validation::ValidationInbox>>,
 }
 
@@ -151,6 +177,10 @@ pub(super) fn relay(
     let mut accepted: Vec<(Entity, RelayedPose)> = Vec::new();
     for (entity, mut link, receiver, _, (_, link_time)) in &mut riders {
         let Some(mut receiver) = receiver else { continue };
+        // the stamps may lead the server's tick by the ticks it lost since the link connected (its stalls; the
+        // client's estimate of the server's time runs on with real time through them); the view time (protocol 8)
+        // its stamp by them too — it is the estimate without the estimate's corrections — and either way by the clocks'
+        // rates since the link connected
         let lost = server_time.lost_since(link_time).ceil().min(f64::from(u32::MAX)) as u32;
         let rates = link_time
             .zip(time.last_update())
@@ -196,6 +226,7 @@ pub(super) fn relay(
     if accepted.is_empty() {
         return;
     }
+    // each link's rider, newest point and instance rooms (the lobby is everyone's: it carries no samples)
     let links: Vec<LinkPlace> = riders
         .iter()
         .map(|(e, link, _, _, (rooms, _))| {
@@ -204,6 +235,8 @@ pub(super) fn relay(
         })
         .collect();
     let find = |e: Entity| links.iter().find(|l| l.0 == e);
+    // the riders just ahead and behind in a round's standings take the near tier whatever their distance
+    // (`multiplayer.md` §5.5: the standings' neighbours ride the same race)
     let places = places(instances);
     let neighbours = |a: u16, b: u16| match (places.get(&a), places.get(&b)) {
         (Some((ia, pa)), Some((ib, pb))) => ia == ib && pa.abs_diff(*pb) == 1,
@@ -220,7 +253,9 @@ pub(super) fn relay(
             }
             // PORT(choice): a spectator gets every rider at the near tier's rate: its own rider waits at the start, so
             // the distance from it says nothing about what its camera sees (400 m down the slope the watched rider came
-            // at the far tier's 2.86 Hz), and the server is not told whom it watches. The original has no spectator.
+            // at the far tier's 2.86 Hz), and the server is not told whom it watches. It costs no more than a round's
+            // start already does, where all `n` players ride within 150 m of each other: n·(n − 1) pairs at the near
+            // rate then, riders × spectators of the same n players here. The original has no spectator.
             let near = neighbours(*from_rider, *to_rider) || instances.is_some_and(|i| i.spectates(*to_rider));
             let tier = if near { Tier::Near } else { Tier::at(to_at.map(|p| distance(at, p))) };
             let decimator = state.decimators.entry((*from_rider, *to_rider)).or_default();

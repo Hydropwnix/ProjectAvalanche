@@ -43,7 +43,7 @@ pub fn register(app: &mut App) {
     app.set_error_handler(errors::handler);
     app.add_plugins(ssx_net::NetClientPlugin);
     app.init_resource::<send::Sent>().init_resource::<round::Rounds>().init_resource::<racers::ViewMaps>();
-    app.init_resource::<choice::Choice>();
+    app.init_resource::<choice::Choice>().init_resource::<choice::Level>();
     app.init_resource::<world::WorldOrders>();
     // while the session lasts (the shell removes `LiveSession` once its end is shown)
     fn live(a: Option<Res<LiveSession>>, b: Option<Res<session::NetSession>>) -> bool {
@@ -69,7 +69,7 @@ pub fn register(app: &mut App) {
             .after(ssx_net::NetSystems::Receive)
             .run_if(live),
     );
-    app.add_systems(Update, (chat::keys, spectate::keys).run_if(live));
+    app.add_systems(Update, (chat::keys, spectate::keys, choice::level).run_if(live));
     app.add_systems(Update, spectate::focus.before(ssx_bevy_world::camera::spectator::drive).run_if(live));
     app.init_resource::<ssx_bevy_world::camera::spectator::Spectator>().add_systems(Update, spectate::release);
     // Discord Rich Presence (round drp1): the round as the presence reads it, after the shell's frame
@@ -136,6 +136,7 @@ fn start(world: &mut World, spec: Result<session::JoinSpec, (String, String)>) {
     world.insert_resource(send::Sent::default());
     world.insert_resource(round::Rounds::default());
     world.insert_resource(choice::Choice::default());
+    world.insert_resource(choice::Level::default());
     let (origin, made) = match spec {
         Ok(spec) => {
             let origin = spec.origin;

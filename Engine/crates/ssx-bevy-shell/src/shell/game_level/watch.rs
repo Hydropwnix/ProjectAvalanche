@@ -1,9 +1,11 @@
 // PORT(choice): a Global Event's watcher in the level (`ssx_ui::game::liveevents::watch`). The console's game has no
 // spectator. The watcher's own rider waits at the level start, held as a network round holds one; the spectator's
 // camera (`ssx_bevy_world::camera::spectator`) goes to the event's riders, which are the BigWorld session's records, or
-// to one of the event's three best ghosts, picked in the spectator's list (`game_mode::spectator::list`) alone, played through the level's one leader-ghost racer on a clock of its own.
+// to one of the event's three best ghosts, picked in the spectator's list (`game_mode::spectator::list`) alone, played
+// through the level's one leader-ghost racer on a clock of its own.
 
 use bevy::prelude::*;
+use ssx_assets::ghosts::GhostPose;
 use ssx_physics::session::bots::GHOST_TYPE_LIVE_EVENT;
 use ssx_physics::session::bots::spawner::Holder;
 use ssx_ridernet_proto::EntityId;
@@ -15,75 +17,68 @@ use ssx_ui::game::liveevents::bigworld::records::FLAG_STREAMED;
 use super::LevelGame;
 use crate::shell::game_mode::GameUiRes;
 use crate::shell::game_mode::spectator::Listed;
-use ssx_bevy_world::camera::chase::{SpectateTarget, spectate_inputs_at};
+use ssx_bevy_world::camera::chase::{Followed, SpectateTarget, spectate_inputs, upright};
 use ssx_bevy_world::camera::spectator::{Source, Spectator, View};
 use ssx_bevy_world::ride::Ride;
 use ssx_bevy_world::ride::live::StartGate;
 
-const GHOST_IDS: u16 = 60_001;
-
+/// The rider watched, by its record's key, or the recorded run, by its ghost.
 #[derive(Clone, Debug, PartialEq)]
 enum Who {
     Rider(u32),
     Ghost(ContentId),
 }
 
+/// The watcher's state in the level.
 #[derive(Resource, Default)]
 pub(super) struct Watching {
     who: Option<Who>,
+    /// The run asked for, whose racer is in the level (or loading).
     ghost: Option<ContentId>,
+    /// The picked ghost's name: it is watched on when a better run takes its place among the three.
     ghost_name: String,
+    /// The drop's objective message, kept for a watcher who rides.
     message: Option<ssx_physics::objectives::DropMessage>,
-}
-
-struct Seen {
-    position: Vec3,
-    velocity: Vec3,
-    in_air: bool,
-    up: Vec3,
 }
 
 fn is_ghost(b: &ssx_physics::session::bots::Bot, id: ContentId) -> bool {
     b.request.ghost_type == GHOST_TYPE_LIVE_EVENT && b.request.ghost_id == id.get()
 }
 
-fn seen(ride: &Ride, who: &Who) -> Option<Seen> {
+/// The pose block of the rider or the run watched as the ride's newest step left it, with its own velocity (a run's at
+/// the watcher's rate). A block of a hostile sender with a place or a velocity that is not finite is none.
+fn seen(ride: &Ride, who: &Who) -> Option<GhostPose> {
     let race = ride.session.bots.as_ref()?;
-    let seen = match who {
+    let block = match who {
         Who::Rider(key) => {
             let sp = race.spawner.as_ref()?;
-            let pose = sp.entries.get(sp.entry_of(Holder::Record(*key))?)?.pose()?;
-            let [x, y, z, w] = pose.trajectory_rotation;
-            Seen {
-                position: Vec3::from_array(pose.trajectory_position),
-                velocity: Vec3::from_array(pose.velocity),
-                in_air: pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0,
-                up: Quat::from_xyzw(x, y, z, w).normalize() * Vec3::Y,
-            }
+            sp.entries.get(sp.entry_of(Holder::Record(*key))?)?.recorded_pose()?
         }
         Who::Ghost(id) => {
-            let b = race.bots.iter().find(|b| is_ghost(b, *id) && b.pose.is_some())?;
-            Seen { position: b.position, velocity: b.velocity * race.watch_rate, in_air: b.in_air, up: Vec3::Y }
+            let block = race.bots.iter().find(|b| is_ghost(b, *id))?.recorded_pose()?;
+            GhostPose { velocity: block.velocity.map(|v| v * race.watch_rate), ..block }
         }
     };
-    Some(seen).filter(|s| s.position.is_finite() && s.velocity.is_finite())
+    let finite = |v: &[f32; 3]| v.iter().all(|x| x.is_finite());
+    (finite(&block.trajectory_position) && finite(&block.velocity)).then_some(block)
 }
 
+/// What the cameras go by, as of the ride's newest step.
 fn aim(ride: &Ride, who: Option<&Who>, spectator: &mut Spectator) -> SpectateTarget {
-    let seen = who.and_then(|w| seen(ride, w));
-    spectator.stepped(ride.steps, seen.as_ref().map(|s| s.position));
+    let block = who.and_then(|w| seen(ride, w));
+    let place = |b: &GhostPose| Vec3::from_array(b.trajectory_position);
+    spectator.stepped(ride.steps, block.as_ref().map(place));
     let id = who.map(|w| match w {
-        Who::Rider(key) => (key % u32::from(GHOST_IDS - 1)) as u16,
-        Who::Ghost(id) => GHOST_IDS + (id.get().unsigned_abs() % 5_000) as u16,
+        Who::Rider(key) => Followed::Record(*key),
+        Who::Ghost(id) => Followed::Run(id.get()),
     });
-    let inputs = seen.map(|s| {
-        let mut inputs = spectate_inputs_at(s.position, s.velocity, s.in_air, ride.back_press);
-        inputs.target_up = s.up;
-        inputs
-    });
+    // (Back is the watcher's list: it switches no camera type, as in a session, `ssx_bevy_net::spectate`)
+    let inputs = block.map(|b| spectate_inputs(place(&b), upright(b.trajectory_rotation), Some(&b), false, false));
     SpectateTarget { rider: inputs.as_ref().and(id), inputs }
 }
 
+/// After each of the ride's steps, before the chase camera's: a frame can hold several steps or none, and the camera
+/// takes the rider of its own step.
 pub(super) fn step(
     ride: Option<Res<Ride>>,
     mut spectator: ResMut<Spectator>,
@@ -95,6 +90,8 @@ pub(super) fn step(
     }
 }
 
+/// The rider `step` further in the ring of the event's riders, from the one watched; the first where none is, or the one
+/// watched left (a run is no rider of the list).
 fn cycle(list: &[(Who, String)], at: Option<&Who>, step: i32) -> Option<usize> {
     if list.is_empty() {
         return None;
@@ -106,7 +103,8 @@ fn cycle(list: &[(Who, String)], at: Option<&Who>, step: i32) -> Option<usize> {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Every frame: the watching begun and ended, the rider or the run chosen, the run's racer asked for and played, what the
+/// cameras, the service and the spawner go by, and the spectator's card.
 pub(super) fn frame(
     ride: Option<ResMut<Ride>>,
     ui: Option<ResMut<GameUiRes>>,
@@ -149,6 +147,7 @@ pub(super) fn frame(
         spectator.set(Source::LiveEvent, true);
     }
     ride.stream_with_camera = true;
+    // the drop's objective message waits for the start that a watcher's ride never has: not shown
     let message = std::mem::take(&mut ride.session.event.setup.message);
     state.message.get_or_insert(message);
     if let Some(t) = ride.session.tutorial.as_mut() {
@@ -160,6 +159,7 @@ pub(super) fn frame(
             let _ = i.hold_for_round();
         }
     }
+    // the riders the service tells of, in the order of their records' keys
     let list: Vec<(Who, String)> = (live.bigworld.owner.records().iter())
         .filter(|r| r.flags & FLAG_STREAMED != 0)
         .map(|r| (Who::Rider(r.key), String::from_utf8_lossy(&r.name).into_owned()))
@@ -203,6 +203,7 @@ pub(super) fn frame(
         Some(Who::Rider(key)) => live.bigworld.owner.record(key).map(|r| Vec3::from_array(r.position)),
         _ => None,
     };
+    // the ghost asked for when one is watched, and given back when not
     let wanted = match who {
         Some(Who::Ghost(id)) => Some(id),
         _ => None,
@@ -222,11 +223,15 @@ pub(super) fn frame(
     let ride = &mut *ride;
     let held = ride.state.start.as_ref().and_then(|l| l.intro.as_ref()).is_some_and(|i| i.held());
     if let (Some(Who::Ghost(id)), Some(race)) = (&who, ride.session.bots.as_mut()) {
+        // (its recording played out: from its start again)
         let again = spectator.ghost.get_or_insert_default().take_again();
         if race.bots.iter().any(|b| is_ghost(b, *id) && (again || b.removed || !race.watching_ghosts())) {
             race.watch_ghosts(true);
         }
+        // (the pause menu stops a recording; the riders of the event ride on)
         race.watch_rate = if menu { 0.0 } else { spectator.ghost.map_or(1.0, |p| p.rate()) };
+        // a start without a ready loop holds the whole ride step, the racers with it: the watched ghost's recording
+        // goes on by the frame's time
         if held {
             let dt = time.delta_secs().min(0.1);
             race.step(&mut ride.state, false, dt, dt, 0.0);
@@ -237,6 +242,7 @@ pub(super) fn frame(
     let target = aim(ride, who.as_ref(), &mut spectator);
     let at = target.inputs.as_ref().map(|i| i.target_pos).or(record_at);
     commands.insert_resource(target);
+    // where the service and the spawner measure from: the watched rider, or the free camera
     let from = match (spectator.view, spectator.eye, at) {
         (View::Free, Some(eye), _) => eye,
         (_, _, Some(at)) => at,
@@ -262,6 +268,8 @@ fn rider_name(ui: &ssx_ui::game::GameUi, word: u32) -> Option<String> {
     riders.iter().find(|r| r.key == word).map(|r| r.display_name.clone())
 }
 
+/// The list's rows: the event's three best, and its riders now, each with a place and a result where the service told
+/// them (it does of the three best and of the rider watched).
 fn listed(ui: &mut ssx_ui::game::GameUi, riders: &[(Who, String)], watched: Option<Pick>) -> Listed {
     let live = &ui.live_events;
     let measure = live.record.as_ref().map_or(Measure::Time, |r| Measure::of_score(r.score));
@@ -295,6 +303,7 @@ fn listed(ui: &mut ssx_ui::game::GameUi, riders: &[(Who, String)], watched: Opti
     Listed { top: Some(top.collect()), players, measure, watched }
 }
 
+/// The card of the rider or the ghost watched; the service's answer has the place and the best result of either.
 fn viewing(ui: &mut ssx_ui::game::GameUi, who: Option<&Who>, name: Option<String>, ended: bool) -> Viewing {
     let live = &mut ui.live_events;
     let record = match who {
@@ -322,6 +331,7 @@ fn viewing(ui: &mut ssx_ui::game::GameUi, who: Option<&Who>, name: Option<String
 
 impl LevelGame {
     fn watch_ghost(&mut self, ride: &mut Ride, ui: &mut ssx_ui::game::GameUi, ghost: ContentId, name: String) {
+        // (one of the level's own requests is the leader's hologram: the watched ghost takes its place)
         if let Some(race) = ride.session.bots.as_mut() {
             race.reserve_leader_ghost();
         }

@@ -14,6 +14,12 @@ pub mod utils;
 // Project Avalanche patch T25: how the Windows.Gaming.Input backend reads a controller (its tests run everywhere).
 #[cfg(any(all(target_os = "windows", feature = "wgi"), test))]
 mod wgi_reading;
+// Project Avalanche patch T31: the gamepads the Windows backend reads through SDL, and which source offers a gamepad
+// both can see (their tests run everywhere).
+#[cfg(any(all(target_os = "windows", feature = "wgi"), test))]
+mod sdl_arbiter;
+#[cfg(any(all(target_os = "windows", feature = "wgi"), test))]
+mod sdl_pads;
 
 /// True, if Y axis of sticks commonly points downwards.
 pub const IS_Y_AXIS_REVERSED: bool = platform::IS_Y_AXIS_REVERSED;
@@ -108,7 +114,18 @@ pub struct Gilrs {
 
 impl Gilrs {
     pub fn new() -> Result<Self, Error> {
-        let inner = platform::Gilrs::new().map_err(|e| match e {
+        Self::started(platform::Gilrs::new())
+    }
+
+    /// Project Avalanche patch T31: as [`Gilrs::new`], and the gamepads `excluded` names (by vendor and product) are
+    /// not opened through SDL. Windows.Gaming.Input still lists them: who asked for it drops them (gilrs patch T26).
+    #[cfg(all(target_os = "windows", feature = "wgi"))]
+    pub fn excluding(excluded: &dyn Fn(u16, u16) -> bool) -> Result<Self, Error> {
+        Self::started(platform::Gilrs::excluding(excluded))
+    }
+
+    fn started(inner: Result<platform::Gilrs, PlatformError>) -> Result<Self, Error> {
+        let inner = inner.map_err(|e| match e {
             PlatformError::NotImplemented(inner) => Error::NotImplemented(Gilrs { inner }),
             PlatformError::Other(e) => Error::Other(e),
         })?;

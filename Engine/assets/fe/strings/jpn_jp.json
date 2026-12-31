@@ -198,5 +198,12 @@
   "TXT_AVA_SHARE_EVENT": "イベントを共有",
   "TXT_AVA_SHARE_COPIED": "リンクをコピーしました。好きな場所に貼り付けてください。",
   "TXT_AVA_SHARE_NOT_COPIED": "リンクをコピーできませんでした。リンクはこちらです。",
-  "TXT_AVA_SHARE_FAILED": "このイベントのリンクを取得できませんでした。少し待ってからもう一度お試しください。"
+  "TXT_AVA_SHARE_FAILED": "このイベントのリンクを取得できませんでした。少し待ってからもう一度お試しください。",
+  "TXT_AVA_SPECTATE_WATCH": "観戦する",
+  "TXT_AVA_SPECTATE_TITLE": "観戦",
+  "TXT_AVA_SPECTATE_GIVE_UP": "今の滑走をやめて観戦しますか？",
+  "TXT_AVA_SPECTATE_FEE": "このイベントへの参加には%1sクレジットかかります。参加しますか？",
+  "TXT_AVA_SPECTATE_TOO_POOR": "このイベントへの参加には%1sクレジット必要です。クレジットが足りません。",
+  "TXT_AVA_SPECTATE_REFUSED": "今はこのイベントを観戦できません。引き続き参加中です。",
+  "TXT_AVA_SPECTATE_NO_ENTRY": "今はこのイベントに参加できません。引き続き観戦中です。"
 }

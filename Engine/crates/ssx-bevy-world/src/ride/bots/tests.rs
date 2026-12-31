@@ -21,6 +21,14 @@ fn the_own_ghost_fades_out_on_the_player() {
 }
 
 #[test]
+fn a_spectator_sees_the_streamed_riders_while_its_own_intro_plays() {
+    let intro = RacerAlphaInputs { world_render_disabled: true, explore: true, ..RacerAlphaInputs::default() };
+    assert_eq!(racer_alpha(2, 0.6, intro, false, 0), 0.0);
+    assert_eq!(racer_alpha(2, 0.6, RacerAlphaInputs::default(), false, 0), 0.0, "the gate alone");
+    assert_eq!(racer_alpha(2, 0.6, WATCHER_INPUTS, false, 0), 0.6, "its fade is left");
+}
+
+#[test]
 fn an_outnumbered_explore_ghost_fades_far_away_and_off_screen() {
     let mut f = HoloFade::activated(true);
     f.update(2, 1.0, 9025.0 + 487.5, true, |_| 0.0);

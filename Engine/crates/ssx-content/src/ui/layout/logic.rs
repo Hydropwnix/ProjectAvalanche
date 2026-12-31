@@ -1,3 +1,8 @@
+//! A layout's logic: what the native view class (`crate::game::port::view`) does with the movie — the data it
+//! subscribes, the texts and menus it binds to that data, the panels it sizes, the button callouts it shows and what
+//! each pad input does. Declarative only: names checked against the layout, no code. Port feature, not in the
+//! original (`Docs/research/ui.md` §24).
+
 use std::collections::HashSet;
 
 use super::format::{ChildKind, Layout, SymbolDef};
@@ -5,6 +10,7 @@ use super::json::{Node, Pos};
 use super::read::Cx;
 use super::{LayoutError, limits};
 
+/// `ux.input.InputManager.INPUT_PRIORITY_*` (`ux/classloader.gfx`).
 pub const PRIORITIES: &[(&str, &str)] = &[
     ("default", "INPUT_PRIORITY_DEFAULT"),
     ("medium", "INPUT_PRIORITY_MEDIUM"),
@@ -13,6 +19,10 @@ pub const PRIORITIES: &[(&str, &str)] = &[
     ("popup", "INPUT_PRIORITY_POPUP"),
 ];
 
+/// The pad inputs a layout can map: `ux.input.InputCode` members (presses; the `_U` releases are not mapped), and
+/// `ADVANCE` / `BACK`, the platform's codes from `utility.ViewUtil.GetAdvanceInputCode` / `GetBackInputCode`. `RAS`
+/// (the right stick's click, `BASE_BUTTON + 16`) is no key of the game's controller map: the shell posts it only for a
+/// port screen that maps it.
 pub const KEYS: &[&str] = &[
     "ADVANCE",
     "BACK",
@@ -37,6 +47,7 @@ pub const KEYS: &[&str] = &[
     "RAS",
 ];
 
+/// `components.ButtonCallout.CALLOUT_*` icons a callout bar can show.
 pub const ICONS: &[&str] = &[
     "CALLOUT_FACE_BUTTON_PRIMARY",
     "CALLOUT_FACE_BUTTON_SECONDARY",
@@ -59,6 +70,8 @@ pub const ICONS: &[&str] = &[
     "CALLOUT_BACK",
 ];
 
+/// The glyphs an own cell's `glyphs` show (round `modinput1`): the callout bar's icons, the left stick's click and
+/// the D-pad's four directions (`components.ButtonCallout`'s constants, `classloader.gfx`): a pad button each.
 pub const CELL_ICONS: &[&str] = &[
     "CALLOUT_FACE_BUTTON_PRIMARY",
     "CALLOUT_FACE_BUTTON_SECONDARY",
@@ -78,6 +91,7 @@ pub const CELL_ICONS: &[&str] = &[
     "CALLOUT_DPAD_RIGHT",
 ];
 
+/// `gameData.AudioActions` members a layout's input can play (`classloader.gfx`).
 pub const SOUNDS: &[&str] = &[
     "eg_ready_select",
     "menu_highlight",
@@ -91,6 +105,7 @@ pub const SOUNDS: &[&str] = &[
     "button_press_reset",
 ];
 
+/// `ssx.UIEvents` members a view can dispatch when it enters (`ssx.StaticDispatcher`, `classloader.gfx`).
 pub const UI_EVENTS: &[&str] = &[
     "ACTIVITY_FEED_OPENED",
     "ACTIVITY_FEED_CLOSED",
@@ -102,15 +117,22 @@ pub const UI_EVENTS: &[&str] = &[
     "FE_DOCK_HIDE",
 ];
 
+/// The class a view's class extends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Base {
+    /// `ux.view.View`.
     #[default]
     View,
+    /// `ssx.FEView` (`classloader.gfx`; it extends `ux.view.View`): a front-end screen that fades while the activity
+    /// feed is open, as the disc's front-end screens (`MainMenu`) do.
     FeView,
+    /// `ssx.FEActivityFeedView` (`classloader.gfx` 0x782d0; it extends `ssx.FEView`): a screen of the activity feed's
+    /// layer that answers the feed's close request, as the disc's `SettingsMenu` (`views/settingsmenu.gfx`).
     ActivityFeedView,
 }
 
 impl Base {
+    /// The class's `_global` path.
     pub fn class(self) -> &'static str {
         match self {
             Base::View => "ux.view.View",
@@ -119,6 +141,7 @@ impl Base {
         }
     }
 
+    /// `ssx.FEView` or a class that extends it (`ClearInputs` is `ssx.FEView`'s).
     pub fn is_fe_view(self) -> bool {
         matches!(self, Base::FeView | Base::ActivityFeedView)
     }
@@ -127,7 +150,10 @@ impl Base {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Logic {
     pub base: Base,
+    /// The `INPUT_PRIORITY_*` member (`SetInputPriority` after the view's `Initialize`); none: the framework's own
+    /// (`MainMenu` sets none).
     pub input_priority: Option<&'static str>,
+    /// View-side data names the view subscribes (`GetProviderManager().AddDataProvider`).
     pub data: Vec<String>,
     pub texts: Vec<TextBinding>,
     pub menus: Vec<MenuDef>,
@@ -136,19 +162,34 @@ pub struct Logic {
     pub billboards: Vec<BillboardDef>,
     pub on_enter: OnEnter,
     pub inputs: Vec<InputDef>,
+    /// A list menu whose window the provider pages (the inventory's protocol, [`PagingDef`]).
     pub paging: Option<PagingDef>,
+    /// `components.DropSelector`s showing a published drop panel as the dock shows its selected drop.
     pub drop_panels: Vec<DropPanelDef>,
+    /// Clips shown or hidden by a published field.
     pub visibles: Vec<VisibleBinding>,
+    /// `components.ButtonCallout`s each showing one controller glyph.
     pub icons: Vec<IconDef>,
+    // operation (net4b)
+    /// `components.ImageLoader`s loading a published field's image path.
     pub images: Vec<ImageBinding>,
+    /// Inputs no entry maps are taken (a modal view) instead of passed on to the views below.
     pub consume_unmapped: bool,
+    /// `components.ScrollBar`s showing where a list's window is.
     pub scrollbars: Vec<ScrollBarDef>,
+    /// The view on a 4:3 display.
     pub sd: Option<SdDef>,
+    /// Clips a published field puts at the stage's other side.
     pub sides: Vec<SideDef>,
     pub drops: Vec<DropDef>,
+    /// Lines stacked upwards from a foot, each as high as its text.
     pub feeds: Vec<FeedDef>,
 }
 
+/// A clip at the left where the layout places it, or at `right` while the field of the published object is true; on a
+/// 4:3 display moved in from either side as the disc's edge clips are (so not in `sd` as well); on a window wider than
+/// 16:9 the left place goes out with the HUD's left panels, `right` stays on the stage. With `"edge": "right"` both
+/// places are at the stage's right: moved in from there on 4:3, on the stage in a wider window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideDef {
     pub pos: Pos,
@@ -157,9 +198,11 @@ pub struct SideDef {
     pub field: String,
     pub left: f32,
     pub right: f32,
+    /// Both places are at the stage's right.
     pub both_right: bool,
 }
 
+/// An instance that stands its data's `field` (a number) below its place in the layout, or right of it (`across`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DropDef {
     pub pos: Pos,
@@ -167,25 +210,42 @@ pub struct DropDef {
     pub data: String,
     pub field: String,
     pub across: bool,
+    /// Its place in the layout, on that axis.
     pub from: f32,
 }
 
+/// Lines over a picture that grow upwards (a chat): the last items of a published array, one per row symbol, each as
+/// high as its text wraps to, the last one's bottom at `bottom` (or at the published number of that name); those that would reach above `bottom` by more than the
+/// published number `height` are left out, the last one never. An item is
+/// `{size, head, body, tail, lines, alpha, strip, bar, foot, top, entry}`: the text's size in points (0: its field's),
+/// HTML before and after a plain text that is cut with an ellipsis where the row would have more than `lines` lines (0:
+/// never), the row's alpha, its strip's (0: none), the name of the one of its `bars` that shows, whether the item belongs
+/// at the foot (without one there, the foot stays empty, so that the lines keep their places when it comes), whether it is
+/// one of the first that stand over the lines and keep their room, and whether it is the line being typed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeedDef {
     pub pos: Pos,
     pub data: String,
     pub items: String,
+    /// The rows' instances, all placements of one symbol of the layout: the last shows the last item.
     pub rows: Vec<String>,
+    /// The row's HTML text field, the rectangle behind it, which gets its size, and those that get its height.
     pub text: String,
     pub strip: String,
     pub bars: Vec<String>,
+    /// The rectangle behind an `entry` item, the line being typed: it gets the row's height.
     pub entry: String,
     pub bottom: f32,
+    /// A row is higher than its text by this.
     pub gap: f32,
+    /// A wrapped line starts this far right of the first one.
     pub hang: f32,
     pub panel: FeedPanel,
 }
 
+/// A feed's panel, behind the rows while the object's `shown` field is true: a placement of a symbol of the layout
+/// whose children `grow` reach down to the panel's end and whose `foot` stands there; its `fill` children have the
+/// object's `panelAlpha`. It ends under the last row; an empty foot is in it unless the object's `bPanelRows` is true.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeedPanel {
     pub target: String,
@@ -193,26 +253,44 @@ pub struct FeedPanel {
     pub grow: Vec<String>,
     pub foot: Vec<String>,
     pub fill: Vec<String>,
+    /// Over the rows and under them.
     pub margin: f32,
 }
 
+/// The view on a 4:3 display (`crate::game::display_class`), at its `Initialize`: the disc's views move their edge
+/// clips 136 stage pixels inward there (`utility.ViewUtil.RepositionIfSD(clip, anchoredLeft)`, which keeps the move
+/// for a window that changes later); a view wider than the 4:3 picture is scaled about the stage's middle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SdDef {
     pub pos: Pos,
+    /// Clips `RepositionIfSD` moves: (target, anchored left).
     pub moves: Vec<(String, bool)>,
+    /// The view's symbol scaled by this about `centre` on a 4:3 display.
     pub scale: Option<f32>,
+    /// The layout's stage's middle.
     pub centre: (f32, f32),
 }
 
+/// A `components.ScrollBar` (`components/ScrollBar.swf`, class `components.ScrollBarImpl`, `classloader.gfx` 0x53abf)
+/// beside a list menu, `SetLength(length)` after the view's `Initialize`. A list that scrolls itself is wired as
+/// `views/globaldrop.gfx` wires its custom events' list (0x0d43…0x0de7): `menu.SetScrollbar(bar)` before the menu's
+/// `Initialize`; the menu then sets the bar up on every change (`components.Menu.SetupScrollbar`). A list whose window
+/// the provider pages (`window`: a published `{total, first}`) is driven as `views/activityfeedtracklisting.gfx` drives
+/// its own (0x17bc…0x19c7): `SetupScrollbar(total, rows)` and `SetPosition` when the total changes, `Next` /
+/// `Previous` (the arrow's pulse) for each step of one row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScrollBarDef {
     pub pos: Pos,
     pub target: String,
+    /// One of the logic's list menus.
     pub menu: String,
     pub length: f32,
+    /// The data object with the provider's window (the menu must be the paging's), else none: the menu scrolls itself.
     pub window: Option<String>,
 }
 
+/// A `components.HUD.BillboardContainer`'s data: `AddBillboardDataProvider(data, symbol)` (the container subscribes
+/// the data itself and attaches `symbol`, one of its own exports, per billboard).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BillboardDef {
     pub pos: Pos,
@@ -221,13 +299,23 @@ pub struct BillboardDef {
     pub symbol: String,
 }
 
+/// The inventory's paging protocol (`views/equipmentinventory.gfx` with the `equipment` provider's
+/// `A_EquipmentInventorySetup` / `A_EquipmentInventoryRequestData`): at its `Initialize` the view tells the provider
+/// the window's rows (`{maxData, unselectableData}`: the rows, and the focus row from which a step moves the window);
+/// the provider publishes the window and its focus, and the view's inputs ask it to move (`action` with a `param`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PagingDef {
     pub pos: Pos,
+    /// One of the logic's list menus.
     pub menu: String,
+    /// The provider's action told the window (`A_…`).
     pub setup: String,
 }
 
+/// A `components.DropSelector` that shows the data object published as `data` as the dock shows the selected drop
+/// (`components.DockFE`, `dockfe.gfx` 0x1d01…0x1d6b): `ePanelType` set to `gameData.FEGameData.PanelType_Square`,
+/// `strIcon` to null, `SetPositionLocked(true)`, `UpdateWithIndicatorDataObject(panel, 0, 0, null)`; a null object
+/// hides it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DropPanelDef {
     pub pos: Pos,
@@ -235,6 +323,7 @@ pub struct DropPanelDef {
     pub data: String,
 }
 
+/// A clip whose `_visible` follows a field of a published data object (its truth).
 #[derive(Clone, Debug, PartialEq)]
 pub struct VisibleBinding {
     pub pos: Pos,
@@ -243,14 +332,21 @@ pub struct VisibleBinding {
     pub field: String,
 }
 
+/// A `components.ButtonCallout` (`components/ButtonCallout.swf`) placed on its own, showing one glyph: after the
+/// view's `Initialize` it gets `SetButtonIcon(icon, STYLE_NORMAL)`, as the disc's views give a lone callout its icon
+/// (classloader.gfx: `mcSelectButtonCallout.SetButtonIcon(CALLOUT_SELECT, STYLE_HUD)`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct IconDef {
     pub pos: Pos,
     pub target: String,
+    /// One of the `CALLOUT_*` icons a callout bar can show.
     pub icon: &'static str,
     pub style: &'static str,
 }
 
+// operation (net4b)
+/// A `components.ImageLoader` showing the image path in a field of a published data object (`LoadImage`, as an own
+/// cell's `images` do; loaded again only when the path changes); an empty path hides it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageBinding {
     pub pos: Pos,
@@ -259,6 +355,8 @@ pub struct ImageBinding {
     pub field: String,
 }
 
+/// What the view does at the end of its `Initialize` (as `MainMenu.Initialize` does): `ClearInputs` (`ssx.FEView`),
+/// an `ssx.UIEvents` event through `ssx.StaticDispatcher`, a front-end sound.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OnEnter {
     pub clear_inputs: bool,
@@ -266,39 +364,40 @@ pub struct OnEnter {
     pub sound: Option<&'static str>,
 }
 
+/// A text field showing a field of a published data object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextBinding {
     pub pos: Pos,
+    /// A dotted instance path from the view symbol to a text child.
     pub target: String,
     pub data: String,
     pub field: String,
+    /// Set through `htmlText` (the field must be an HTML field) instead of `text`.
     pub html: bool,
     pub fit: TextFit,
 }
 
+/// How a bound text keeps inside its field.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum TextFit {
+    /// As the field's settings lay it out (a longer text is cut at the field's edges).
     #[default]
     None,
+    /// `textAutoSize = "shrink"`, the GFx extension the disc's movies set: the text scaled down to the field.
     Shrink,
-    List {
-        items: String,
-        more: String,
-        separator: String,
-    },
+    /// A list in a field: the published field as the head, then as many of `items` (a published array of strings)
+    /// joined by `separator` as the field holds, then `more` (a published text, `%1s` = the items left out) when some
+    /// are left out; the field's laid-out height decides.
+    List { items: String, more: String, separator: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MenuKind {
-    Grid {
-        columns: u32,
-        rows: u32,
-        cell_width: f32,
-        cell_height: f32,
-        spacing_x: f32,
-        spacing_y: f32,
-        wrap: bool,
-    },
+    /// `components.GridMenu`: `Setup(data, index, cell, columns, rows, cell width, cell height, grows right)`.
+    Grid { columns: u32, rows: u32, cell_width: f32, cell_height: f32, spacing_x: f32, spacing_y: f32, wrap: bool },
+    /// `components.ListMenu`: `Setup(data, index, cell, rows, cell width, cell height)`; `panel_gaps` its
+    /// `SetPanelToRowVerticalSpacing(top, bottom)` (the first row's offset, and the rows' panel's margins);
+    /// `use_panel` its `SetUsePanel(true)` (the menu's own panel around its rows, `ListMenu.RedrawPanel`).
     List {
         rows: u32,
         cell_width: f32,
@@ -315,8 +414,10 @@ pub struct MenuDef {
     pub pos: Pos,
     pub target: String,
     pub kind: MenuKind,
+    /// The item list's and the focus index's data names.
     pub data: String,
     pub index: String,
+    /// The layout's cell symbol the menu attaches per cell (`ClipInstancer`, `attachMovie` by its export name).
     pub cell: String,
 }
 
@@ -326,23 +427,32 @@ pub struct PanelDef {
     pub target: String,
     pub width: f32,
     pub height: PanelHeight,
+    /// `SetDimmer(true, percent)`.
     pub dimmer: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelHeight {
     Fixed(f32),
+    /// Around a list menu's rows, sized again whenever its items change (its `SetMenuUpdateCallback`):
+    /// `ListMenu.RedrawPanel`'s rule — rows · cell height + (rows − 1) · spacing + the panel gaps — for the rows shown.
     FitMenu(String),
 }
 
+/// The callout bar's styles: `STYLE_NORMAL` (teal, for a dark panel) and `STYLE_HUD` (white with a glow, over a
+/// landscape: the disc's drop screen, `globaldrop.gfx` 0x101d / 0x10ce).
 pub const CALLOUT_STYLES: &[&str] = &["STYLE_NORMAL", "STYLE_HUD"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CalloutsDef {
     pub pos: Pos,
     pub target: String,
+    /// (`CALLOUT_*` icon, `TXT_*` label key).
     pub buttons: Vec<(&'static str, String)>,
+    /// Per button, a published field that shows it (`None`: always shown): the bar's `AddButton` at its place among
+    /// the shown ones and `RemoveButtonById` as the field turns (the screen's prompts change with what it shows).
     pub shown: Vec<Option<(String, String)>>,
+    /// The buttons' `components.ButtonWithLabel` style, one of [`CALLOUT_STYLES`].
     pub style: &'static str,
 }
 
@@ -360,10 +470,21 @@ pub enum MenuOp {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum InputDo {
+    /// A move of one of the view's menus (its own highlight sounds); `blocked_sound` is played instead of a move the
+    /// menu cannot make (`MainMenu.OnDpadDownPressed`: `CanHighlightNextIndex` false → `menu_unhighlightable`);
+    /// `sound` before the move (`SettingsMenu.OnBackPressed`: `button_press_back`, then the menu's `OnBack`).
     Menu { target: String, op: MenuOp, blocked_sound: Option<&'static str>, sound: Option<&'static str> },
+    /// A game action through the view's provider manager (`Dispatcher.Action(name, param)`; null without a `param`),
+    /// with an optional sound.
     Action { name: String, sound: Option<&'static str>, param: Option<f64> },
+    /// Taken, nothing done (the disc's views answer true for keys whose feature is off: `MainMenu`'s online-pass
+    /// buttons and sponsored-event arrows offline).
     Take,
+    /// A nav event of the layout's package (`<namespace>:<name>`, a package's layout only): raised as the disc's views
+    /// raise theirs (`Dispatcher.DispatchEvent(kNavChangeView, name)`), with an optional sound.
     Event { name: String, sound: Option<&'static str> },
+    /// A call to the layout's package's Luau (a package's layout only): as the package's movie's
+    /// `ExternalInterface.call(name[, param])` (`Docs/architecture/scripting.md` §17.17), with an optional sound.
     Call { name: String, sound: Option<&'static str>, param: Option<f64> },
 }
 
@@ -372,6 +493,8 @@ pub struct InputDef {
     pub pos: Pos,
     pub key: &'static str,
     pub what: InputDo,
+    /// After this input the view takes no input for so many milliseconds (`MainMenu.TemporaryDisableInput`, its
+    /// `INPUT_DISABLE_TIME` 200 after an advance): `HandleInput` answers false meanwhile.
     pub lock_ms: Option<f64>,
 }
 
@@ -518,6 +641,7 @@ impl Logic {
                     None => None,
                 };
                 bo.finish(cx)?;
+                // the bar keeps one button per icon (`AddButton` returns on a second)
                 if buttons.iter().any(|(i, _)| *i == icon) {
                     return Err(cx.err(b.pos, format!("callouts: the icon {icon} twice")));
                 }
@@ -587,6 +711,7 @@ impl Logic {
             }
             logic.icons.push(IconDef { pos: i.pos, target, icon, style });
         }
+        // operation (net4b)
         for i in o.opt("images").map_or(Ok(&[][..]), |a| cx.array(a, "images", limits::BINDINGS))? {
             let mut io = cx.obj(i, "image binding")?;
             let target = target(cx, io.req(cx, "target")?, layout, Want::Import("components.ImageLoader"))?;
@@ -645,6 +770,7 @@ impl Logic {
 
 fn data_name(cx: &Cx, n: &Node) -> Result<String, LayoutError> {
     let s = cx.str(n, "data name", limits::NAME)?;
+    // (round modfe2) a package's layout names its own providers' data too (`<ns>:<name>`, `flow::script`)
     let bare = match (cx.package, s.split_once(':')) {
         (Some(ns), Some((o, rest))) if o == ns => rest,
         (Some(ns), Some(_)) => {
@@ -665,12 +791,15 @@ fn data_name(cx: &Cx, n: &Node) -> Result<String, LayoutError> {
 }
 
 enum Want {
+    /// Any placed child.
     Any,
     Text,
+    /// A placement of the import of this component symbol.
     Import(&'static str),
     Menu,
 }
 
+/// A dotted instance path that names a child of the wanted kind.
 fn target(cx: &Cx, n: &Node, layout: &Layout, want: Want) -> Result<String, LayoutError> {
     let path = cx.str(n, "target", limits::PATH)?;
     if path.split('.').any(|p| !super::read::is_name(p)) {
@@ -833,6 +962,7 @@ fn read_input(cx: &Cx, n: &Node, logic: &Logic) -> Result<InputDef, LayoutError>
         InputDo::Call { name: name.to_string(), sound, param }
     } else if let Some(a) = action {
         let name = match cx.package {
+            // (round modfe2) a package's view raises its own providers' actions (served by its script), never the game's
             Some(ns) => {
                 let name = cx.str(a, "action", limits::NAME)?;
                 if !name.strip_prefix(ns).and_then(|r| r.strip_prefix(':')).is_some_and(super::read::is_name) {

@@ -244,26 +244,31 @@ impl BotVisual {
     /// The alpha a racers update hands `Racer_SetTint` 0x824FD6A0 for the racer `b` (0x82502230…0x82502244): the type's
     /// fade for the racer types 0 and 2 ([`HoloFade`]), else 1, under `ssx_physics::session::bots::racer_alpha` with the
     /// race clock its entry last read; `in_nis`: a scene binds it as `Ghost1`.
-    fn racer_alpha(&self, b: &Bot, race: &BotRace, inputs: RacerAlphaInputs, in_nis: bool) -> f32 {
+    fn racer_alpha(&self, b: &Bot, inputs: RacerAlphaInputs, in_nis: bool) -> f32 {
         let fade = if matches!(self.racer_type, 0 | 2) { self.fade.alpha } else { 1.0 };
         let clock_ms = b.entry.map_or(0, |e| e.race_clock_ms);
-        racer_alpha(self.racer_type, fade, race.ready_gate, inputs, in_nis, clock_ms)
+        racer_alpha(self.racer_type, fade, inputs, in_nis, clock_ms)
     }
 }
 
-/// `Racers_UpdateFade`'s reads of the player's game state and the game mode (`racer_alpha`).
+/// `Racers_UpdateFade`'s reads of the racers manager, the player's game state and the game mode (`racer_alpha`).
 fn alpha_inputs(ride: &crate::ride::Ride, race: &BotRace) -> RacerAlphaInputs {
     let intro = ride.state.start.as_ref().and_then(|l| l.intro.as_ref());
-    // PORT(choice): a spectator's own ride waits at its start (its race clock 0, its intro's scenes still to come), so
-    // the tests of the player's own state would hide the very riders it watches: they are left out while the camera
-    // is away from the own rider (`stream_with_camera`); the console had no spectator.
-    let away = ride.stream_with_camera;
-    RacerAlphaInputs {
-        world_render_disabled: !away && ride.world_hidden,
-        outro_active: !away && intro.is_some_and(|i| i.outro_active()),
-        explore: !away && race.explore_mode,
-    }
+    let own = RacerAlphaInputs {
+        ready_gate: race.ready_gate,
+        world_render_disabled: ride.world_hidden,
+        outro_active: intro.is_some_and(|i| i.outro_active()),
+        explore: race.explore_mode,
+    };
+    if ride.stream_with_camera { WATCHER_INPUTS } else { own }
 }
+
+// PORT(choice): a spectator's own ride waits at its start (its race clock 0, its intro's scenes still to come, so its
+// ready loop, which opens the racers' gate +0xB8, not reached for seconds), so the tests of the player's own state would
+// hide the very riders it watches: none of them holds while the camera is away from the own rider
+// (`stream_with_camera`); the console had no spectator.
+const WATCHER_INPUTS: RacerAlphaInputs =
+    RacerAlphaInputs { ready_gate: true, world_render_disabled: false, outro_active: false, explore: false };
 
 /// The ride's simulation phases the racers' fades have run: its steps (from 0 again after a restart) and its paused
 /// frames ([`crate::ride::PausedFrames`]).
@@ -1308,7 +1313,7 @@ fn update(
         // "ghost" index 0), its `IRaceInterface` +0x28 as the last racers update read it, before that execution's score
         // manager (0x823D1A98 before 0x823D1AD0, `RacerEntry::race_clock_ms`): the race start's execution draws an
         // Explore racer hidden, though its score manager has written the first clock
-        v.alpha = v.racer_alpha(b, race, inputs, i == 0 && bound);
+        v.alpha = v.racer_alpha(b, inputs, i == 0 && bound);
         // `Racer_SetTint` 0x824FD6A0 every update: the tint under the alpha byte (a hologram's `TintColour`)
         draw.tint(v);
         // the frame's pose block, drawn by its snapshot's flag (`Racer_SetTint`'s, the update's alpha above 2⁻²³)

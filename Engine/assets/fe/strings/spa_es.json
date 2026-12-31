@@ -198,5 +198,12 @@
   "TXT_AVA_SHARE_EVENT": "Compartir",
   "TXT_AVA_SHARE_COPIED": "Enlace copiado. Pégalo donde quieras:",
   "TXT_AVA_SHARE_NOT_COPIED": "No se ha podido copiar el enlace. Aquí está:",
-  "TXT_AVA_SHARE_FAILED": "RiderNet no ha dado un enlace para este evento. Inténtalo de nuevo en un momento."
+  "TXT_AVA_SHARE_FAILED": "RiderNet no ha dado un enlace para este evento. Inténtalo de nuevo en un momento.",
+  "TXT_AVA_SPECTATE_WATCH": "Ver evento",
+  "TXT_AVA_SPECTATE_TITLE": "ESPECTADOR",
+  "TXT_AVA_SPECTATE_GIVE_UP": "¿Abandonar la bajada actual y ver el evento?",
+  "TXT_AVA_SPECTATE_FEE": "Participar en este evento cuesta %1s créditos. ¿Participar?",
+  "TXT_AVA_SPECTATE_TOO_POOR": "Participar en este evento cuesta %1s créditos, más de los que tienes.",
+  "TXT_AVA_SPECTATE_REFUSED": "Ahora no se puede ver el evento. Sigues participando.",
+  "TXT_AVA_SPECTATE_NO_ENTRY": "Ahora no puedes unirte al evento. Sigues como espectador."
 }

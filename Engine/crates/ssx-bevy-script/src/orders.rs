@@ -8,7 +8,7 @@ use ssx_script::host::game::{CameraOrder, Orders};
 
 use super::snapshot::{BOT_KEYS, GHOST_KEYS};
 use ssx_bevy_ui::GameUiRes;
-use ssx_bevy_world::camera::chase::SpectateTarget;
+use ssx_bevy_world::camera::chase::{Followed, SpectateTarget, spectate_inputs, upright};
 use ssx_bevy_world::ride::Ride;
 
 #[derive(Resource, Default)]
@@ -315,8 +315,6 @@ pub(super) fn hud_timeout(mut state: ResMut<OrderState>, time: Res<Time<Real>>, 
     state.hud.tick(&mut ui.values, time.delta_secs());
 }
 
-const SCRIPT_SPECTATE: u16 = u16::MAX - 128;
-
 pub(super) fn camera_target(
     mut state: ResMut<OrderState>,
     ride: Res<Ride>,
@@ -324,26 +322,25 @@ pub(super) fn camera_target(
     target: Option<Res<SpectateTarget>>,
     mut commands: Commands,
 ) {
-    let ours = target.as_ref().is_some_and(|t| t.rider.is_some_and(|r| r >= SCRIPT_SPECTATE));
+    let ours =
+        (target.as_ref()).is_some_and(|t| matches!(t.rider, Some(Followed::ScriptBot(_) | Followed::ScriptGhost(_))));
     let Some((key, _)) = state.camera else {
         if ours {
             commands.insert_resource(SpectateTarget::default());
         }
         return;
     };
-    let slot = |k: usize, base: u16| u16::MAX - 1 - base - u16::try_from(k.min(63)).unwrap_or(63);
     let followed = if key >= GHOST_KEYS {
-        level
-            .as_ref()
+        (level.as_ref())
             .and_then(|l| l.script_ghost(key & 0xFFFF_FFFF))
-            .map(|(k, p, v, air)| (slot(k, 64), Vec3::from_array(p), Vec3::from_array(v), air))
+            .map(|(k, p, block)| (Followed::ScriptGhost(k), Vec3::from_array(p), block))
     } else if let Some(k) = key.checked_sub(BOT_KEYS).and_then(|k| usize::try_from(k).ok()) {
         let bot = ride.session.bots.as_ref().and_then(|r| r.bots.get(k)).filter(|b| !b.removed);
-        bot.map(|b| (slot(k, 0), b.position, b.velocity, b.in_air))
+        bot.map(|b| (Followed::ScriptBot(k), b.position, b.recorded_pose()))
     } else {
         None
     };
-    let Some((rider, position, velocity, air)) = followed else {
+    let Some((rider, position, block)) = followed else {
         if !state.camera_refused {
             warn!(
                 "scripts: setCameraTarget: rider key {key} is no race bot or rival ghost the camera can follow now: \
@@ -356,6 +353,7 @@ pub(super) fn camera_target(
         }
         return;
     };
-    let inputs = ssx_bevy_world::camera::chase::spectate_inputs_at(position, velocity, air, ride.back_press);
+    let rotation = block.as_ref().map_or(Quat::IDENTITY, |b| upright(b.trajectory_rotation));
+    let inputs = spectate_inputs(position, rotation, block.as_ref(), false, ride.back_press);
     commands.insert_resource(SpectateTarget { rider: Some(rider), inputs: Some(inputs) });
 }

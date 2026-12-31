@@ -1,0 +1,28 @@
+# Project Avalanche patch T31 (Engine/vendor/PATCHES.md): not part of the published gilrs-core. SDL 3 built from its
+# source as a static library with its gamepad drivers only, for gilrs-core's Windows backend.
+[package]
+name = "gilrs-core-sdl"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80.0"
+authors = ["The Project Avalanche developers"]
+description = "SDL 3's gamepad drivers as a static library, for the Windows backend of the patched gilrs-core"
+license = "MIT OR Apache-2.0"
+publish = false
+build = "build.rs"
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+
+# The bindings and the source are one SDL release: they change together.
+[dependencies.sdl3-sys]
+version = "=0.7.3"
+default-features = false
+features = ["no-link"]
+
+[build-dependencies.cmake]
+version = "0.1.58"
+
+[build-dependencies.sdl3-src]
+version = "=3.4.20"

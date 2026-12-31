@@ -125,4 +125,9 @@ impl GhostRing<PoseEntry> {
         let r = self.read_at(t)?;
         Some(super::ring_pose(&r.prev.pose, r.prev.time, &r.next.pose, r.next.time, r.u))
     }
+
+    pub fn recorded_at(&self, t: f32) -> Option<GhostPose> {
+        let r = self.read_at(t)?;
+        Some(super::recorded_pose(&r.prev.pose, r.prev.time, &r.next.pose, r.next.time, r.u))
+    }
 }

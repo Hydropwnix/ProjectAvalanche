@@ -11,6 +11,8 @@ use ssx_ui::game::ridernet::{Link, RiderNet, Session, SignInFailure};
 
 use super::*;
 
+mod config;
+
 struct Scratch(PathBuf);
 
 impl Scratch {

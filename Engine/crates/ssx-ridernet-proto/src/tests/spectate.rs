@@ -1,3 +1,5 @@
+//! Watching a live event (`spectate`).
+
 use super::samples::{content, event};
 use super::{fits, id, name, reason, refuses_unknown_field, round_trip, worst_name};
 use crate::liveevents::{BracketPlayer, EventRequest, MAX_PLAYERS};
@@ -22,6 +24,7 @@ fn the_commands_round_trip() {
     let request = WatchRequest { event: event(7), rider: None };
     round_trip::<WatchEvent>(&request, &watching(vec![rider(1), rider(2), rider(3)]));
     round_trip::<WatchEvent>(&request, &Watching::default());
+    // a hidden board's rider: its result alone
     let hidden = BracketPlayer { name: None, ghost: None, score: Some(5), account: None };
     round_trip::<WatchEvent>(&request, &watching(vec![hidden]));
     let place = RiderPlace { account: id(9), place: 12, score: 61_000 };

@@ -3,6 +3,7 @@ use ssx_formats::ghost::{GhostFile, POSE_BLOCK_SIZE, RECORDER_BUILD, RECORDER_IN
 use super::*;
 use crate::session::bots::{GENERIC_TINT, GHOST_TYPE_DISC, OWN_GHOST_CHARACTER};
 
+/// A replay of the recorder's layout, `samples` long.
 fn replay(id: u32, samples: u32) -> ssx_assets::ghosts::GhostReplay {
     let header = UserHeader { gamertag: "lead".into(), gear_flags: 0, score: 1, build: RECORDER_BUILD };
     let mut file = GhostFile::empty(header, &RECORDER_STREAMS).expect("the recorder's layout");
@@ -20,11 +21,15 @@ fn replay(id: u32, samples: u32) -> ssx_assets::ghosts::GhostReplay {
     ssx_assets::ghosts::GhostReplay::from_file(id, &file).expect("a replay")
 }
 
+/// A race of one disc ghost (a medal ghost), without idles.
 fn race() -> BotRace {
     let request = BotRequest { ghost_id: 7, ghost_type: GHOST_TYPE_DISC, start_slot: 1, ..own_ghost_request(0) };
     BotRace { bots: vec![Bot::new(request, None, replay(7, 3), None, None)], ..BotRace::default() }
 }
 
+/// 0x82432BC0's request as the caller leaves it (0x82422ABC, 0x82422B30…0x82422B48): type 2 and the leader's id, the
+/// elise hash (`[0x838C62A0]`, 0x8368F278), the tint 0xFF504E0C (`[0x838C5C30]`, 0x8368F150), no catch-up, racer type 0
+/// (the hologram), +0x80 0, the start-slot flag, no collision, the leader's name.
 #[test]
 fn the_leaders_request_is_the_own_rows_with_type_2() {
     let r = leader_ghost_request(41, "lead".into());
@@ -37,6 +42,8 @@ fn the_leaders_request_is_the_own_rows_with_type_2() {
     assert_eq!(r.name, RacerName::Player("lead".into()));
 }
 
+/// The leader's place is listed last while empty; the racer takes it (`CreateGhostSlot` appends, 0x824B7050), a second
+/// leader replaces the first, and the restart's removal leaves the place.
 #[test]
 fn the_leaders_racer_takes_its_reserved_place() {
     let mut race = race();

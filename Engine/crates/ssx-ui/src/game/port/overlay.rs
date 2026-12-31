@@ -284,6 +284,39 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "net")]
+    fn a_rounds_results_come_from_every_screen_of_the_pause() {
+        const RESULTS: &str = "go_to_explore_results";
+        let files = super::super::files::PortFiles;
+        for start in ["PauseMenu", "InGameSettingsMenu", "AvaPlayers", "AvaModMenuPause", "AvaHudLayoutPause"] {
+            let mut chart = disc_shape(start);
+            for name in ["overlay", "overlay_net"] {
+                let path = format!("{}nav/{name}.json", super::super::ROOT);
+                chart =
+                    Overlay::parse(&super::super::read_text(&files, &path).unwrap()).unwrap().apply(&chart).unwrap();
+            }
+            let hud = &mut chart["states"][0]["states"][4]["states"][0]["states"][0];
+            assert_eq!(hud["name"], "HUD");
+            let to_results = serde_json::json!({"event": RESULTS, "targets": ["ExploreResults"]});
+            hud["transitions"].as_array_mut().unwrap().push(to_results);
+            let mut nav = crate::game::nav::Nav::from_json(&chart).unwrap();
+            settle(&mut nav);
+            nav.raise(RESULTS);
+            settle(&mut nav);
+            assert!(nav.is_active(start), "the disc's results do not come under {start}");
+            nav.raise(crate::game::fe::pause::CLOSE);
+            nav.raise(RESULTS);
+            let mut got = Vec::new();
+            while let Some(a) = nav.next_action() {
+                got.push(a.to_string());
+                nav.complete();
+            }
+            assert!(got.contains(&"popAllPopups()".to_string()), "{start}: {got:?}");
+            assert!(nav.is_active("ExploreResults") && !nav.is_active(start), "{start}");
+        }
+    }
+
+    #[test]
     fn a_removed_events_message_comes_up_in_gameplay_and_its_ok_quits() {
         use crate::game::liveevents::front::{QUIT_FOR_DISCONNECTION, REMOVED_MESSAGE};
         let files = super::super::files::PortFiles;

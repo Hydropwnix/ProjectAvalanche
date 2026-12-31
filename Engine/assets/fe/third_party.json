@@ -1649,6 +1649,14 @@
    ]
   },
   {
+   "name": "gilrs-core-sdl",
+   "version": "0.1.0",
+   "license": "MIT OR Apache-2.0",
+   "authors": [
+    "The Project Avalanche developers"
+   ]
+  },
+  {
    "name": "glam",
    "version": "0.33.12",
    "license": "MIT OR Apache-2.0",
@@ -3185,6 +3193,22 @@
    "license": "MIT",
    "authors": [
     "Poly <marynczak.bartlomiej@gmail.com>"
+   ]
+  },
+  {
+   "name": "sdl3-src",
+   "version": "3.4.20",
+   "license": "Zlib",
+   "authors": [
+    "SDL developers"
+   ]
+  },
+  {
+   "name": "sdl3-sys",
+   "version": "0.7.3+SDL-3.4.20",
+   "license": "Zlib",
+   "authors": [
+    "Maia S Ravn <maia.noreply@runbox.com>"
    ]
   },
   {

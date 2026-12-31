@@ -211,10 +211,10 @@ enum Phase {
 
 impl ConnectJob {
     // PORT(choice): the port's check is Util `fetchClientConfig` over HTTPS, and it is the connection as well: below 8
-    // it is the connection (its answer is CONNECTED and the configuration at once), above 8 it is FetchClientConfig
-    // again; the client configuration is reset to its defaults before each (0x8289CC30 → 0x8289BE38,
-    // `RiderNet::connect`). The console connected to Blaze through the redirector first and sent FetchClientConfig
-    // once CONNECTED.
+    // it is the connection (its answer is CONNECTED, and the configuration, which the hub's pump stores after the
+    // states 1, 2 and 3 were posted: `RiderNet::store_client_config`), above 8 it is FetchClientConfig again; the
+    // client configuration is reset to its defaults before each (0x8289CC30 → 0x8289BE38, `RiderNet::connect`). The
+    // console connected to Blaze through the redirector first and sent FetchClientConfig once CONNECTED.
     pub fn start(hub_state: u32) -> (Self, Start) {
         match hub_state {
             hub::CONNECT_TRANSITION => (ConnectJob { phase: Phase::Connecting }, Start::Wait),

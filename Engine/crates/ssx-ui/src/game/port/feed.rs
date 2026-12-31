@@ -1,12 +1,19 @@
+//! The generated views' feeds (`crate::author::FeedDef`, `Docs/research/ui.md` §35.1): lines stacked upwards from a
+//! foot, each as high as its text wraps to, with a strip fitted behind each and a panel behind them all; and the clips
+//! a published field puts at the stage's other side (`crate::author::SideDef`).
+
 use super::view::{call_method, global_path, path_from};
 use crate::author::{FeedDef, FeedPanel, Logic};
 use crate::avm1::builtins::R;
 use crate::avm1::value::Value;
 use crate::avm1::{Ctx, Fault};
 
+/// A text field's gutter on each side in pixels (`textWidth` / `textHeight` leave it out).
 const GUTTER: f64 = 2.0;
+/// The most characters of a cut text tried; the providers cap theirs far below.
 const MAX_BODY: usize = 1024;
 
+/// The sides and feeds whose data object `name` was published as `value`.
 pub fn publish(cx: &mut Ctx, view: &Value, logic: &Logic, name: &str, value: &Value) -> R {
     for side in logic.sides.iter().filter(|s| *s.data == *name) {
         let clip = path_from(cx, view, &side.target);
@@ -44,6 +51,7 @@ fn flag(cx: &mut Ctx, of: &Value, key: &str) -> Result<bool, Fault> {
     Ok(cx.to_bool(&v))
 }
 
+/// A number; 0 for one that is none or not finite.
 fn number(cx: &mut Ctx, of: &Value, key: &str) -> Result<f64, Fault> {
     let v = member(cx, of, key)?;
     let v = cx.to_number(&v);
@@ -55,6 +63,8 @@ fn string(cx: &mut Ctx, of: &Value, key: &str) -> Result<String, Fault> {
     Ok(if v.is_nullish() { String::new() } else { cx.to_string(&v)?.to_string() })
 }
 
+/// The rows from the last item upwards while they fit the feed's height, the rest hidden; the panel round them. The
+/// first items that are for the `top` stand over them and keep their room: older rows give way to them.
 fn lay_out(cx: &mut Ctx, view: &Value, feed: &FeedDef, value: &Value) -> R {
     let items = member(cx, value, &feed.items)?;
     let all = number(cx, &items, "length")?.max(0.0) as usize;
@@ -63,6 +73,7 @@ fn lay_out(cx: &mut Ctx, view: &Value, feed: &FeedDef, value: &Value) -> R {
         published if published > 0.0 => published,
         _ => f64::from(feed.bottom),
     };
+    // (the rows' height so far, the room of it kept for a foot that is not there, and whether a row shows)
     let (mut used, mut kept, mut any) = (0.0, 0.0, false);
     let mut tops = Vec::new();
     for (k, row) in feed.rows.iter().enumerate().take(all) {
@@ -124,10 +135,13 @@ fn lay_out(cx: &mut Ctx, view: &Value, feed: &FeedDef, value: &Value) -> R {
     Ok(Value::Undefined)
 }
 
+/// The rows with one more reach `total` pixels up and still fit. The newest one always shows: a line higher than the
+/// feed would otherwise empty it.
 fn fits(any: bool, total: f64, height: f64) -> bool {
     !any || total <= height
 }
 
+/// The panel's children for a panel `height` high, its fills at `alpha` percent.
 fn stretch(cx: &mut Ctx, panel: &Value, def: &FeedPanel, height: f64, alpha: f64) -> R {
     for name in &def.grow {
         let clip = path_from(cx, panel, name);
@@ -146,12 +160,15 @@ fn stretch(cx: &mut Ctx, panel: &Value, def: &FeedPanel, height: f64, alpha: f64
     Ok(Value::Undefined)
 }
 
+/// A row's text, its strip and bars behind it and its alpha: how high the row is, and how high one of a single line at
+/// the same text size.
 fn fill(cx: &mut Ctx, row: &Value, feed: &FeedDef, item: &Value) -> Result<(f64, f64), Fault> {
     let field = path_from(cx, row, &feed.text);
     let (head, body, tail) = (string(cx, item, "head")?, string(cx, item, "body")?, string(cx, item, "tail")?);
     let body: Vec<char> = body.chars().take(MAX_BODY).collect();
     let gap = f64::from(feed.gap);
     let size = number(cx, item, "size")?;
+    // (the hanging indent: every line but the paragraph's first)
     let hang = Value::Object(cx.new_object());
     cx.set_member(&hang, "blockIndent", Value::Number(f64::from(feed.hang)))?;
     cx.set_member(&hang, "indent", Value::Number(-f64::from(feed.hang)))?;
@@ -161,10 +178,12 @@ fn fill(cx: &mut Ctx, row: &Value, feed: &FeedDef, item: &Value) -> Result<(f64,
         number(cx, &field, "textHeight")
     };
     let set = |cx: &mut Ctx, text: &str| html(cx, &row_html(size, &head, text, &tail));
+    // (without the tail: a shared event's has lines of its own)
     let line = html(cx, &row_html(size, "", "\u{2026}", ""))?;
     let whole: String = body.iter().collect();
     let mut high = set(cx, &whole)?;
     let lines = number(cx, item, "lines")?;
+    // (half a line more than the most: the heights are whole lines')
     let most = line * (lines + 0.5);
     if lines > 0.0 && high > most {
         let kept = longest(body.len(), |n| Ok(set(cx, &cut(&body, n))? <= most))?;
@@ -175,6 +194,7 @@ fn fill(cx: &mut Ctx, row: &Value, feed: &FeedDef, item: &Value) -> Result<(f64,
     let alpha = number(cx, item, "strip")?;
     cx.set_member(&strip, "_visible", Value::Bool(alpha > 0.0))?;
     cx.set_member(&strip, "_alpha", Value::Number(alpha))?;
+    // the text's left margin in the row on its right as well
     let margin = number(cx, &field, "_x")? + GUTTER;
     cx.set_member(&strip, "_width", Value::Number(width + 2.0 * margin))?;
     cx.set_member(&strip, "_height", Value::Number(high + gap))?;
@@ -193,16 +213,21 @@ fn fill(cx: &mut Ctx, row: &Value, feed: &FeedDef, item: &Value) -> Result<(f64,
     Ok((high + gap, line + gap))
 }
 
+/// A row's HTML: the body is the player's own text, escaped, so that its `<`, `>` and `&` are drawn as typed and no
+/// markup of it is read; the head and the tail are the provider's markup. All of it at `size` points (0: the text
+/// field's own size), given here and not in the provider's markup, so that a line is measured at the size it is drawn.
 pub fn row_html(size: f64, head: &str, body: &str, tail: &str) -> String {
     let row = format!("{head}{}{tail}", crate::author::escape(body));
     if size > 0.0 { format!("<font size=\"{size}\">{row}</font>") } else { row }
 }
 
+/// The first `n` characters without a space at their end, and an ellipsis.
 fn cut(body: &[char], n: usize) -> String {
     let kept: String = body.iter().take(n).collect();
     format!("{}\u{2026}", kept.trim_end())
 }
 
+/// The most of 0 … `n` that `fits` (0 without asking), found by halving: more characters never take fewer lines.
 fn longest(n: usize, mut fits: impl FnMut(usize) -> Result<bool, Fault>) -> Result<usize, Fault> {
     let (mut lo, mut hi) = (0, n);
     while hi - lo > 1 {
@@ -256,12 +281,15 @@ mod tests {
         assert!(!fits(true, f64::NAN, 200.0));
     }
 
+    /// The room of the foot that is not there is kept under the rows; the panel has it in it, or ends over it with
+    /// `bPanelRows`. The rows stand at the same place either way.
     #[test]
     fn the_panel_ends_under_its_rows_or_under_the_empty_foot() {
         let mut lib = ssx_gfx::testkit::empty_lib();
         let (mut vm, mut player) = (crate::avm1::Vm::new(), crate::display::Player::new());
         let mut cx = vm.ctx(&mut lib, &mut player);
         let def = feed(&["row0", "row1"]);
+        // (a line's text is 20 high; the row with its gap 22)
         let mut laid = |foot: bool, rows_only: bool| {
             let cx = &mut cx;
             let rows: Vec<Value> = (0..2)
@@ -295,6 +323,7 @@ mod tests {
         assert_eq!(laid(true, true), (578.0, 573.0, 605.0));
     }
 
+    /// The tabs and the number of the riders stay over the lines when those need more room than there is.
     #[test]
     fn the_top_items_keep_their_rows_and_older_lines_give_way() {
         let mut lib = ssx_gfx::testkit::empty_lib();
@@ -302,6 +331,7 @@ mod tests {
         let mut cx = vm.ctx(&mut lib, &mut player);
         let names = ["row0", "row1", "row2", "row3", "row4"];
         let def = feed(&names);
+        // (a row with its gap is 22 high; `lines` rows after `tops` ones, the last the entry)
         let mut laid = |tops: usize, lines: usize, height: f64| {
             let cx = &mut cx;
             let mut members = Vec::new();

@@ -742,6 +742,7 @@ impl Ride {
         matches!(self.clock, Clock::Fixed)
     }
 
+    /// Where the frame is drawn between the last two steps, 0 to 1.
     pub fn drawn_part(&self) -> f32 {
         (1.0 - (self.steps as f32 - self.render_time * SIM_HZ)).clamp(0.0, 1.0)
     }

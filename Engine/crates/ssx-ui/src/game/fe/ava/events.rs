@@ -1,3 +1,11 @@
+//! `avaevents`, RiderNet's Events page (round rnfriendjoin1) on the generated view `ava_events`: the live events the
+//! player can join now — the ones the game's cache holds, so exactly those the globe shows (the operator's, the
+//! friends', those the online friends are in, and the strangers' public ones, read while the page is up:
+//! `EventCache::browse_public`) —, ordered and bounded ([`rows`]), each with its drop, time left, riders, how many of
+//! them are there now (`game::event_riders::list`) and entry fee; A opens the event's drop screen
+//! (`fe::ridernet::event_join::join`), B returns to RiderNet's home.
+// Docs/architecture/ridernet-friends.md §9.14
+
 use std::collections::BTreeMap;
 
 use super::bounded;
@@ -18,40 +26,58 @@ pub const DP_ROWS_INDEX: &str = "dp_ava_events_rows_index";
 pub const DP_DETAILS: &str = "dp_ava_events_details";
 pub const DP_WINDOW: &str = "dp_ava_events_window";
 const ALL: [&str; 5] = [DP, DP_ROWS, DP_ROWS_INDEX, DP_DETAILS, DP_WINDOW];
+/// The nav event that opens the page (the overlay's `ActivityFeed` transition) and the one back to RiderNet's home.
 pub const OPEN: &str = "go_to_ava_events";
 const HOME: &str = "go_to_activity_feed_home";
 
+/// The events listed at most.
+// Docs/architecture/ridernet-friends.md §9.14
 // PORT(choice): 256 of the cache's 1 024, in the page's order, so the ones left out are the strangers' that end last;
 // the console had no list of its events (its globe showed the ones of the drop looked at).
 pub const MAX_ROWS: usize = 256;
+/// Seconds between two readings of the cache while the page is up (the time left counts in seconds).
 const REFRESH_S: f64 = 1.0;
+/// The friends named in the details at most, and a name's length in characters.
 const MAX_NAMES: usize = 2;
 const MAX_NAME: usize = 24;
 
+/// Whose event a row is, in the page's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
+    /// The operator's, open to everyone.
     Official,
+    /// A custom one of the player's friendships, or any a friend is in now.
     Friends,
+    /// A stranger's public one.
     Public,
 }
 
+/// A row: the event's entry as the cache held it when it was read.
 #[derive(Clone, Debug)]
 pub struct Row {
     pub kind: Kind,
     pub entry: Entry,
 }
 
+/// The provider's state.
 #[derive(Clone, Debug, Default)]
 pub struct Events {
     pub active: bool,
     pub rows: Vec<Row>,
     pub window: Window,
+    /// Seconds until the cache is read again.
     timer: f64,
+    /// What the texts read beside the rows, as of that reading: the hub's clock (s), whether RiderNet is connected and
+    /// whether Global Events are open (UI 0xA3).
     now: u32,
     online: bool,
     events_menu: bool,
 }
 
+/// The rows of the events in `cache` that can be opened at `now` (a drop, not over): the operator's first, then the
+/// friends' and those a friend is in (`friends_in`), then the public ones; in each the one that ends first first, the
+/// lower id at the same second; at most [`MAX_ROWS`].
+// Docs/architecture/ridernet-friends.md §9.14
 // PORT(choice): the order is the operator's events, the friends', the strangers', and in each the time left: what the
 // player most likely looks for is on the first page, and an event about to end is seen before it does. The console
 // had no such list.
@@ -63,6 +89,8 @@ pub fn rows(cache: &EventCache, friends_in: &dyn Fn(EventId) -> bool, now: u32) 
     keyed.into_iter().take(MAX_ROWS).map(|((kind, ..), e)| Row { kind, entry: e.clone() }).collect()
 }
 
+/// How many rows the page has once the strangers' public events are read ([`rows`]): the held ones, and the running
+/// public ones the service counts beside them.
 pub fn open_count(cache: &EventCache, now: u32) -> usize {
     let (public, other): (Vec<_>, Vec<_>) =
         cache.entries.iter().filter(|e| listed(e, now)).partition(|e| e.degs == Network::Public as u8);
@@ -70,6 +98,7 @@ pub fn open_count(cache: &EventCache, now: u32) -> usize {
     other.len().saturating_add(running.max(public.len())).min(MAX_ROWS)
 }
 
+/// "6 events".
 pub fn count_text(loc: &mut Localization, n: usize) -> String {
     match n {
         1 => loc.text("TXT_AVA_EVENTS_COUNT_ONE"),
@@ -77,11 +106,13 @@ pub fn count_text(loc: &mut Localization, n: usize) -> String {
     }
 }
 
+/// The event is running and has its drop.
 fn listed(e: &Entry, now: u32) -> bool {
     e.drop.valid() && now < e.ends_at
 }
 
 fn kind(e: &Entry, friend_in: bool) -> Kind {
+    // (`DEGS` up to 2 is a reach along the friendships, above it everyone's)
     match (e.official(), friend_in || e.degs <= 2) {
         (true, _) => Kind::Official,
         (false, true) => Kind::Friends,
@@ -101,6 +132,7 @@ pub fn deactivate(fe: &mut FrontEnd, env: &mut FeEnv) {
     env.live_events.0.browse_public(false);
 }
 
+/// The rows read from the cache, the highlight on the event it was on.
 fn read(fe: &mut FrontEnd, env: &mut FeEnv) {
     let (cache, now) = (&*env.live_events.0, env.live_events.1);
     let in_now = |e: EventId| fe.friend_events.reader.friends.values().any(|f| *f == Some(e));
@@ -119,12 +151,14 @@ fn read(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.publish.extend(ALL.map(String::from));
 }
 
+/// The numbers of who is at the events changed: the rows and the details published again.
 pub fn numbers_changed(fe: &mut FrontEnd) {
     if fe.ava.events.active {
         fe.publish.extend([DP_ROWS, DP_DETAILS].map(String::from));
     }
 }
 
+/// One FE update while the page is up.
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
     if !fe.ava.events.active {
         return;
@@ -173,7 +207,9 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
     }
 }
 
+/// Whose event the row is: the list names a custom event by its creator alone, the details in a sentence (`whole`).
 fn owner(fe: &FrontEnd, loc: &mut Localization, r: &Row, whole: bool) -> String {
+    // (`ENAM`: a custom event's is its creator's name)
     let name = bounded(&r.entry.name, MAX_NAME, fe.ava.glyphs.as_ref());
     match (r.kind, name.is_empty(), whole) {
         (Kind::Official, ..) => loc.text("TXT_GLOBAL_EVENT"),
@@ -183,6 +219,7 @@ fn owner(fe: &FrontEnd, loc: &mut Localization, r: &Row, whole: bool) -> String 
     }
 }
 
+/// The friends in `event`, by name, the first [`MAX_NAMES`] and how many more.
 fn friends_line(fe: &FrontEnd, loc: &mut Localization, event: EventId) -> Option<String> {
     let in_it = |id: u64| fe.friend_events.of(id) == Some(Some(event));
     let in_event: Vec<_> = fe.friends.records.iter().filter(|r| in_it(r.id)).collect();
@@ -200,6 +237,7 @@ fn set(cx: &mut Ctx, o: &Value, k: &str, v: Value) {
     let _ = cx.set_member(o, k, v);
 }
 
+/// The page's data objects.
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> Option<Value> {
     let v = &fe.ava.events;
     let selected = v.rows.get(v.window.selected());
@@ -245,6 +283,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                 let o = Value::Object(cx.new_object());
                 let [time, riders, fee] = event_join::facts(loc, e, v.now);
                 let (event, drop) = (owner(fe, loc, r, false), event_join::drop_title(fe, loc, e));
+                // Docs/research/ui.md §38.1
                 // PORT(choice): how many are there now in a column of its own beside those who entered, empty where
                 // nobody is, so the events with riders stand out; the console had no such list.
                 let here = fe.event_riders.list.of(e.event).map_or_else(String::new, |n| loc.currency(n.into(), false));
@@ -273,10 +312,12 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
             let kind = panel.as_ref().map(|p| crate::game::presence::plain(&p.event_type)).unwrap_or_default();
             let [time, riders, fee] = event_join::facts(loc, e, v.now);
             let pot = loc.currency(e.pool, false);
+            // (who has joined has paid)
             let cost = match e.joined {
                 true => loc.text("TXT_AVA_EVENTS_JOINED"),
                 false => event_join::labelled(loc, event_join::FEE_LABEL, &fee),
             };
+            // ("Total Riders: 12 • 3 here": one line, as the panel has no room for another)
             let riders = match fe.event_riders.list.of(e.event) {
                 Some(n) => format!("{riders} \u{2022} {}", here(loc, n)),
                 None => riders,

@@ -329,6 +329,16 @@
       }
     },
     {
+      "state": "HUDLoaded",
+      "transition": {
+        "event": "ava_pause_close",
+        "targets": ["HUD"],
+        "actions": [
+          ["popAllPopups", []]
+        ]
+      }
+    },
+    {
       "state": "main",
       "transition": {
         "event": "ava_chat_entry_open",

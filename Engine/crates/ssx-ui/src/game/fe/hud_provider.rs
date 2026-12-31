@@ -89,6 +89,37 @@ mod tests {
     }
 
     #[test]
+    fn a_rounds_results_end_the_pause_but_no_leave() {
+        use crate::game::fe::{pause, savemgr};
+        let close = |ui: &mut GameUi| ui.fe_call(pause::close_for_results);
+        let mut ui = game(&[("hud", "hud")]);
+        fe(&mut ui).screen = screens::id::HUD;
+        close(&mut ui);
+        assert!(!fe(&mut ui).log.iter().any(|l| l.ends_with(pause::CLOSE)), "no pause");
+        ui.fe_call(|fe, env| pause::game_input(fe, env, true));
+        ui.fe_call(pause::activate);
+        ui.fe_call(|fe, env| pause::action(fe, env, "A_GameSettings"));
+        ui.fe_call(pause::deactivate);
+        assert!(fe(&mut ui).game_pause.requests[reason::START], "the pause holds under the settings");
+        close(&mut ui);
+        assert_eq!(fe(&mut ui).screen, screens::id::HUD);
+        assert!(fe(&mut ui).log.iter().any(|l| l.ends_with(pause::CLOSE)));
+        assert!(!fe(&mut ui).game_pause.requests[reason::START] && !fe(&mut ui).pause.settings);
+        assert!(!ui.values.bool(pause::SETTINGS_IS_IN_PAUSE_MENU) && !ui.values.bool(pause::POPUP_IS_ACTIVE));
+        ui.fe_call(|fe, env| pause::game_input(fe, env, true));
+        ui.fe_call(pause::activate);
+        close(&mut ui);
+        assert!(fe(&mut ui).game_pause.requests[reason::START]);
+        ui.fe_call(pause::deactivate);
+        assert!(!fe(&mut ui).game_pause.requests[reason::START]);
+        ui.fe_call(|fe, env| pause::game_input(fe, env, true));
+        ui.fe_call(pause::activate);
+        fe(&mut ui).savemgr.listen(savemgr::Listener::Pause);
+        close(&mut ui);
+        assert_eq!(fe(&mut ui).screen, screens::id::PAUSE, "the leave goes on");
+    }
+
+    #[test]
     fn the_results_message_reaches_the_hud_provider() {
         let mut ui = game(&[("hud", "hud")]);
         ui.fe_call(|fe, env| crate::game::fe::flow::results_posted(fe, env, false));

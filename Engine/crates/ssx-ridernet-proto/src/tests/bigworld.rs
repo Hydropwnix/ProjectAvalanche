@@ -1,3 +1,5 @@
+//! BigWorld's commands, notification, `BIGD` block, game packet and envelope.
+
 use std::net::{Ipv4Addr, SocketAddrV4};
 
 use super::{fits, reason, refuses_unknown_field, round_trip};
@@ -51,6 +53,7 @@ fn the_bigd_block_is_0x824b57a0s() {
     assert_eq!((b.level(), told.level(), told.passes(), told.flags()), (None, Some(8), true, 3));
     assert!(b.passes());
     assert_eq!((b.word(), b.user(), b.name(), b.flags()), (0x0102_0304, 0x1122_3344_5566_7788, &b"rider"[..], 3));
+    // strncpy of 0x11 and the forced NUL at +0x20: 16 bytes of name at most
     assert_eq!(Bigd::new(0, 0, b"seventeen_bytes_x", 0).name(), b"seventeen_bytes_");
     let mut torn = *block().bytes();
     torn[0x24] = 2;
@@ -61,6 +64,7 @@ fn the_bigd_block_is_0x824b57a0s() {
     torn = *block().bytes();
     torn[0] = b'b';
     assert!(!Bigd::from_bytes(torn).passes());
+    // a name of 16 bytes leaves +0x20 the NUL
     let full = Bigd::from_bytes(*block().bytes());
     assert_eq!(full.name(), b"sixteen_bytes_xx");
 }
@@ -175,6 +179,7 @@ fn the_quantisers_shift_is_0x8289e8c0s() {
     assert_eq!(HashingConfig { min: 0.0, max: 3.0, bits: 1 }.shift(), 1);
     assert_eq!(HashingConfig { min: 0.0, max: 1024.5, bits: 10 }.shift(), 0, "fctidz truncates");
     assert_eq!(HashingConfig { min: 0.0, max: 1025.0, bits: 10 }.shift(), 1);
+    // the packed word: (y >> s) << 2·bits | (x >> s) << bits | (z >> s)
     let packed = packet::pack_position([256.0, 512.0, 768.0], port.min, port.bits, port.shift());
     assert_eq!(packed, (((131_072 + 512) >> 8) << 20) | (((131_072 + 256) >> 8) << 10) | ((131_072 + 768) >> 8));
     assert_eq!(packet::pack_position([0.0; 3], 0.0, 10, 32), 0, "srw by 32 gives 0");
@@ -220,6 +225,7 @@ fn notification_0x65_and_its_limits() {
     assert!(InterestingPlayers { to: 1, players: twice }.validate().is_err());
     assert!(InterestingPlayers { to: 0, players: players[..1].to_vec() }.validate().is_err());
     assert!(InterestingPlayers { to: 1, players: Vec::new() }.validate().is_err());
+    // any 0x28 bytes travel: the client's validator refuses a bad block itself (command 5)
     let odd = InterestingPlayer { player: 1, data: Bigd::from_bytes([0xEE; Bigd::BYTES]) };
     assert_eq!(InterestingPlayers { to: 1, players: vec![odd] }.validate(), Ok(()));
 }
@@ -266,6 +272,7 @@ fn the_position_packet_is_0x828aaf70s() {
     assert_eq!(records.len(), 2);
     assert_eq!((records[0].index, records[0].payload), (0, &[0x11u8; 12][..]));
     assert_eq!((records[1].index, records[1].payload.len()), (1, 0xF0));
+    // a mask of 1: POSI alone, its index kept
     let cut = stream.first_records(1);
     assert_eq!(cut.len(), 0x18 + 13 + 1);
     let cut = Stream::new(&cut).expect("a packet");
@@ -276,12 +283,14 @@ fn the_position_packet_is_0x828aaf70s() {
 
 #[test]
 fn the_packer_skips_what_does_not_fit_and_scales_as_the_console() {
+    // 0x828AAF20: end − cursor < n + 1 skips the record; 0x19 is the least buffer with a header
     let big = [0u8; 476];
     assert_eq!(
         packet::pack(Kind::Stream, 0, 1, 0, 0.0, &[&big], 0x1F4).len(),
         0x19,
         "476 + 1 bytes do not fit 0x1F4 − 0x18"
     );
+    // the length byte is n's low byte and so are the bytes copied (0x828AAF28 clrlwi r30,r5,24)
     let long = packet::pack(Kind::Stream, 0, 1, 0, 0.0, &[&[7u8; 300]], 0x1F4);
     assert_eq!((long.len(), long[0x18]), (0x18 + 1 + 44 + 1, 44));
     assert!(packet::pack(Kind::Stream, 0, 1, 0, 0.0, &[], 0x18).is_empty());
@@ -309,10 +318,12 @@ fn the_validator_and_the_walk_refuse_what_the_console_refuses() {
     let mut short = stream_packet(1);
     short.truncate(0x18);
     assert_eq!(packet::accepts(&short), None, "a type 1 needs 0x19 bytes");
+    // a record running past the end is not handed on, and the walk ends
     let mut torn = stream_packet(1);
     torn.truncate(0x18 + 13 + 50);
     let walked: Vec<_> = Stream::new(&torn).expect("a packet").records().map(|r| r.payload.len()).collect();
     assert_eq!(walked, [12]);
+    // zero-length records each step one byte; the walk ends at the last byte
     let mut zeros = stream_packet(1)[..0x18].to_vec();
     zeros.extend_from_slice(&[0; 10]);
     assert_eq!(Stream::new(&zeros).expect("a packet").records().count(), 9);
@@ -358,8 +369,10 @@ fn the_envelope_authenticates_numbers_and_directs() {
         flipped[at] ^= 1;
         assert!(envelope::open(&keys, Direction::ToService, &flipped).is_err(), "byte {at}");
     }
+    // a stream naming another sender than its session
     let spoof = envelope::seal(&keys, Carried::Stream, 43, 2, &game).expect("fits");
     assert_eq!(envelope::open(&keys, Direction::ToService, &spoof), Err(Refusal::Sender));
+    // a relay carries another player's packet
     let relay = envelope::seal(&keys, Carried::Relay, 43, 2, &game).expect("fits");
     assert_eq!(envelope::open(&keys, Direction::ToClient, &relay).map(|o| o.body.len()), Ok(279));
     let cookie = envelope::seal(&keys, Carried::Challenge, 42, 3, &[1; 8]).expect("fits");

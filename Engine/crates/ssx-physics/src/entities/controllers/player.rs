@@ -13,8 +13,6 @@ pub(super) struct PlayerWorld<'a, 'b, 'c> {
     pub log: Option<&'a mut Vec<String>>,
 }
 
-const AO_WINDOW: usize = 45;
-
 const GOGGLES_BATTERY: u16 = 0xC4;
 
 fn ao_blend(start: f32, target: f32, elapsed: f32, blend: f32) -> f32 {
@@ -217,19 +215,12 @@ impl PlayerWorld<'_, '_, '_> {
                 self.inst.insert(c.inst, InstState::AoGroundContact { samples, elapsed: 0.0, start: fx_ao });
             }
             (Track::AoGroundContact { blend }, Phase::Update(dt)) => {
-                use crate::surface::{AMBIENT_OCCLUSION, SNOW_COVERAGE};
                 let s = &*self.ctx.sw.s;
-                let active = s.contact.is_some() && !self.ctx.sw.backwards && s.weights[SNOW_COVERAGE] > 0.0;
-                let sample = if active { (s.weights[AMBIENT_OCCLUSION], 2.0) } else { (0.5, 1.0) };
+                let contact = (s.contact.is_some() && !self.ctx.sw.backwards).then_some(&s.weights);
                 if let Some(InstState::AoGroundContact { samples, elapsed, start }) = self.inst.get_mut(&c.inst) {
                     *elapsed += dt;
-                    samples.push_back(sample);
-                    while samples.len() > AO_WINDOW {
-                        samples.pop_front();
-                    }
-                    let (sw, swv) = samples.iter().fold((0.0, 0.0), |(w, wv), &(v, x)| (w + x, wv + v * x));
-                    let mean = if sw > 0.0 { (swv / sw).clamp(0.0, 1.0) } else { 0.0 };
-                    self.fx.world_ao = ao_blend(*start, mean, *elapsed, *blend);
+                    samples.sample(contact);
+                    self.fx.world_ao = ao_blend(*start, samples.mean(), *elapsed, *blend);
                 }
             }
             (Track::Ao { .. } | Track::AoGroundContact { .. }, Phase::End) => {
